@@ -64,21 +64,7 @@ export const LanguageCard: React.FC<LanguageCardProps> = ({ value, onChanged, qu
           <span className="account-avatar" aria-hidden="true"><Languages size={14} /></span>
         </div>
         <div style={{ flex: 1 }}>
-          <label htmlFor="answer-language"><strong>Answer language</strong></label>
-          <select
-            id="answer-language"
-            value={value}
-            disabled={busy}
-            onChange={(e) => change(e.target.value)}
-            style={SELECT_STYLE}
-          >
-            {ANSWER_LANGUAGES.map((lang) => (
-              <option key={lang.code} value={lang.code}>{optionLabel(lang)}</option>
-            ))}
-          </select>
-          <label htmlFor="question-language" style={{ display: 'block', marginTop: 16 }}>
-            <strong>Question language</strong>
-          </label>
+          <label htmlFor="question-language"><strong>Question language</strong></label>
           <select
             id="question-language"
             value={questionValue}
@@ -87,6 +73,20 @@ export const LanguageCard: React.FC<LanguageCardProps> = ({ value, onChanged, qu
             style={SELECT_STYLE}
           >
             <option value="">Same as answer language</option>
+            {ANSWER_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>{optionLabel(lang)}</option>
+            ))}
+          </select>
+          <label htmlFor="answer-language" style={{ display: 'block', marginTop: 16 }}>
+            <strong>Answer language</strong>
+          </label>
+          <select
+            id="answer-language"
+            value={value}
+            disabled={busy}
+            onChange={(e) => change(e.target.value)}
+            style={SELECT_STYLE}
+          >
             {ANSWER_LANGUAGES.map((lang) => (
               <option key={lang.code} value={lang.code}>{optionLabel(lang)}</option>
             ))}

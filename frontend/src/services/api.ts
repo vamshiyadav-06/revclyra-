@@ -893,11 +893,23 @@ export const connectProcessingStream = (
   return () => controller.abort();
 };
 
+export interface AnswerModelStep {
+  provider: string;
+  model: string;
+  /** Offered only after every other model failed (LLM_LAST_RESORT_MODELS). */
+  last_resort: boolean;
+}
+
 export interface SystemConfig {
+  /** Base model: stored chunk vectors, chat memory and the relevance gate. */
   embedding_model: string;
   embedding_dim: number;
+  /** The model that embeds queries for dense retrieval; model/dimensions are null for an unknown profile. */
+  retrieval_embedding: { profile: string; model: string | null; dimensions: number | null };
   llm_provider: string;
   llm_model: string;
+  /** The models a first answer attempt tries, in order. */
+  answer_model_chain: AnswerModelStep[];
   similarity_threshold: number;
   internal_evidence_threshold: number;
   grounding_threshold: number;

@@ -365,6 +365,16 @@
 /* Account pages (/admin/settings, /admin/profile) reuse the chat workspace pages; the admin content area already
    provides the top spacing, so their own top padding is dropped here. */
 .adm-content>.workspace-page{padding-top:0}
+/* Settings inside the admin shell: the chat workspace's 16px base size and 760px column, not the shell's 13px/1200px. */
+.adm-content>.settings-page{max-width:760px;font-size:16px}
+
+/* System configuration: a hint under a row label, and the ordered answer-model list. */
+.adm-dl-hint{display:block;margin-top:2px;font-size:11.5px;color:var(--muted);font-weight:400}
+.adm-model-chain{margin:0;padding:0;list-style:none;display:grid;gap:4px;justify-items:end}
+.adm-model-chain-item{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:2px 6px;overflow-wrap:normal}
+.adm-model-chain .adm-tag{font-weight:500;color:var(--muted);white-space:nowrap}
+/* Keep each endpoint path on one line (the longest fits a 390 px phone). */
+.adm-check-list code{white-space:nowrap}
 
 /* BRIM knowledge folders (Knowledge & AI › BRIM) */
 .adm-breadcrumb{display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12.5px;color:var(--muted);min-width:0}

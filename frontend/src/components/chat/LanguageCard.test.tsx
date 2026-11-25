@@ -24,4 +24,12 @@ describe('LanguageCard', () => {
     );
     expect(chosen).toContain('<option value="te" selected');
   });
+
+  it('puts the question language first and the answer language below it', () => {
+    const html = renderToStaticMarkup(<LanguageCard value="en" onChanged={() => {}} />);
+    const selects = [...html.matchAll(/<select id="([^"]+)"/g)].map(([, id]) => id);
+    expect(selects).toEqual(['question-language', 'answer-language']);
+    const labels = [...html.matchAll(/<label for="([^"]+)"/g)].map(([, id]) => id);
+    expect(labels).toEqual(['question-language', 'answer-language']);
+  });
 });
