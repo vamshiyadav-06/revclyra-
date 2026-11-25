@@ -78,6 +78,8 @@ def test_strict_mode_keeps_the_evidence_only_prompts(strict):
 
 def test_providers_receive_the_mode_system_prompt(reference, monkeypatch):
     seen = []
+    # CI runs with LLM_ALLOWED_PROVIDERS="" (no provider may be called); allow only the stubbed one.
+    monkeypatch.setattr(llm_service, "allowed_providers", {"groq"})
     monkeypatch.setattr(llm_service, "_has_api_key", lambda provider: provider == "groq")
     monkeypatch.setattr(llm_service, "_get_models", lambda *a, **k: ["m"])
     monkeypatch.setattr(llm_service, "_call_groq", lambda prompt, system, **k: seen.append(system) or "answer")

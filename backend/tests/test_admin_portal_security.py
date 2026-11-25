@@ -46,17 +46,23 @@ def test_admin_login_and_credentials():
 
 def test_non_admin_cannot_use_admin_login():
     """Verify regular accounts are rejected by admin login with 403 Forbidden."""
-    # Ensure a non-admin user exists
+    # Create the non-admin account here: an empty database (CI) has none to borrow.
+    email = f"portal_regular_{uuid.uuid4().hex[:8]}@sap.com"
+    password = secrets.token_urlsafe(16)
     db = SessionLocal()
-    non_admin = db.query(User).filter(User.is_admin == False).first()
+    db.add(User(email=email, name="Portal regular user", password_hash=hash_password(password), is_admin=False))
+    db.commit()
     db.close()
-    assert non_admin is not None
-
-    resp = client.post(
-        "/api/auth/admin-login",
-        json={"email": non_admin.email, "password": "wrongpassword"},
-    )
-    assert resp.status_code in (401, 403)
+    try:
+        # Rejected with a wrong password and with the account's real password.
+        for attempt in ("wrongpassword", password):
+            resp = client.post("/api/auth/admin-login", json={"email": email, "password": attempt})
+            assert resp.status_code in (401, 403)
+    finally:
+        db = SessionLocal()
+        db.query(User).filter(User.email == email).delete()
+        db.commit()
+        db.close()
 
 
 def test_document_and_sources_access_control():

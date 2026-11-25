@@ -246,6 +246,11 @@ def test_integration_real_retriever_and_chunk_uuids():
     init_db()
     db = SessionLocal()
     try:
+        # Needs the indexed knowledge base, i.e. a clone of the live database (conftest.py). CI's fresh
+        # database has no documents, so there is nothing real to retrieve.
+        from backend.app.models.chunk import DocumentChunk
+        if db.query(DocumentChunk.id).first() is None:
+            pytest.skip("no indexed knowledge base in the test database (CI's database starts empty)")
         query = "Explain billable item classes in Convergent Invoicing"
         retrieved = retrieval_service.hybrid_search(db, query, top_k=5)
         assert len(retrieved) > 0
@@ -266,6 +271,8 @@ def test_integration_real_retriever_and_chunk_uuids():
         first_packed = packing.packed_chunks[0]
         assert first_packed.chunk_id in retrieved_ids
         assert f"[{first_packed.chunk_id} | " in packing.packed_text
-        assert first_packed.tier in ("official_sap", "book", "self_authored", "official-sap-domain", "forum")
+        # Any tier the packer ranks (e.g. sap_partner_or_book for partner books, unreviewed for new uploads).
+        from backend.app.services.context_packing_service import TIER_RANK_PREFERENCE
+        assert first_packed.tier in TIER_RANK_PREFERENCE
     finally:
         db.close()

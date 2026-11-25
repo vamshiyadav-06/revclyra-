@@ -109,6 +109,8 @@ def test_sprint_forced_web_failure_fails_closed_without_llm_or_kb(monkeypatch):
 
 def test_sprint_stream_buffers_and_verifies_web_grounded_tcode_answer(monkeypatch):
     query = "Which T-Code displays a billing document in SAP BRIM?"
+    # The web search below is stubbed; CI sets WEB_FALLBACK_ENABLED=False, which would skip it entirely.
+    monkeypatch.setattr(settings, "WEB_FALLBACK_ENABLED", True)
     monkeypatch.setattr(messages_api.intent_analyzer, "analyze", lambda *_a, **_k: _analysis(query))
     monkeypatch.setattr(messages_api.web_search_service, "search_sap_authoritative", lambda *_a, **_k: [{
         "source_id": "web_1_help.sap.com", "title": "SAP Help", "url": "https://help.sap.com/example",

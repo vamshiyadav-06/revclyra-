@@ -156,8 +156,13 @@ def test_embedding_columns_are_pgvector_384():
         )).fetchall())
         indexes = {r[0] for r in conn.execute(text(
             "SELECT indexname FROM pg_indexes WHERE tablename = 'document_chunks'"))}
-    assert types == {t: f"vector({settings.EMBEDDING_DIM})"
-                     for t in ("document_chunks", "github_repo_chunks", "web_doc_chunks", "messages")}
+    # chunk_embeddings (migration 0019) holds candidate profiles of 384 or 1024 dimensions, so its column is
+    # an unsized vector; ck_chunk_embedding_vector_dimensions pins each row's size instead.
+    assert types == {
+        **{t: f"vector({settings.EMBEDDING_DIM})"
+           for t in ("document_chunks", "github_repo_chunks", "web_doc_chunks", "messages")},
+        "chunk_embeddings": "vector",
+    }
     assert {"ix_document_chunks_embedding_hnsw", "ix_document_chunks_fts"} <= indexes
 
 
@@ -232,7 +237,9 @@ def test_new_chunks_continue_insertion_order(temp_document):
         older_max = conn.execute(text(
             "SELECT MAX(insertion_order) FROM document_chunks WHERE document_id <> :d"),
             {"d": temp_document}).scalar()
-    assert new_orders[0] > older_max and new_orders[1] > new_orders[0]
+    # An empty database (CI) has no older chunks to compare with; the new ones must still be in order.
+    assert older_max is None or new_orders[0] > older_max
+    assert new_orders[1] > new_orders[0]
 
 
 def test_document_delete_removes_chunks_and_vectors(temp_document):
@@ -251,6 +258,8 @@ def test_document_ingest_retrieve_and_delete_via_api(monkeypatch, tmp_path):
     from backend.app.services.retrieval_service import retrieval_service
 
     monkeypatch.setattr(settings, "DOCUMENTS_DIR", tmp_path)  # keep knowledge_base/documents untouched
+    # An unset ADMIN_API_KEY (CI) disables key access, so give this test its own key.
+    monkeypatch.setattr(settings, "ADMIN_API_KEY", f"pytest-admin-key-{uuid.uuid4().hex}")
     client = TestClient(main.app)
     headers = {"X-Admin-Key": settings.ADMIN_API_KEY}
     term = f"PGMIGR{uuid.uuid4().hex[:8].upper()}"
@@ -296,7 +305,7 @@ def test_document_ingest_retrieve_and_delete_via_api(monkeypatch, tmp_path):
             db.commit()
 
 
-def test_pgvector_nearest_neighbour_on_stored_vectors():
+def test_pgvector_nearest_neighbour_on_stored_vectors(temp_document):  # stored vectors exist even in CI
     with engine.connect() as conn:
         chunk_id = conn.execute(text("SELECT id FROM document_chunks ORDER BY insertion_order LIMIT 1")).scalar()
         top = conn.execute(text(
@@ -305,7 +314,7 @@ def test_pgvector_nearest_neighbour_on_stored_vectors():
     assert top.dist == pytest.approx(0.0, abs=1e-6)
 
 
-def test_concurrent_sessions_read_and_write():
+def test_concurrent_sessions_read_and_write(temp_document):  # chunks to read exist even in CI
     emails = [f"pytest-concurrency-{uuid.uuid4()}@example.com" for _ in range(24)]
 
     def read_task(_):
