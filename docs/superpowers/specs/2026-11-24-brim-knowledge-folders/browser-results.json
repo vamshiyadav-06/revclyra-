@@ -1,0 +1,335 @@
+{
+  "when": "2026-11-24T16:12:31.862Z",
+  "results": [
+    {
+      "name": "admin sign-in lands on the Dashboard",
+      "ok": true,
+      "detail": "/admin"
+    },
+    {
+      "name": "BRIM is the first entry under Knowledge & AI",
+      "ok": true,
+      "detail": "BRIM | Documents & ingestion | Sources & repository | Retrieval sandbox"
+    },
+    {
+      "name": "BRIM page: exactly one highlighted link, /admin/brim",
+      "ok": true,
+      "detail": "[\"/admin/brim\"]"
+    },
+    {
+      "name": "eight folders in the agreed order",
+      "ok": true,
+      "detail": "SOM: Subscription Order Management | CC: Convergent Charging | CI: Convergent Invoicing | FI-CA: Contract Accounts Receivable & Payable | CM: Convergent Mediation | RAR: Revenue Accounting & Reporting | Cross-Module Integration | Unclassified Documents"
+    },
+    {
+      "name": "folder names match the API",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Documents tile equals the API total",
+      "ok": true,
+      "detail": "66 vs 66"
+    },
+    {
+      "name": "Knowledge chunks tile equals the API total",
+      "ok": true,
+      "detail": "959 vs 959"
+    },
+    {
+      "name": "coverage tile is named Preliminary Topic Coverage",
+      "ok": true,
+      "detail": "Documents | Knowledge chunks | Pages | Stored data | Preliminary Topic Coverage"
+    },
+    {
+      "name": "the page never claims verified coverage",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no horizontal scroll at 1440 (overview)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "upload through the Documents page registered the file",
+      "ok": true,
+      "detail": "brim-e2e-som-1795536389528.txt"
+    },
+    {
+      "name": "processing started for the uploaded document only",
+      "ok": true,
+      "detail": "status 200"
+    },
+    {
+      "name": "the document finished processing (chunks + embeddings)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "without any BRIM action, the document is filed in SOM",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "SOM folder page lists it",
+      "ok": true,
+      "detail": "Brim E2E Som 1795535183821 | Brim E2E Som 1795535984345 | Brim E2E Som 1795536389528"
+    },
+    {
+      "name": "inside a folder, BRIM stays the one highlighted link",
+      "ok": true,
+      "detail": "[\"/admin/brim\"]"
+    },
+    {
+      "name": "topics use only the four evidence levels",
+      "ok": true,
+      "detail": "No matching evidence | Requires verification"
+    },
+    {
+      "name": "arrow keys on the folder list do not move the document",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Move puts the document in CC, marked manual",
+      "ok": true,
+      "detail": "manual"
+    },
+    {
+      "name": "focus goes to the Documents heading after a move",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CC folder shows it with a Moved badge",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Reset returns it to SOM as automatic",
+      "ok": true,
+      "detail": "Reset -> auto"
+    },
+    {
+      "name": "Reclassify all asks for confirmation and focuses Confirm",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "confirmed reclassification reports how many were queued",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "a second Reclassify all while one runs is refused (409) or the first already finished (202)",
+      "ok": true,
+      "detail": "status 409: Reclassification is already running."
+    },
+    {
+      "name": "after Reclassify all the document is still in SOM",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "an empty folder shows the empty state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "an empty folder lists its full checklist as No matching evidence",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "an unknown folder id returns to the BRIM overview",
+      "ok": true,
+      "detail": "/admin/brim"
+    },
+    {
+      "name": "light 1440: overview renders in light mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light 1440: overview has no horizontal page scroll",
+      "ok": true,
+      "detail": "1440 vs 1440"
+    },
+    {
+      "name": "light 1440: som renders in light mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light 1440: som has no horizontal page scroll",
+      "ok": true,
+      "detail": "1440 vs 1440"
+    },
+    {
+      "name": "light 1440: unclassified renders in light mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light 1440: unclassified has no horizontal page scroll",
+      "ok": true,
+      "detail": "1440 vs 1440"
+    },
+    {
+      "name": "light 1024: overview renders in light mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light 1024: overview has no horizontal page scroll",
+      "ok": true,
+      "detail": "1024 vs 1024"
+    },
+    {
+      "name": "light 1024: som renders in light mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light 1024: som has no horizontal page scroll",
+      "ok": true,
+      "detail": "1024 vs 1024"
+    },
+    {
+      "name": "light 1024: unclassified renders in light mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light 1024: unclassified has no horizontal page scroll",
+      "ok": true,
+      "detail": "1024 vs 1024"
+    },
+    {
+      "name": "light 390: overview renders in light mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light 390: overview has no horizontal page scroll",
+      "ok": true,
+      "detail": "390 vs 390"
+    },
+    {
+      "name": "light 390: som renders in light mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light 390: som has no horizontal page scroll",
+      "ok": true,
+      "detail": "390 vs 390"
+    },
+    {
+      "name": "light 390: unclassified renders in light mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "light 390: unclassified has no horizontal page scroll",
+      "ok": true,
+      "detail": "390 vs 390"
+    },
+    {
+      "name": "dark 1440: overview renders in dark mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark 1440: overview has no horizontal page scroll",
+      "ok": true,
+      "detail": "1440 vs 1440"
+    },
+    {
+      "name": "dark 1440: som renders in dark mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark 1440: som has no horizontal page scroll",
+      "ok": true,
+      "detail": "1440 vs 1440"
+    },
+    {
+      "name": "dark 1440: unclassified renders in dark mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark 1440: unclassified has no horizontal page scroll",
+      "ok": true,
+      "detail": "1440 vs 1440"
+    },
+    {
+      "name": "dark 1024: overview renders in dark mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark 1024: overview has no horizontal page scroll",
+      "ok": true,
+      "detail": "1024 vs 1024"
+    },
+    {
+      "name": "dark 1024: som renders in dark mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark 1024: som has no horizontal page scroll",
+      "ok": true,
+      "detail": "1024 vs 1024"
+    },
+    {
+      "name": "dark 1024: unclassified renders in dark mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark 1024: unclassified has no horizontal page scroll",
+      "ok": true,
+      "detail": "1024 vs 1024"
+    },
+    {
+      "name": "dark 390: overview renders in dark mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark 390: overview has no horizontal page scroll",
+      "ok": true,
+      "detail": "390 vs 390"
+    },
+    {
+      "name": "dark 390: som renders in dark mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark 390: som has no horizontal page scroll",
+      "ok": true,
+      "detail": "390 vs 390"
+    },
+    {
+      "name": "dark 390: unclassified renders in dark mode",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "dark 390: unclassified has no horizontal page scroll",
+      "ok": true,
+      "detail": "390 vs 390"
+    },
+    {
+      "name": "no console errors",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

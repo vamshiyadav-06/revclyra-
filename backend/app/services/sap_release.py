@@ -1,0 +1,101 @@
+"""
+SAP release vocabulary and explicit-only release detection (pure, no I/O).
+
+`extract_releases` finds the versioned release mentions in a piece of text ("S/4HANA 2023", "ECC 6.0 EHP8").
+`detect_sap_release` decides which single release a document is *for*, and is deliberately conservative: unknown
+stays None. A wrong stored release would down-rank correct passages later, so it answers only when the source
+explicitly identifies its applicable release (a filename or title that names exactly one, or an applicability line
+such as "Applies to: SAP S/4HANA 2023" in the first pages). Passing mentions, repeated mentions, frequency counts,
+ambiguous names and conflicting statements all yield None, and it never returns a less specific release than the
+source names.
+"""
+
+import re
+from typing import Optional, Set, Tuple
+
+# "S/4HANA 2023", "S4HANA Cloud 2308", "ECC 6.0 EHP8". Only versioned mentions count as a release.
+_S4_RELEASE = re.compile(r"\bs/?4\s?hana(?:\s+(?:public\s+|private\s+)?cloud)?\s+(\d{4})\b", re.IGNORECASE)
+_ECC_RELEASE = re.compile(r"\b(ecc\s*6(?:\.0)?(?:\s*ehp\s?\d+)?)\b", re.IGNORECASE)
+
+# An applicability statement is a LINE that starts (after blanks, bullets or a table pipe) with a label, a ":" or "-"
+# separator on the same line, and the rest of that line. Anchoring at the line start rejects "Source release: ECC
+# 6.0", "the release - S/4HANA 2023 - introduced ..." and "Pre-Release: ..."; the separator must follow the label
+# directly and may not cross a newline, so "Release notes: ..." and "Release:<newline>S/4HANA 2023 notes" do not count.
+_APPLICABILITY_LINE = re.compile(
+    r"^[ \t •·*|\-–—]*"
+    r"(?:product\s+version|release|version|applies\s+to|applicable\s+to|valid\s+for)"
+    r"[ \t ]*[:\-–—][ \t ]*(?P<rest>[^\r\n]{1,200})(?=[\r\n]|\Z)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_LEADING_SAP = re.compile(r"^sap\s+", re.IGNORECASE)
+# After the release only closing punctuation, a table pipe or blanks may follow: "and later", "(on-premise)",
+# "- 2024" or "must migrate" make the statement open-ended or about something else, so it is not explicit.
+_STATEMENT_END = re.compile(r"[ \t ]*[)\].,;:|*]*[ \t |*]*")
+# In a filename or title a release followed by more digits ("S4HANA_2021_2023", "S4HANA_2023_01") is ambiguous.
+_MORE_DIGITS = re.compile(r"\W*\d")
+# "ECC_6_0_EHP8": the separator between 6 and 0 stands in for the decimal point.
+_ECC_UNDERSCORE_DECIMAL = re.compile(r"(?i)((?<![a-z0-9])ecc[\s_\-]*6)[_\-](0)(?!\d)")
+
+
+def extract_releases(text: str) -> Set[str]:
+    found = {f"s4hana {m.group(1)}" for m in _S4_RELEASE.finditer(text or "")}
+    found |= {re.sub(r"\s+", "", m.group(1).lower()) for m in _ECC_RELEASE.finditer(text or "")}
+    return found
+
+
+def _name_releases(*names: Optional[str]) -> Tuple[Set[str], bool]:
+    """Releases named in a filename or title, and whether any mention is ambiguous.
+
+    Underscores and hyphens are word separators there, and "ECC_6_0" reads as "ECC 6.0". A release followed by more
+    digits is ambiguous (a second year, a document number).
+    """
+    found: Set[str] = set()
+    ambiguous = False
+    for name in names:
+        name = _ECC_UNDERSCORE_DECIMAL.sub(r"\1.\2", name or "")
+        name = re.sub(r"[_\-]+", " ", name)
+        for regex in (_S4_RELEASE, _ECC_RELEASE):
+            for match in regex.finditer(name):
+                if _MORE_DIGITS.match(name, match.end()):
+                    ambiguous = True
+                found |= extract_releases(match.group(0))
+    return found, ambiguous
+
+
+def _stated_releases(text: Optional[str]) -> Set[str]:
+    """Releases an explicit applicability line states (the release directly follows the label and ends the line).
+
+    A line that starts with a release but is not clean (more text after it) is not explicit and is ignored, except
+    that if it names several different releases they are all returned so the caller sees a conflict.
+    """
+    found: Set[str] = set()
+    for line in _APPLICABILITY_LINE.finditer(text or ""):
+        rest = _LEADING_SAP.sub("", line.group("rest").strip(), count=1)
+        lead = _S4_RELEASE.match(rest) or _ECC_RELEASE.match(rest)
+        if not lead:
+            continue
+        if _STATEMENT_END.fullmatch(rest, lead.end()):
+            found |= extract_releases(lead.group(0))
+        else:
+            others = extract_releases(rest)
+            if len(others) > 1:
+                found |= others
+    return found
+
+
+def detect_sap_release(filename: Optional[str], title: Optional[str], text: Optional[str]) -> Optional[str]:
+    """The one release a document explicitly identifies as its own, or None. Never guesses."""
+    named, ambiguous = _name_releases(filename, title)
+    if ambiguous or len(named) > 1:
+        return None
+    stated = _stated_releases(text)
+    if len(stated) > 1:
+        return None
+    if named and stated and named != stated:
+        return None
+    chosen = next(iter(named or stated), None)
+    # A bare "ecc6" / "ecc6ehp8" is a different string from "ecc6.0..." for the same product, so it would later
+    # mismatch; never answer with a less specific ECC release.
+    if chosen and chosen.startswith("ecc") and not chosen.startswith("ecc6.0"):
+        return None
+    return chosen

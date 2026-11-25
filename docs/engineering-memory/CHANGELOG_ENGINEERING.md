@@ -1,0 +1,474 @@
+## 2026-11-25 - Super Admin: Settings and Profile open inside the admin portal (frontend only)
+
+* The sidebar Settings row and the account menu now open `/admin/settings` and `/admin/profile`. These render the shared Settings and Profile pages inside the admin shell, instead of leaving for `/app/settings` and `/app/profile`.
+* Sign out on the admin Settings page returns to `/admin/login`, via the new optional `SettingsPage.signOutPath`. The chat app is unchanged.
+* Verification: vitest 362, `tsc` clean, build passes; browser 83/83 (light and dark, 390 and 1440).
+* `redesign.patch` was rebuilt as a layer below the BRIM patch. Rollback order: BRIM first, then redesign; verified byte-exact against HEAD.
+
+## 2026-11-24 - BRIM knowledge folders, Phase 1 (uncommitted)
+
+* **New admin area:** Super Admin › Knowledge & AI › BRIM, with eight folders (SOM, CC, CI, FI-CA, CM, RAR, Cross-Module Integration, Unclassified). Each shows documents, pages, chunks, stored data and **Preliminary Topic Coverage** (keyword evidence, not verified knowledge), in four levels.
+* **Classifier:** deterministic, from chunk text. It reuses `corpus/module_tagger.MODULE_RULES` read-only.
+  * Only BRIM-specific strong matches count.
+  * The filename only breaks exact ties.
+  * Mixed documents go to Cross-Module.
+  * Versions: `CLASSIFIER_VERSION` 4, `TAXONOMY_VERSION` 3.
+* **Filing pipeline:**
+  * `document_processing_service.queue_brim_classification` only enqueues, after the success and failure commits.
+  * An in-process worker classifies each document in its own transaction, with a per-document advisory lock and 3 attempts.
+  * Content-identity staleness: file hash, status, chunk count and insertion-order range, plus versions.
+  * GET endpoints never classify.
+* **Migration `0020_document_categories`:** `document_categories`, `document_module_mappings`, `document_topic_evidence`, all cascading on document delete. No existing table is altered.
+* **API:** `/api/knowledge/brim` (Super Admin only): GET folders, GET folder, PATCH document folder (audited), POST reclassify (202/409, audited).
+* **No change to retrieval, embeddings, chunking, ranking, generation, T-code verification, citations, billing, prompts or auth.**
+* **Verification:**
+  * 102 new backend tests.
+  * Full suite compared with the baseline: no BRIM regression (see the report §9).
+  * vitest 358, `tsc` clean, build passes.
+  * Browser 66/66.
+  * Five independent review checkpoints; every Critical and High finding fixed.
+* **Incident:** the owner's own backend, running from this tree with `AUTO_MIGRATE` on, applied 0020 to `sap_brim_dev`. The owner kept it.
+* **Report and rollback:** `docs/superpowers/specs/2026-11-24-brim-knowledge-folders/`.
+
+## 2026-11-24 - Super Admin UI/UX redesign (frontend only)
+
+* Follow-up: restyled to match the chat workspace (light sidebar, text rows, 55px top bar, flat pages, a plain stats strip, 32/28px buttons) after the owner's review. No behaviour change. Browser: 63/63.
+* Follow-up 2: the account menu (avatar, name, email; Appearance and Sign out) moved from the top bar to the bottom of the sidebar, like the chat workspace. It opens upward; compact mode shows only the avatar and opens beside the rail; it sits at the bottom of the mobile drawer. Same logout and redirect. vitest 319 passed (a new test checks it renders in the sidebar, not the header); browser 69/69.
+
+* Super Admin moved to a layout route (`pages/admin/AdminLayout.tsx`) with a fixed sidebar and one URL per section.
+  * Sidebar: categories collapse independently, the active category auto-expands, exactly one page is highlighted, compact icon mode, mobile drawer.
+  * Header: sign-in switch, User Chat Workspace, notifications from real counts, profile menu with Appearance and Sign out.
+  * `AdminDashboard.tsx` removed; its sections moved verbatim into their own pages. Navigation config: `components/admin/shell/adminNav.ts`.
+* New Dashboard (`/admin`) showing live counts from existing endpoints only: organisations, individual users, documents and chunks, locked accounts. Each tile has its own loading and error state.
+* Organisations page:
+  * 5 status tiles; the `?status=` filter lives in the URL.
+  * One unfiltered list request, filtered on the client (same rows as the server's equality filter).
+  * Action logic unchanged.
+* Login lockouts got their own page with UTC-correct timestamps. Documents page has one heading instead of two.
+* Styling is scoped to `.adm-shell` (`admin-shell.css`). Charcoal on orange (WCAG AA), brand palette, light and dark mode. `organisation.css` is untouched.
+* No backend, API, auth, schema, RAG or billing change.
+* Verification:
+  * `tsc` clean; `vitest run src` 318 passed (baseline 299; the dashboard markup test was replaced); `vite build` passed.
+  * oxlint: no new warnings.
+  * Browser: 61/61 checks against a real backend and a throwaway database, in light and dark mode, at desktop, tablet and mobile widths.
+
+## 2026-11-16 - RAG stage architecture: rollout fixes before merge
+
+* `THIN_EVIDENCE_POLICY_ENABLED` now defaults to False (`config.py`); its reach is unmeasured, so thin evidence keeps today's Reference-mode behavior until the owner enables it after measuring on a live corpus. The `test_flag_defaults` expectation, the design spec (dated amendment), `DEPLOYMENT.md`, `KNOWN_ISSUES.md` (RAG-STAGE-006) and `IMPLEMENTATION_MAP.md` were updated to match.
+* `backend/tests/conftest.py` blanks every provider and web-search key (settings and process environment) before any service is imported, so no test can reach a live provider; new `backend/tests/test_no_live_provider_keys.py` (failed before the guard, passes now). `KNOWN_ISSUES.md` RAG-STAGE-007 fixed. The two tests that used to fail only with the local `.env` now pass.
+* `DEPLOYMENT.md`: added the single-part-question corrective-confidence caveat.
+* Verification (offline, `-m "not live"`): 226 passed (rag-stage and pipeline suites), 105 passed + 2 failed (DB), 23 passed + 1 failed (DB), 52 passed + 9 errors (DB), capacity suite 19 passed + 2 failed (DB) with one DB-dependent test hanging and deselected. All failures, errors and the hang need PostgreSQL, which was down (blocked, not passed). Not changed: relevance floor, corrective-passage rescoring, lightweight-path default, `answer_quality_evaluator.py`. Nothing committed. Details: `NEXT_SESSION.md`.
+
+## 2026-11-14 - RAG stage architecture (trace, evidence quality, adaptive router, corrective retrieval, thin-evidence policy, optional cross-encoder)
+
+* New `backend/app/services/rag_stages/` package wired into `rag_service._answer_pipeline`, behind `RAG_STAGE_TRACE_ENABLED`, `EVIDENCE_QUALITY_ENABLED`, `ADAPTIVE_RAG_ROUTER_ENABLED`, `CORRECTIVE_RETRIEVAL_ENABLED`, `THIN_EVIDENCE_POLICY_ENABLED` (default on) and `CROSS_ENCODER_RERANK_ENABLED` (default off); a flag off restores that stage's previous behavior. Tuning settings and the cross-encoder image-bake step are in `DEPLOYMENT.md`.
+* Behavior changes: thin evidence now forces strict grounding for that request, and with no usable passage after the corrective retry and web fallback the reply is a plain abstain (`source_type` `insufficient_evidence`, free like a refusal; `FREE_SOURCE_TYPES` in `thin_evidence.py` is used by `api/messages.py`). Simple SAP questions are exempt. `llm_service`/`rag_service` read `effective_reference_mode()` instead of `settings.REFERENCE_MODE_ENABLED`. `QueryRoutingDecision` has a new optional `retrieval_mode`.
+* `backend/tests/conftest.py` pins the five default-on flags off for every test (session- and function-scoped), opt-in fixture `rag_stages_on`. Added after a bisect showed module-scoped fixtures in `test_bp_block_regression.py` ran with the flags on (and evidence reorder broke citation order; `assess_evidence` now preserves the reranker order).
+* `citation_evaluator.py` and `followup_evaluator.py` treat `insufficient_evidence` like a refusal (`test_evaluation_abstain_scorers.py`, 4 tests). `answer_quality_evaluator.py` (about line 180) has the same gap and was not touched (owner's uncommitted edits).
+* New tests: `test_rag_stage_trace`, `test_rag_evidence_quality`, `test_rag_adaptive_router`, `test_rag_corrective_retrieval`, `test_rag_thin_evidence_policy`, `test_rag_cross_encoder`, `test_evaluation_abstain_scorers`.
+* Verification (offline, `-m "not live"`): 167 passed (new files + hot-path/scholar-latency/adaptive-pipeline/reference-mode); 75 passed, 1 failed (database connection, blocked) for bp-block/token-savings/chat-modes/intent/generation-unavailable/stream-authorization; 55 passed, 2 failed (environment-dependent: local `.env` key settings), 9 errors (`test_query_router` PostgreSQL fixture, blocked); evaluator suites 42 passed. PostgreSQL was down, so no database, cross-tenant, live-provider, Docker or real-corpus run; offline timing not run; real cross-encoder never loaded; no quality or latency claim. Nothing committed. Details and deferred minor findings: `NEXT_SESSION.md`.
+
+## 2026-11-13 - SAP BRIM RAG evaluation integrity
+
+* The RAG audit confirmed the core architecture already exists: access-filtered dense/BM25/identifier retrieval with RRF, reranking, evidence selection, claim/citation verification, fallbacks, and shared Scholar stream/non-stream pipeline. No duplicate services or auth/tenant behavior were introduced.
+* `retrieval_evaluator.py` now scores Recall@5/10, MRR, and nDCG@10 only with independently reviewed document/page labels; retriever-generated chunk IDs are ignored. Keyword matching is named a proxy. `run_evaluation.py --dataset <reviewed.jsonl>` accepts custom reviewed datasets, marks unsupported metrics `NOT ESTABLISHED`, records safe run provenance (timestamp, commit, dataset/prompt hashes and whitelisted settings), and only writes a baseline when explicitly requested.
+* `answer_quality_evaluator.py` no longer derives fake claim rates from a scalar grounding score, uses Scholar's audited claim counts when available, excludes non-material statuses, requires exact evidence excerpts for identifier precision, and excludes empty denominators from refusal/identifier scores. Missing external judge output is no longer replaced with a heuristic score labeled as an LLM judge. Key-fact token overlap remains explicitly a proxy.
+* Verification: focused offline evaluation and dataset selection **38 passed**; Python compilation passed. No live provider/database benchmark was run. Independent SME relevance labels and corpus version are still missing, so quality metrics remain `NOT ESTABLISHED`. See `NEXT_SESSION.md` for the full handoff and blockers.
+
+## 2026-11-11 - Production readiness (deployment audit)
+
+* Forced production defaults in the prod compose file, hardened Caddy container, `preflight --expect-production`, Redis-outage degradation in the rate limiter, hashed published-secret denylist, `scripts/production/` (validate, deploy, backup, cron, restore rehearsal), CI workflow, deployment docs. Details and open owner actions: NEXT_SESSION.md.
+
+## 2026-11-11 - One env template
+
+* `.env.example` is now the production template; `.env.production.example`, `.env.staging.example`, `.env.e2e.example` removed. Docs, staging scripts, `.gitignore` and `test_deployment_config.py` / `test_single_env_file.py` updated (37 passed). Local development uses the example in SETUP.md 4.4.
+
+## 2026-11-06 - Deployment fixes: stale test fakes, compose health ordering, rollback and key-rotation docs
+
+* The 10 failing backend tests were stale fixtures, not application defects: the sign-up fakes did not supply the database default `preferred_language` (a real commit + refresh does), and the login fake session lacked `execute`, which the token-wallet top-up calls on sign-in and `/me`. Fixed in `test_audit_access.py`, `test_audit_auth.py` and `test_security_audit_characterization.py`; no test was skipped or deleted and no production code changed for this.
+* `docker-compose.prod.yml`: `web` now waits for the backend to be `service_healthy` (was a plain start-order dependency); asserted in `test_deployment_config.py`.
+* `DEPLOYMENT.md`: `REGISTRATION_ENABLED` row, a Roll back section, and the Groq/Gemini/OpenRouter keys committed in `685bb31` named for rotation (no values; history not rewritten).
+* Verified: `pytest backend/tests -m "not live"` with providers disabled 886 passed, 2 skipped, 7 deselected; Vitest 271 passed (47 files); `tsc -b` and `vite build` clean; `npm audit --omit=dev` 0 vulnerabilities; `docker compose config` valid; both Dockerfiles pass `docker build --check`; Caddyfile validated with `caddy validate` (open and basic_auth); all 15 migrations applied to a fresh disposable database, `downgrade -1` and re-upgrade worked, and the temp database was dropped.
+* Not verified: Docker image builds and the running stack (C: has about 1.6 GB free; the backend image installs PyTorch), HTTPS issuance, chat streaming through Caddy, any live Groq/Gemini/OpenRouter call, upgrading an existing populated database, and a browser session.
+
+## 2026-11-06 - Question language setting
+
+* Settings > Language now has a **Question language** dropdown beside Answer language, with a first option "Same as answer language" (the old behaviour, and the default). New nullable column `users.question_language` (migration `0015_question_language`, additive), `PATCH /api/auth/me/question-language` (`{language: code|null}`, 422 for unknown codes), `question_language` on the user response, and `languages.question_language_of()`. `api/messages.py` (Sprint stream and Scholar stream) translates the question to English from the question language instead of the answer language, so a user who reads English answers but types Telugu is no longer refused as off-topic.
+* Tests: `test_languages.py` + `test_company_info.py` 30 passed; Vitest 47 files / 271 passed; `tsc -b` and `vite build` passed. Not run: the migration on a real database (the next backend start with `AUTO_MIGRATE=true` applies it; additive) and a browser check of the two dropdowns. Translation quality depends on the live model and was not exercised.
+
+## 2026-11-06 - Questions about Clyptus are answered, not refused
+
+* The SAP-only classifier refused "What is Clyptus?" in Sprint and Scholar. New `backend/app/services/company_info.py` detects questions about Clyptus / Clyptus.AI or "who built you" and returns a fixed profile taken from the landing page's About text (no model call, so nothing is invented). Hooked into `_sprint_route`/`_sprint_result`/the Sprint stream in `api/messages.py` and the scope gate in `rag_service._answer_pipeline`; stored `source_type` is `conversational`. Turns with attachments are unaffected; unrelated off-topic questions are still refused.
+* Owner action: the profile text lives in `COMPANY_ANSWER`; edit it there (and the landing page) if the company description changes.
+* Tests: new `backend/tests/test_company_info.py` 22 passed; `test_chat_modes`, `test_sap_restriction`, `test_query_router` 34 passed (providers disabled, no live calls). Not checked in a browser or against the live LLM; the HTTP streaming path was exercised only through the shared route helper, not an end-to-end request.
+
+## 2026-11-05 - Staging controls, secure refresh, AI stream reliability, regression coverage
+
+* Closed public individual registration by default in backend configuration and the frontend build; the API remains authoritative. Staging uses Basic auth on every route except `/health`, a loopback web bind, separate Compose project/volumes, and a staging preflight.
+* Added `.env.staging.example`, safe secret initialization, isolated staging deploy/public-bind/load/recovery scripts, `docs/STAGING_DEPLOYMENT.md`, a local fake-provider E2E Compose overlay, and Playwright browser specs. Deployment and recovery scripts do not delete volumes or DBs.
+* Frontend refreshes once through the rotating HttpOnly cookie endpoint after an authenticated 401, deduplicates concurrent refreshes, and preserves cached login state across temporary network/5xx startup failures.
+* LLM paths now share request deadlines and SDK timeout caps; stream errors after partial output stop without provider-switch concatenation; truncation continuation stays on the originating model; cancelled SDK streams are closed; provider error logs omit response bodies; messages, history, attachment text, and provider prompts observe configured limits.
+* Evidence: focused backend AI/deployment suite 71 passed; refresh-token suite 30 passed; broader auth/RAG/query selection 110 passed; conversation-memory suite 19 passed; provider fallback module with explicit disabled sentinel 9 passed; frontend 39 files / 249 passed; `tsc -b && vite build` passed; Playwright listed 3 tests. A first broad run had invalid provider isolation because empty environment values did not override `.env` (whether any request was billable is unknown). A later safe non-live backend run passed 112 tests / deselected 7, then stopped on a local PostgreSQL fixture setup error. No full backend count is claimed. Docker Engine was unavailable, so Docker image build, fresh Compose DB creation, browser run, load, and recovery remain unverified. No live server, push, or data deletion occurred.
+
+## 2026-11-04 - Deployment readiness: production Docker stack, env templates, same-origin API
+
+* Owner request: "make the project deployment ready, make the instructions clear, write correct .env example files, then push to main" (vamshiyadav-06/SAP_chatbot).
+* Blocker fixed (KNOWN_ISSUES FE-001, audit F-11): the SPA called the hard-coded `http://localhost:8000/api`. New `frontend/src/services/apiBase.ts`: `VITE_API_BASE_URL` at build time, default same-origin `/api`; `api.ts` and `RAGInspectorPanel.tsx` use it; `apiGetChats`/`apiGetDocuments` build query strings with the existing `withQuery` instead of `new URL()` (which throws on a relative base; page 0 / status "all" still omitted). `vite.config.ts`: dev/preview proxy target `VITE_DEV_API_PROXY_TARGET` (default `http://localhost:8000`); the build CSP `connect-src` no longer lists `localhost:8000` (only `'self'` plus an absolute API origin if configured). "Cannot reach the server" message no longer names localhost.
+* New production stack: `docker-compose.prod.yml` (project `sap_brim_prod`; `postgres` and `backend` unpublished; `web` on 80/443; json-file log rotation), `backend/Dockerfile` (python:3.12-slim, CPU-only torch, embedding + RapidOCR models baked in so the non-root user never writes to site-packages, `HF_HUB_OFFLINE=1`, `APP_UID` build arg, healthcheck on `/health`, CMD = `alembic upgrade head` then one uvicorn worker), root `.dockerignore` (allowlist: only `backend/`, no `.env`, tests, evaluation or snapshots), `frontend/Dockerfile` (node:22-slim build, caddy:2-alpine), `frontend/Caddyfile` (automatic HTTPS for `APP_DOMAIN`, `/api/*` with `flush_interval -1`, `/health`, SPA fallback, CSP `frame-ancestors 'none'`, `microphone=(self)` for voice input, HSTS except on localhost, immutable `/assets`), `frontend/.dockerignore`. Compose sets `AUTO_MIGRATE=False` and `TRUSTED_PROXIES=172.16.0.0/12,10.0.0.0/8,192.168.0.0/16` (uvicorn 0.54 accepts CIDR).
+* Env templates: `.env.example` restructured for local development (required values listed first; keys and values unchanged); new `.env.production.example` (server: `COMPOSE_FILE`, `APP_DOMAIN`, `ALLOWED_ORIGINS`, `APP_UID`, ports, `DATABASE_URL` host `postgres`, `ENVIRONMENT=production`); new `frontend/.env.example` (`VITE_API_BASE_URL`, `VITE_DEV_API_PROXY_TARGET`). `.gitignore` allows `.env.production.example`.
+* Startup guard (`config.security_settings_errors`): with `ENVIRONMENT=production` the backend refuses a `change-me`/`change_me`/`changeme` password in `DATABASE_URL` or `SUPER_ADMIN_PASSWORD` (the template DB password would otherwise silently become the real one on first volume init). Development is unchanged.
+* Docs: new `DEPLOYMENT.md` (server requirements, Docker install, `.env`, start, knowledge base by backup restore or ingestion + tiers, smoke test, updates, backups with cron, secret rotation, capacity, troubleshooting, other hosting options, go-live checklist). README (Docker support, Deployment, structure, known limitations, org member passwords), SETUP.md (§1, §4 table, §8, §10 proxy, §11 sign-up is open and `INVITE_CODE` is gone, §14, §15 points to DEPLOYMENT.md, troubleshooting), `docker-setup/README.md`.
+* Restore commands rehearsed on a scratch database `sap_brim_ai_deploycheck` (schema-only dump of `sap_brim_ai_test`, database created like the init script with `vector` installed by the superuser): `pg_restore --no-owner --role=sap_brim_ai --no-comments --exit-on-error` exit 0, 20 tables owned by `sap_brim_ai`; scratch database dropped afterwards. `pg_dump -U sap_brim_ai` works without the superuser (the local volume's superuser is `postgres`, not the template's `sap_assistant`). pgvector 0.8.7 is not a trusted extension, hence the superuser restore with `--role`.
+* Smoke test (no image build): real `frontend/Caddyfile` + built `dist` in `caddy:2-alpine` (v2.11.7), `backend` alias via a socat container to a host backend in `ENVIRONMENT=production` on the `_test` database: `/` 200 with the security headers and no HSTS on localhost; `/organisation/login` served `index.html`; `/assets/*` immutable; `/api/auth/me` 401 through Caddy vs 400 "HTTPS is required" direct (forwarded HTTPS trusted); HTTP 308 to HTTPS; SSE `processing-stream` first event at 0.45 s, ping at 12.4 s. Containers, network and pulled images removed; smoke backend stopped. An unrelated backend already listens on 127.0.0.1:8000 (owner's dev server, left running); the first smoke attempt hit it with unauthenticated GETs only. Vite dev proxy (`VITE_DEV_API_PROXY_TARGET` to a development-mode smoke backend): `/api/auth/me` 401, SSE first event 1.4 s, ping 12 s later (streams, not buffered).
+* Tests: new `backend/tests/test_deployment_config.py` (22: templates, compose structure, Dockerfile/Caddyfile/.dockerignore, placeholder guard) and `frontend/src/services/apiBase.test.ts` (8); `projectApi.test.ts` now expects the relative URL. Backend: deployment + env-file + audit-auth + security + scholar-latency + auth-isolation 81 passed. Frontend: Vitest 34 files / 212 passed; `npm run build` passed; oxlint on changed files: 1 pre-existing warning. `docker compose -f docker-compose.prod.yml config --quiet` and `docker compose config --quiet` exit 0; `caddy validate` valid for `localhost` and a public domain; `caddy fmt` no changes.
+* Not verified (KNOWN_ISSUES DEPLOY-001): building the two images (C: had about 4 GB free; Docker Desktop's disk is on C:), Let's Encrypt issuance, `knowledge_base` write permission for the container user, a full `docker compose up` on a server.
+* Before this change, the pending feature work was committed as `1b43069` (single-parent: the in-progress merge of Clyptus-Soft main was finished with `git merge --quit` so commit `685bb31`, which holds provider keys in `.env.example`, is not linked into the public repository). Full offline backend suite on that commit: 684 passed, 12 failed, 2 skipped, 7 deselected; the 12 are TEST-003/TEST-004 plus 2 Tavily image tests that fail only with `WEB_FALLBACK_ENABLED=false` (pass without it) and `test_rag_query_with_attached_document` (needs an LLM key; added to TEST-003).
+
+## 2026-11-04 - One-click organisation sharing ("Org" button, Share dialog); no like needed
+
+* Owner request, design approved in chat ("yes"): organisation users no longer like an answer before sharing it to the Knowledge Hub; sharing is in the Share dialog and in a one-click "Org" button next to Regenerate. Choices made in the approved design: a disliked answer can be shared; no confirmation step (the sharer or an org admin can remove it from the hub).
+* Backend: `POST /api/org/knowledge` no longer requires `feedback == "up"` (the 400 "Like this answer before sharing it." is gone); still own assistant answers only (400), 409 if already shared, and sharing still counts as the sharer's like in the hub. The chat rating is not changed by sharing.
+* Frontend: `orgShareState` drops the `feedback` input (shareable = organisation user + stored assistant answer that is not error/interrupted/refusal/security_policy). `ChatMessage`: "Org" button (building icon + "Org") after Regenerate in the answer action row, on every shareable answer (also older ones without Regenerate); spinner while sharing; then a green "Shared" mark plus a "View in Knowledge Hub" link under the row; errors under the row. The old like-gated "Share to organisation" button under the answer is removed. `SharePromptModal` takes `organisation={shared, sharing, error, onShare}` and shows a "Share with your organisation" section with "Share to Knowledge Hub" (same handler and state). Knowledge Hub empty state and the portal benefit text no longer mention liking. Docs: `docs/ORGANISATION_PORTAL.md` rule row ("One-click share"), API row and chat paragraph.
+* Found while checking screenshots: `index.css` `a{color:inherit;text-decoration:none}` (unlayered) also overrides Tailwind on links (added to KNOWN_ISSUES UI-001); the hub links put their styling on an inner span.
+* Tests (RED first): `test_org_knowledge.py` (unliked and disliked answers share with 201 and keep their rating; someone else's answer, the user's own question and an unknown id give 400); `orgShare.test.tsx` rewritten (11: state without a like, Org button after Regenerate and on older answers, none for individual users, Shared + hub link with span styling, old button gone, Share dialog section shown/shared/error/absent); `KnowledgeHubView.test.tsx` empty-state steps. Results: backend `test_org*.py` 78 passed; Vitest 33 files / 204 passed; `tsc -b` clean; `vite build` passed; no new oxlint warnings; `git diff --check` clean. Checked with static headless-Chromium screenshots (light/dark), not in the running app.
+
+## 2026-11-04 - Answer header alignment ("Regeneration #n" badge)
+
+* Owner request: "Regeneration #1 set the button alignment correctly".
+* Found with headless-Chromium screenshots of `ChatMessage` (built CSS, 390/600/900px, light/dark, admin and regular user):
+  * the header row used `items-center`, so when its badges wrapped (narrow window, or the admin badges) the "Saved ~n tokens" badge sat between the two lines instead of level with "Clyptus.AI";
+  * the "Regeneration #n" badge was the only square (`rounded`) badge with tighter padding, and could wrap;
+  * the admin Grounding badge (a `<button>`) rendered at 16px because `index.css` `button{font:inherit}` beats Tailwind's `text-xs` (KNOWN_ISSUES UI-001), which pushed the admin badges onto two lines.
+* Fix (`components/chat/ChatMessage.tsx`, `components/chat/GroundingScoreBadge.tsx`): header row `items-start` with 24px first line (name `leading-6`, saved badge in an `h-6` box); regeneration badge is a one-line pill like the other badges (`rounded-full px-2.5 gap-1.5 whitespace-nowrap shrink-0`, icon `aria-hidden`); Grounding badge's text size moved to its label span. Side effect: the name row is now 24px tall for every message (was 16px without badges), so the header no longer grows when a badge appears.
+* Tests: `components/chat/answerHeader.test.tsx` (4; three failed before the fix, the grounding one re-checked against the old file). Vitest 33 files / 199 passed; `tsc -b` clean; `vite build` passed; no new oxlint warnings (`ChatMessage.tsx:168` refs warning predates this); `git diff --check` clean. Checked in screenshots only, not in the running app.
+
+## 2026-11-04 - Chats saved in projects (server-side projects); answers keep generating until Stop
+
+* Owner request, design approved in chat ("yes": server-side projects).
+* Task 1 root cause: projects lived only in the browser (`projectService` + localStorage) with no link to any chat; the project page's "New chat"/"Start Chat" opened an ordinary chat at `/app`, so nothing was ever grouped despite the page saying so.
+  * Backend: migration `0009_projects` (additive, idempotent): `projects` (user-owned, ON DELETE CASCADE) and `chats.project_id` (FK ON DELETE SET NULL, index; FK in the migration only, like `users.organization_id`). `api/projects.py`: `GET/POST /api/projects`, `PATCH/DELETE /api/projects/{id}` (another account's id: 404; delete keeps the chats). `POST /api/chats` accepts `project_id` (own project only, else 404); `GET /api/chats?project_id=`; `ChatResponse`/`ChatListItem` return `project_id`.
+  * Frontend: `projectService` now uses the API and copies browser-saved projects to the server once (oldest first, each removed locally once stored; invalid ones dropped; the untouched old sample skipped); `PROJECTS_CHANGED` event keeps the sidebar and project page in step. Project page lists its chats (`ProjectChatList`) and "New chat" opens `/app?project=<id>`; ChatPage creates the first chat in that project and shows "New chat in project X" (an id that is not the user's project falls back to an ordinary chat). Project chats stay in the normal chat list.
+* Task 2 root causes (from the code): the Sprint/Scholar switch called `handleStopGeneration`; changing chats (including New chat) aborted the request; the backend's SSE generator stopped when the client disconnected, so nothing was saved; leaving the page showed no pending answer on return; in a hidden tab the 20 ms reveal ticker was throttled to as little as one tick per minute.
+  * Backend: `services/detached_stream.py` runs each answer generator in its own thread (context variables carried over) and feeds the response through a queue, so the answer finishes and is saved after a disconnect. Both stream handlers issue the stream id up front and wrap their generator; `save-partial` (sent by Stop) calls `stream_cancellations.cancel`, and the runner closes the generator before its next event. Limits: KNOWN_ISSUES STREAM-001.
+  * Frontend: mode switch no longer stops an answer; ChatPage detaches the on-screen stream on chat change or unmount instead of aborting (callbacks only update the page while their stream is still active, and a chat created after the user left no longer pulls them back); `answersInProgress` tracks running answers per chat (text, stream id, abort) so a reopened chat shows "Still generating this answer…", reloads when it arrives, shows a background failure once, and Stop there saves the partial answer; `revealStep` shows everything at once while `document.hidden`.
+* Tests (RED first): backend `test_projects.py` (10) and `test_detached_answers.py` (5; the disconnect test failed against the old wiring: the Sprint answer was not saved); frontend `answersInProgress.test.ts`, `reveal.test.ts`, `projectService.test.ts`, `ProjectChatList.test.tsx`, `projectApi.test.ts`; `userStorage.test.ts` lost its five localStorage-project cases (moved: account scoping and the customised sample are in `projectService.test.ts`, server isolation in `test_projects.py`); `AppLayout.test.tsx` mock updated.
+* Verification: full backend `pytest backend/tests -m "not live"`: 683 passed, 11 failed, 2 skipped, 7 deselected; all 11 are listed in KNOWN_ISSUES (TEST-002, TEST-003, TEST-004, Tavily environment, `test_15` live call; `test_streaming_path_a_greeting` re-run: `'conversational' == 'direct_llm'`, TEST-004). Vitest 32 files / 195 passed; `tsc -b` clean; `vite build` passed; oxlint: no new warnings (ChatPage's two earlier warnings are gone; the remaining ones in AppLayout, ProjectPage and ProjectModal predate this change); `git diff --check` clean. Not covered by an automated test: ChatPage's wiring of the store (no DOM test environment). Not checked in a browser.
+
+## 2026-11-04 - Organisation: admin-set member passwords, Knowledge Hub and Admin Dashboard in the menu
+
+* Owner request, design approved in chat (both recommendations: the member still chooses their own password at first sign-in; one label, "Knowledge Hub").
+* Root cause of "members cannot get to the hub": commit `10b0b2b` (2026-11-03) removed the sidebar Organisation link for every account, so an organisation member who opened a chat had no way back to `/app/organisation`.
+* Sidebar (bottom section, next to Guide/Settings) and profile menu: organisation accounts get **Knowledge Hub** (`/app/organisation`, `end` match); owners and admins also get **Admin Dashboard** (`/app/organisation/admin`). Individuals and the Super Admin are unchanged (no organisation shortcut). The top bar titles for those pages now read "Knowledge Hub" / "Admin Dashboard".
+* Member credentials: `POST /api/org/admin/members` now requires `password` (new `MemberPasswordIn`: 12-72 characters, at most 72 UTF-8 bytes) and returns only `{member}`; `POST /api/org/admin/members/{id}/reset-password` takes `{password}` and returns the member. `must_change_password` stays true for both, sessions are still revoked on reset, and the password is never returned, logged or audited. Rate limit, owner-only admin grants, duplicate-e-mail 409 and cross-organisation 404 unchanged. The activation-code flow for organisation owners is unchanged.
+* UI: Add member and Reset password dialogs take the password (shared `MemberPasswordField` with a show/hide toggle; `validateMemberPassword`); the one-time "copy this temporary password" popup is gone from the members panel (`OneTimeSecret` is still used for activation codes). Contract updated in `docs/ORGANISATION_PORTAL.md`.
+* Tests (RED first): `backend/tests/test_org_accounts_and_admin.py` (admin-chosen password, never echoed or logged, 4 invalid-password cases, reset with a chosen password, rejected reset changes nothing); `frontend/src/layouts/AppLayout.test.tsx` (per-role sidebar links); new `frontend/src/components/organisation/OrgMembersPanel.test.tsx`.
+* Verification: backend `test_org_*` (4 files) + `test_audit_access`, `test_audit_auth`, `test_auth_and_isolation`, `test_security`: 128 passed, 1 failed (`test_f06_memory_backend_caps_keys_and_expires_buckets`, KNOWN_ISSUES TEST-002, host uptime; fails alone too). Vitest 27 files / 180 passed; `tsc -b` clean; `vite build` passed; oxlint on changed files shows only pre-existing `AppLayout.tsx` warnings (lines 83-144); `git diff --check` clean. Not checked in a browser.
+
+## 2026-11-04 - Token savings stored per answer, shown per chat and per account ("B")
+
+* Owner-approved design B. Alembic `0008_message_token_usage` (additive, idempotent, after the merge's `0007`) adds `messages.tokens_used` and `tokens_baseline`. Both streaming handlers compute `meter.summary(...)` before persisting (same figures as before; moved up) and store them with the answer, including the interrupted-answer upgrade path. Non-streamed and older answers stay NULL; nothing is estimated after the fact.
+* `MessageResponse.token_usage` (`{used, baseline, saved}`, `saved = max(0, baseline - used)`, `schemas.message.stored_token_usage`) is returned by `GET /chats/{id}/messages`, so the answer badge survives a reload. New `GET /api/auth/me/token-savings` -> `TokenSavingsSummary {answers, used, baseline, saved}` over the caller's own chats (SQL `greatest(baseline - used, 0)` per answer, so an answer that saved nothing counts 0).
+* UI: `ChatSavingsLine` ("~N tokens saved in this chat", above the conversation, hidden at 0) and `TokenSavingsCard` in Settings ("~N tokens saved · Across M answers · P% fewer tokens than other AI chatbots would use"; loading/error states). Helpers `chatSavings`, `accountSavingsText` in `components/chat/tokenSavings.ts`; `apiGetTokenSavings`.
+* Tests (RED first): `backend/tests/test_token_savings_storage.py` (6: Sprint and Scholar store, history field, account total isolation and zero, migration) and `frontend/src/components/chat/tokenSavingsTotals.test.tsx` (9). Backend regression over 10 message/stream/auth files: 98 passed. Vitest 26 files / 173 passed; `tsc -b`; `vite build`; oxlint shows only pre-existing warnings. Not checked in a browser (needs a signed-in session against the backend).
+* Answer cache ("C") is specified, not built: `docs/superpowers/specs/2026-11-04-answer-cache-design.md`, awaiting owner review. Scholar history trimming ("A") was offered and not chosen.
+
+## 2026-11-04 - Sign-in pages: no back links, no dot texture, password hint above the button
+
+* Owner request. Removed "Back to home" from `/login` and "Back to Organisation Portal" from the organisation sign-in pages (the logo links home). `OrgAuthLayout.backTo` is now optional with no default; only the change-password page passes it, and only when the change is voluntary ("Back to workspace"), since that page has no other way back.
+* Removed the grey dot-grid background (`.auth-split-org` background rules); the shared `.auth-split` glow remains.
+* Organisation sign-in: "First sign-in? Use the temporary password ..." moved from below the button to the password field's helper text (`.auth-hint`, `aria-describedby="org-login-password-hint"`), so "Sign in to workspace" closes the form; `.org-auth-hint` CSS removed.
+* Tests (RED first, 4 failing): `LoginPage.test.tsx`, `OrgLoginPage.test.tsx`, `organisationTheme.test.ts` (no dot texture). Vitest 25 files / 164 passed; `tsc -b`; `vite build`; oxlint (one pre-existing `LoginPage` warning). Headless-Edge screenshots of `/organisation/login` and `/login` at 1440x900 reviewed. Dark mode not checked.
+
+## 2026-11-04 - Organisation sign-in: own design; no more bounce to the individual side
+
+* Root cause of "organisation login redirects to the user login": `OrgLoginPage` sent every signed-in user to `postSignInPath(user)`, so an individual who was signed in (e.g. after testing sign-up) landed on `/app` the moment `/organisation/login` opened, before any credentials. New `accountRouting.orgSignInDecision`: only organisation accounts are forwarded; a signed-in individual stays on the form with a "You're signed in as ... with an individual account" notice, and signing in switches the session (the previous individual token is overwritten locally and expires on its own within 15 minutes; it is not revoked).
+* Contributing: `PublicNav` "Sign in"/"Sign up" always went to `/login`. On `/organisation*` it now shows Sign in -> `/organisation/login` and Request access -> `/organisation#request` (no Sign up; organisations get codes). `OrganisationPortalPage` scrolls to the URL fragment (router links do not), honouring reduced motion. Settings "Log out" went to `/login` for organisation members; `signOutPathFor(user)` now drives Settings, `AppLayout` and `OrgChangePasswordPage`.
+* Redesign (owner-approved): `OrgAuthLayout` no longer reuses the individual `LoginVisual` (BRIM flow). New `components/organisation/OrgVisual.tsx` (members -> shared Knowledge Hub, topic chips, a shared answer with likes; theme-aware through the `--lv-*` tokens), dot-grid `auth-split-org` background, quote plus three proof points (`.auth-points`, hidden below 760px viewport height). `OrgLoginPage`: building badge + "ORGANISATION SIGN-IN", "Sign in to workspace", first-sign-in hint about the temporary password, and two full-width exit rows (activation code, personal sign-in). Activate and change-password pages inherit the layout with their own quotes.
+* Tests (RED first, 8 failing): `accountRouting.test.ts` (`orgSignInDecision`, `signOutPathFor`), `PublicNav.test.tsx` (organisation context), new `OrgLoginPage.test.tsx`. Vitest 25 files / 160 passed; `tsc -b`; `vite build`; oxlint clean on the changed folders. Headless-Edge screenshots of `/organisation/login` (1440x900, 1366x768), `/organisation/activate` and the portal nav were reviewed; the art's grid patch, a broken avatar stack and cramped two-column exit cards were fixed after the first screenshot. Not verified: dark mode (first visits default to light and the screenshot tool cannot set the stored preference), true phone width (headless Edge clamps the window to about 500px; `/login` clips identically), and the real sign-in round trip against the backend.
+
+## 2026-11-04 - Landing page: no section number on "What is Clyptus.AI"
+
+* Removed the `01` (`.section-index`) beside the "WHAT IS CLYPTUS.AI" label (`LandingPage.tsx`, owner request). It was the only section number on the landing page; the numbered pipeline steps (01-06) and pillars (01-04) are lists and stay. The `.section-index` CSS is still used by `FeaturesPage`. New `LandingPage.test.tsx` (failed first). Vitest 24 files / 152 passed, `tsc -b`, `vite build`, oxlint clean. Not checked in a browser.
+
+## 2026-11-04 - Individuals sign up directly; codes only for organisations
+
+* Owner decision (F-01): the "Self-registration is disabled. Ask an administrator for an account." error is gone. `REGISTRATION_ENABLED` now defaults to `true` (kept as an emergency switch; when `false` the message is "Sign-up is temporarily unavailable."). The local `.env` does not set it, so the default applies.
+* Removed the individual `INVITE_CODE` gate everywhere: setting, startup validation, `UserRegister.invite_code`, the optional "Invite code" field on the Create Account tab, `apiRegister`/`AuthContext.register` parameter, its CSS and README/`.env.example` rows. An `invite_code` sent by an old client is ignored (pydantic default). A leftover `INVITE_CODE` in an `.env` is ignored (`extra="allow"`).
+* Individual password minimum 12 -> 8 (`UserRegister`, `LoginPage` `PASSWORD_MIN`). Unchanged at 12: organisation activation/owner and member passwords (`schemas/organisation.py`, `orgFormat.ts`), `ChangePasswordRequest` (only the organisation forced-change page uses it; individuals have no change-password UI), `SUPER_ADMIN_PASSWORD`.
+* Organisation flow unchanged: Super-Admin activation codes, organisation accounts rejected at `/api/auth/login`.
+* Tests: `test_audit_access.py` registration section rewritten (open by default, no code, leftover `INVITE_CODE` ignored, emergency switch, 7 vs 8 characters, sign-up never creates an organisation/admin account); `LoginPage.test.tsx` (8-72 hint, no invite field). RED observed first (3 backend, 2 frontend failures for the expected reasons).
+* Follow-up (owner decision, same day): sign-up no longer signs the user in. `POST /api/auth/register` returns `UserResponse` (201) with no `access_token`; the session starts only at `/api/auth/login` (its IP rate limit, lockout and audit). `AuthContext.register` stores nothing; `LoginPage` clears the password and goes to `/login?mode=login&created=1`, which shows "Account created. Please sign in." (`.auth-notice`, `role="status"`) with the e-mail kept; switching tabs drops `created`. API contract change: any client that used the sign-up token must now call login. All existing backend tests already registered and then logged in, so none needed changes. New tests: `test_audit_access.py` (no token in the response), `test_auth_and_isolation.py::test_sign_up_creates_the_account_but_only_login_starts_a_session` (real `sap_brim_ai_test`; deletes its user), `AuthContext.test.tsx` (no token or profile stored; failures propagate), `LoginPage.test.tsx` (note on the Sign In tab). RED observed first (2 backend, 2 frontend).
+* `frontend/src/pages/RegisterPage.tsx` is still dead code (no route, 6-character hint); deleting it was blocked by the session's permission policy, owner can delete it.
+
+## 2026-11-03 - Merge `main` (multi-LLM regeneration, user-login logging) into `updated_the_token_system`; review fixes
+
+* Resolved the in-progress merge of `origin/main` (`f1abb77`) into this branch: 10 conflicted files, all additive (token meter on this side, regeneration/logging on main) except three. `main` itself had committed unresolved conflict markers in `frontend/public/theme-init.js`, `frontend/src/pages/SettingsPage.tsx` and the engineering-memory docs (its merge `9415a68`), so main's frontend did not compile.
+* Theme: kept the shared light-theme commit's `theme-init.js` (one-time light migration, global `clyptus-appearance` key that `AppLayout` and `theme.test.tsx` use). Main's `04681ee` had a per-account key that only works with the account-scoped storage reverted on main (`6f63257`); a per-account key read only by Settings would lose the chosen theme on reload. Adapted main's `theme-init.test.ts` and `SettingsPage.test.tsx` to the kept design.
+* Answer note: kept this branch's tested disclaimer with the inline Regenerate link; dropped main's duplicate "Note: Regenerate the answer if response is not good." line.
+* Bugs fixed in main's regeneration feature:
+  * `NameError: regeneration_index` in `_call_groq`, `_call_gemini`, `_call_openrouter` and `stream_answer` (ruff F821): every Scholar answer and every non-streaming Sprint answer failed. The calls now take the argument and `generate_answer`/`generate_completion`/`stream_answer` pass it.
+  * No migration for the new `messages.llm_provider`, `llm_model`, `regeneration_count` columns: with Alembic-only schema changes every `Message` query failed with `UndefinedColumn`. Added idempotent `0007_message_llm_tracking`.
+  * Regeneration count kept in an unbounded per-process dict; on resend it was keyed by the new prompt's row id, so it never passed 1. Now the replaced answer's stored `regeneration_count` + 1 (survives restarts, same in every worker).
+  * Provider/model recorded from a contextvar set inside streaming generators, which Starlette runs step by step in fresh contexts; the fallback then stored a guessed `groq`/`openai/gpt-oss-120b` (also for refusals and memory answers that call no LLM). Now `llm_service.generation_context`/`with_generation_context` bind the regeneration index and a per-request record around every step (as `token_meter.metered` does); the pipeline's own `provider_used`/`model_used` win; unknown stays NULL. `set_current_llm_info` records nothing outside a bound record.
+  * `_provider_order` on regeneration appended the preferred provider even when it was `local`, empty or outside `LLM_ALLOWED_PROVIDERS`.
+  * `public_done_event` sent `llm_provider`/`llm_model` to regular users, and `regeneration_count` collided with the pipeline's admin-only repair diagnostic (renamed `repair_count`). History reads and the sync response now hide provider/model from non-admins; the badge count stays public.
+  * `_invoke_rag_stream`/`_invoke_rag_process` always passed `regeneration_index`, breaking any `stream_query` double without it; it is now filtered by signature like `chat_id`.
+  * Logs used `current_user.email` (redacted to `[REDACTED_EMAIL]` by the privacy filter anyway); now the user id. The fabricated "-> New: gemini (...)" target is gone; `_provider_order` logs the real order.
+* `docker-compose.yml`: reverted main's `name: sap_projects` to `sap_brim`. The project name decides the volume: `sap_projects` would attach `sap_projects_pgdata` (or collide on the fixed container name) instead of the documented `sap_brim_pgdata`. Machines on the other volume set `COMPOSE_PROJECT_NAME=sap_projects`.
+* Tests: new `backend/tests/test_regeneration.py` (10); updated test doubles for the provider-call contract (`test_llm_web_fallback_chain.py`, `test_sprint_small_talk.py`, `test_token_savings.py`), `test_audit_markers.py` allowlist keys, `test_org_activation.py` head revision.
+
+## 2026-11-03 - Chat: live token counter and "tokens saved" popup (branch `updated_the_token_system`)
+
+* New `backend/app/services/token_meter.py`: a per-question `TokenMeter` (estimate: 4 characters per token) that is active only while `metered()` steps an answer stream. It records every external LLM prompt at `llm_service._prepare_external_prompts` and the Gemini/OpenRouter continuations, every reply through `@token_meter.meter_reply` on the provider leaf calls (`_call_groq/_gemini/_openrouter`, `_stream_*`, `classify_answer_style`, `generate_with_primary_model`), the LLM query rewrite (`query_rewriter.py`), and the retrieved passages (`rag_service._answer_pipeline` after `_retrieve_aspect_evidence`, legacy web results).
+* Baseline ("other AI chatbots"): one call with the largest system prompt Clyptus sent, the whole conversation unsummarised (`messages._conversation_chars`, SQL sum over all earlier messages), the question, every retrieved passage, and the same answer. `saved = max(0, baseline - used)`. Memory answers and refusals use 0 LLM tokens.
+* `api/messages.py`: Scholar and Sprint streams emit `{"type": "usage", "tokens": N}` whenever the running total changes, and the done event carries `token_usage: {used, baseline, saved}`. `public_done_event` passes `token_usage` to regular users as three integers only.
+* Frontend: `onUsage` in `streamSSE`; `TokenMeterBadge` on the right of the answer header (counts up with `useCountUp`, 😊/😅, saved amount); `TokenSavedToast` popup when the answer finishes revealing (funny message when nothing was saved); `token_usage` on `Message` for answers streamed in this session only (not stored in the database).
+* Follow-up the same day: prompts are staged and counted only when the provider replies (`stage_prompt`, `commit_staged`, `record_reply`), so failed attempts such as 429s, rejected keys and timeouts, and retries on the next model, no longer inflate `used`. With no saving, the badge shows just "😊 ~N tokens" and the popup says "Answered in just ~N tokens!"; the "0 saved" label and the joke were removed at the owner's request. The owner also asked for an always-positive comparison against an unnamed model shown by its last two characters; this was not implemented because those figures would not be measured (see `DECISIONS.md`). Tests: `test_token_savings.py` now 14.
+* Second follow-up (owner request): the UI shows only tokens saved, never tokens used. While streaming, the badge reads "😊 Saving tokens…" with no number; on completion it shows "😊 Saved ~N tokens" counting up from 0. The popup says "You saved ~N tokens! That's P% fewer than other AI chatbots would use for this question." Nothing is shown when the saving is 0. `ChatPage` no longer tracks the running count; the backend still sends `usage` events and `token_usage.used`, and `streamSSE` still parses them, but nothing displays them.
+* Third follow-up: the popup did not appear because Sprint saved 0 tokens until a chat passed 20 messages. A throwaway probe confirmed this (real prompt builder, fake Groq client): 0, 4 and 20 earlier messages gave 0 saved. Fix (owner chose real savings): `llm_service._build_sprint_prompt` sends only the latest `SPRINT_VERBATIM_MESSAGES` (6) messages word for word, as plain `User:`/`Assistant:` text instead of a Python list repr. Older messages in the 20-message window are sent as `conversation_memory_service.summary_entry` excerpts (the rolling-summary rule, now shared), merged with the stored summary. Probe after the fix: 20 earlier messages 2,523 used vs 3,520 baseline (997 saved); 60 messages 6,929 saved. Savings start at the 5th question; follow-ups about details from more than 6 messages back rely on 500-character excerpts. Scholar and the stored rolling summary are unchanged.
+* Fourth follow-up: the popup now appears after every answer that carries `token_usage`. With a saving it reads "You saved ~N tokens!" ("~1 token" singular; the percentage is at least 1%). Without a saving it reads "No tokens saved for this question." and never shows a 0. The header badge still appears only for a saving and counts up from 1, not 0. No minimum or invented saving is displayed.
+* Disclaimer layout pass: an info icon aligned to the first text line (`flex items-start`), `text-xs leading-5`; Regenerate is an inline link-style button that stays on the text baseline and does not break (`whitespace-nowrap`), with a focus-visible ring and a disabled state. Its colour is on an inner span because of UI-001 in `KNOWN_ISSUES.md`. The answer action row gets `-ml-1.5` so the icons line up with the text. Both Regenerate buttons share `handleRegenerate`. Checked in headless-Edge screenshots of the real component with the built CSS, desktop and a 375px frame.
+* Answer disclaimer (`ChatMessage.tsx`): under the latest answer (the one with Regenerate), "Clyptus.AI can make mistakes. If you think this answer is not correct, click Regenerate to get a new answer."; "Regenerate" is a button; hidden while streaming. Test `answerDisclaimer.test.tsx` (2).
+* Tests: new `backend/tests/test_token_savings.py` (12), `frontend/src/components/chat/tokenSavings.test.tsx` (8), one new `api.test.ts` case.
+
+## 2026-11-03 - Light Mode by default
+
+* Set first-visit HTML, startup script, signed-in workspace and Settings appearance defaults to light. Preserve explicit saved Light/Dark/System preferences and account scoping.
+* Added startup-script and Settings render regressions: full frontend suite 103 passed; production build passed; lint exit 0 with existing warnings; whitespace checks passed. Browser visual verification/deployment not performed. Backend and `.env` untouched.
+
+## 2026-11-03 - Resolve five pull / stash conflicts
+
+* Combined upstream auth cooldown/moderation handling and tier logging with local readiness, connection/per-provider failure diagnostics, redacted logs and shorter supported repairs in `llm_service.py`. Retained OpenRouter's supported defaults and fallback behavior; no duplicate methods/imports.
+* Reconciled `test_rag_generation_unavailable.py` imports and all regressions; use canonical upstream `auth_error` and Scholar final all-methods response. Added nested HTTP 401 and moderation-only OpenRouter 403 regressions. Preserved both documentation histories and labelled historical versus current fallback behavior in RAG_FAILURE_DIAGNOSIS.
+* Completed verification: Python compile/AST checks, whitespace checks and 67 targeted offline tests passed (generation 16, fallback chain 19, latency 14, egress 9, HTTP/SSE 9). `.env` verified unchanged; no external provider or production tests. Only the five named conflict paths are added by this task; pre-existing staged/untracked user work preserved. No commit/push. See NEXT_SESSION.md for final integrity checks.
+
+## 2026-11-03 - Document Manager: select and delete multiple documents (uncommitted)
+
+* `frontend/src/pages/DocumentManagementPage.tsx`: new checkbox column with a header "select all listed documents" box (indeterminate when partly selected) and a "Delete selected (N)" button in the table controls bar, plus its own confirmation modal listing the filenames and total chunk count. The button is disabled while batch processing runs. Selection is limited to the rows currently listed: ticks for rows that leave the list (tab change, search, refresh, deletion) are dropped, so hidden documents are never deleted. Documents that fail to delete stay selected. The existing single-document delete, its modal, and the table's other columns are unchanged (empty/loading `colSpan` is now 8).
+* New `frontend/src/services/bulkDeleteDocuments.ts` deletes the selection one at a time through the existing `DELETE /api/documents/{id}` (`apiDeleteDocument`), so every deletion keeps its own `document_delete` audit row and a failure does not stop the rest. No backend change; there is no bulk endpoint.
+* Limitation: the page loads at most 100 documents (`page_size: 100`), so "select all" covers only the documents listed in the current tab/search.
+
+## 2026-11-03 - Super admin dashboard: Accounts / Knowledge base toggles (uncommitted)
+
+* `frontend/src/pages/admin/AdminDashboard.tsx`: the inline "Accounts" and "Knowledge base" labels are now two toggle buttons (`aria-expanded`/`aria-controls`). Each toggle shows or hides its own sub-option row (Accounts: Organisations, Individual users; Knowledge base: Document Manager & Ingestion, Internal Sources & Repository, Retrieval & Chunk Sandbox, System & Security Policy). Only one group is open at a time; clicking the open toggle collapses it. Opening a group does not change the active tab: the current panel stays until a sub-option is chosen. Accounts is open by default. The sub-option buttons, `activeTab` values, and panels are unchanged.
+* `AdminDashboard.test.tsx` was updated for the grouped markup (toggle order/expanded state, only Accounts sub-options rendered initially). The tests are static markup only; click behaviour is not covered because the frontend has no DOM test environment.
+
+## 2026-11-02 - Scholar: grounding-rejected answers published with a notice; LLM tier 1 → 2 → 3 → web search fallback (uncommitted)
+
+* Root cause of "I couldn't generate a verified response right now" for "What are the types in SAP BRIM?": not a provider outage. The `llm_egress` audit rows show Groq generated the draft, and the repair call was rate-limited (429) and fell through to gpt-oss-120b. The claim verifier then rejected the answer, and `_answer_pipeline` replaced it with `UNAVAILABLE_RESPONSE`. The web retry was skipped because web search had already run (the local `.env` enables the comparator). Details in `RAG_FAILURE_DIAGNOSIS.md`; decision in `DECISIONS.md`.
+* `rag_service.py`:
+  - a still-rejected answer goes through `_publish_unverified`: `apply_guard` removes contradicted, critical and unconfirmed-identifier sentences, the answer is re-verified, then published as `partial`/`unverified` (never `verified`) with `UNVERIFIED_ANSWER_NOTE` and up to 3 web links;
+  - the web retry now also adopts an equally ranked candidate;
+  - when generation is unavailable, `_final_web_search` reuses this request's web passages (selected, legacy web results, comparator eligible candidates) or runs one Tavily search, and `_web_fallback_result` returns a linked answer (`source_type` `web`, `verification_status` `unverified`). Its excerpts come from the Tavily snippet and page prose, with navigation, link lists, TOC leaders and questions removed; pages are ranked by query-term overlap, and pages matching fewer than 2 terms are dropped;
+  - otherwise the result is `ALL_METHODS_UNAVAILABLE_RESPONSE`;
+  - `_unavailable_result` takes an `answer`.
+* `llm_service.py`:
+  - `ModelCooldowns` skips the whole provider for 1 h after a rejected key (401 or invalid-key/permission wording; not a bare 403);
+  - new `auth_error` failure category;
+  - `generate_answer` logs the tier, provider and model that answered and each failed tier.
+  - `apodex/apodex-1.1-mini:free` (retired by OpenRouter) was removed from the code and `config.py` defaults.
+* Docs: README pipeline steps 12-13 and the cooldown/logging notes, SETUP troubleshooting rows, Landing/How-it-works copy (no longer promises fail-closed / "answer withheld").
+* Tests:
+  - new `test_llm_web_fallback_chain.py` (19); its red run failed on the missing constants;
+  - `test_rag_generation_unavailable.py` updated to the new final message plus an `auth_error` case.
+  - Python 3.12 `.venv`, one file per process, provider/search keys blanked with `env VAR=` (PowerShell `$env:VAR=''` deletes the variable, so the real `.env` keys load), `sap_brim_ai_test`. Results across 29 RAG/LLM-related files: all pass except 7 failures, none caused by this change:
+    - `test_query_router` (3) and `test_tight_budget_asks_gpt_oss_for_low_reasoning_effort` (local `GROQ_TOKENS_PER_MINUTE=9000`): already documented;
+    - `test_15_graceful_operation_empty_history` and `test_rag_query_with_attached_document`: need a real LLM; with blank keys they now end in the all-methods message instead of the old one;
+    - `test_f06_memory_backend_caps_keys_and_expires_buckets`: uptime-dependent test bug, `KNOWN_ISSUES.md` TEST-002.
+  - The PostgreSQL container stopped (exit 0) during the first run and was restarted; DB-backed files were rerun.
+  - Frontend: `tsc -b` clean, Vitest 77/77, `npm run build` passed. `py_compile` and `git diff --check` passed.
+* Live verification (scratchpad harness against `sap_brim_ai_test` with the configured providers and Tavily, secrets redacted):
+  - "What are the types in SAP BRIM?" → `verified` 0.83, Groq tier 1 after skipping the 404 `LLM_MODEL`;
+  - the complex components question → `verified` 0.89;
+  - Groq forced down → Gemini tier 2 answered, `verified`;
+  - Groq and Gemini forced down → OpenRouter tier 3 answered, `verified`;
+  - all tiers forced down → live Tavily linked answer, 3 help.sap.com sources, `unverified`;
+  - verifier forced to reject → the real answer published as `partial` with the note and 2 links. This reproduced the original 429-on-repair sequence.
+  - Not exercised live: Tavily itself failing (offline tests only).
+
+## 2026-11-02 - SETUP.md, README rewrite, dependency fixes, push to main
+
+* Docs: new root `SETUP.md` (prerequisites, `.env` values to change with a placeholder example, Compose, venv, Alembic, startup, knowledge-base ingestion and source tiers, frontend, sign-in/org onboarding, tests, Docker reference, server deployment, troubleshooting). `README.md` rewritten from the implementation (three explorer reports, spot-checked against code): removed false claims (cross-encoder reranking, "no migration framework", SearXNG ports, pasted session notes, share page "never the answer"). `docker.md` now holds the backup/restore procedure that used to be README section G; image name corrected to `pgvector/pgvector:pg16`. `docker-setup/README.md` points to `SETUP.md`. All relative links/anchors checked.
+* `backend/requirements.txt`: added `alembic`, `PyJWT`, `PyMuPDF`, `google-generativeai`, `python-docx` and `pydantic[email]` (email-validator); all are imported by the app but were missing, so a clean install could not start the backend (AUDIT_REPORT F-28). `python-jose` left in place (unused).
+* `.env.example`: corrected the `LLM_PROVIDER` comment (no `openai`/`local` providers; `local` = no preferred provider), added `AUTO_MIGRATE`, `REGISTRATION_ENABLED`, `INVITE_CODE`, `DEFAULT_ACCESS_GROUP`, `RATE_LIMIT_ENABLED`, `REDIS_URL`, `TRUSTED_PROXIES`, `INCLUDE_SELF_AUTHORED_DOCS` (all at code defaults) and an `EMBEDDING_MODEL` warning. `.gitignore`: dumps, logs, tool caches, editor/OS files.
+* `database.py`: example port in the missing-`DATABASE_URL` message corrected to 5434.
+* New known issues: SETUP-001 (fresh installs retrieve nothing until tiers are set), FE-001 (hard-coded API URL), API-001 (smaller inconsistencies).
+* Verification of SETUP.md: a brand-new Python 3.12 venv installed only from `backend/requirements.txt` (on D:, C: was full) passed `pip check`, imported the app (76 OpenAPI operations) and ran `alembic heads`; the SETUP §4.4 example `.env` with generated secrets passes `security_settings_errors` and `docker compose config`; `.env.example` unedited fails only on `JWT_SECRET`; `alembic current` on the dev DB = `0006_organisations (head)`; uvicorn started as documented (port 8765, `_test` DB) served `/health` `{"status":"healthy","database":{"status":"connected"}}`, `/docs`, 76 operations, 401 without a token; Vite dev server served the app (HTTP 200); all doc links/anchors resolve.
+* Tests (Python 3.12 `.venv`, one file per process, provider/search keys blanked, `WEB_FALLBACK_ENABLED=false`, `sap_brim_ai_test`): 64 files, 570 passed, 12 failed, 2 skipped, 7 live deselected. The 12 match the previously documented set: 2 need a real LLM; 2 Tavily image tests need web fallback on; 3 assert defaults the local `.env` overrides (all 5 pass with template defaults); 3 `test_query_router` expect `direct_llm` while committed `rag_service` returns `conversational`; 2 comparator tests fail identically on HEAD (checked in a HEAD worktree). Frontend: Vitest 77/77, `npm run build` passed, lint warnings only.
+
+## 2026-11-02 - One .env file
+
+* Why there were two: Docker Compose reads `.env` next to `docker-compose.yml` (repository root) for `${POSTGRES_*}`/`${SAP_BRIM_DB_PASSWORD}` substitution, while `config.py` preferred `backend/.env` (then `backend/app/.env`, then root). Both files had to carry the same app password and port.
+* Changed: `Settings.model_config.env_file` is now only `ROOT_DIR / ".env"`. The local `backend/.env` was merged into the root `.env` by a scratchpad script that never printed values (36 live keys, values byte-identical); 17 dead SearXNG/Siftdog/`SEARCH_*` keys were dropped. Originals kept as git-ignored `.env.bak` and `backend/.env.bak`. `backend/.env.example` merged verbatim into root `.env.example` (Compose section + Backend section) and deleted; the stray literal `\n` line at the end of the old root template removed. Messages in `database.py`, `main.py`, `alembic.ini`, `migrate_sqlite_to_pgvector.py`, `docker-compose.yml` and README/`docker.md`/`docker-setup/README.md` now name the root `.env`.
+* Verification: all 133 declared `Settings` fields equal when loaded from `backend/.env.bak` and from the new `.env` (compared by name, values not printed); `docker compose config` output hash identical before and after; `docker compose config --quiet` exit 0. New `test_single_env_file.py` 6 passed; `test_missing_database_url_is_rejected`, `test_published_or_weak_secrets_are_reported`, `test_f40_startup_rejects_non_hmac_jwt_algorithm` 5 passed (Python 3.14; the 3.12 `.venv` lacks FastAPI/Alembic). `py_compile` and `git diff --check` passed.
+
+## 2026-11-01 - Scholar latency: measured and fixed (uncommitted)
+
+* Measured with live providers against `sap_brim_ai_test` (stage timers in a scratchpad harness, no prompts or secrets printed); numbers in `KNOWN_ISSUES.md` PERF-001.
+* Changed: `retrieval_service.warm_cache`/`schedule_warm_up` build the chunk index in a daemon thread; the app lifespan schedules it at startup and `invalidate_cache()` reschedules it 5 s after the last invalidation (`RETRIEVAL_CACHE_WARMUP`, default true, off in `conftest.py`). `MultiSourceComparator._search_web_parts` runs per-part web searches concurrently (at most 4), keeps part order, and a failed part yields no results instead of dropping the parts after it. `llm_service.ModelCooldowns` (`model_cooldowns`) is consulted by every Groq/Gemini/OpenRouter loop (sync and streaming), the answer-style classifier and the query rewriter; request-specific errors (400 context, 413, 5xx) are not remembered. The query rewriter's Groq client uses `max_retries=0` and a 10 s timeout. `conftest.py` clears cooldowns around each test.
+* Verification: `test_scholar_latency.py` 14 passed (9 failed before implementation, for the expected reasons). Full non-live suite, one file per process against the test DB with provider keys blanked: 63 files, 564 passed, 12 failed, 2 skipped. All 12 checked: 2 need a real LLM (fail closed with `unavailable`), 3 `test_query_router` tests expect `direct_llm` where committed `rag_service` returns `conversational`, 2 comparator tests fail identically on HEAD's `multi_source_compare.py`, 2 assert flag defaults that the local `.env` enables, 1 assumes a tighter `GROQ_TOKENS_PER_MINUTE`, and 2 Tavily image tests pass (4/4) without the harness's `WEB_FALLBACK_ENABLED=false`. Live after: first question after startup 16.8 s to 9.6 s, typical question 6.2 s to 5.2 s, 6-part web stage 27.4 s to 8.6 s.
+
+## 2026-11-01 - Sprint small talk (uncommitted)
+
+* Changed: Sprint answers greetings, thanks, feelings and identity questions ("hi", "who are you?", "what is your name?", "I had a bad day") instead of returning the SAP-only refusal. New `messages._sprint_route` decides each Sprint turn for both the sync and streaming paths: memory answer → SAP answer (including SAP follow-ups via history) → small talk → refusal. Small talk is only considered when the turn would otherwise be refused, there are no attachments, and `query_router` (the same router as Scholar's casual path) returns EMOTIONAL_CASUAL. Replies reuse the existing presets and `generate/stream_emotional_casual_reply`, now with an optional `system_prompt` (default unchanged, so Scholar is unaffected); Sprint passes the new `SPRINT_CASUAL_SYSTEM_PROMPT` (casual rules + Clyptus.AI Sprint identity, no other-model claims, SAP-only scope). Stored with source type `conversational`, which the frontend already renders. No retrieval, embeddings or frontend changes.
+* Verification: `test_sprint_small_talk.py` 11 passed (6 failed before the change for the expected reason: refusal returned); with `test_chat_modes.py` and `test_sprint_conversation_memory.py`, 22 passed. Related files, one per process, offline with a fake `_test` DB URL and blank provider keys: `test_audit_rag_pipeline` 10, `test_bp_block_regression` 12, `test_query_router` 19 passed / 9 errors, `test_followup_and_greetings` 6 passed / 1 failed, `test_sap_restriction` 2 passed / 1 failed, `test_audit_partial` 2 passed / 3 errors, `test_edit_prompt` 2 failed. Every failure and error was a PostgreSQL connection refusal (no DB listener on 5434). `py_compile` and `git diff --check` passed.
+
+## 2026-11-01 - Organisation Portal (uncommitted)
+
+* Added: multi-tenant organisations per `docs/ORGANISATION_PORTAL.md`. Backend: Alembic `0006_organisations` (organizations, org_activation_codes, org_shared_answers, org_answer_likes, org_answer_comments; users gain account_type, organization_id, org_role, is_active, must_change_password, last_login_at), Super-Admin-issued single-use activation codes (80-bit `secrets`, SHA-256 stored, 72 h TTL, row-locked activation, rate-limited, generic errors, audited), organisation sign-in separate from individual sign-in, server-enforced forced password change, inactive/suspended accounts rejected at token validation, org member/admin/Super Admin endpoints, deterministic SAP BRIM topic categoriser. Frontend: `/organisation` portal (benefits, how it works, hub preview, "Coming soon: Secure Agentic AI Chatbot", request form), `/organisation/login`, `/organisation/activate`, `/organisation/change-password`, `/app/organisation` Knowledge Hub, `/app/organisation/admin` dashboard, "Share to organisation" in chat, sidebar Organisation item, Super Admin "Organisations" and "Individual users" tabs.
+* Integration fixes after review: owner self-deletion blocked (409); troubleshooting categoriser broadened ("no ... was created", "wasn't ... posted", "missing", "what should I check"); Markdown stripped from hub card previews; hub header icon alignment; Super Admin tab bar wraps; decorative security note uses brand orange.
+* Verification: backend organisation tests 65 passed (categoriser 35 after additions, activation 13, knowledge 6, accounts/admin 18); existing auth/security/privacy/access/audit/chat/migration suites 78 passed, run one file per process. Frontend Vitest 77 passed (`--maxWorkers=1`), build passed, no new lint warnings. End-to-end over HTTP against a scratch backend bound to `sap_brim_ai_test`: 40/40 checks (request → approval → activation → member → forced password change → like → share → likes/comments → cross-org isolation → suspend/reactivate). Signed-in screens screenshotted in both themes. E2E data removed from the test database.
+
+## 2026-11-01 - Sign-in page: one canvas, frozen form, security quote (uncommitted)
+
+* Changed: the sign-in page is one continuous canvas in the landing palette (theme tokens and orange glow across both columns; no separate dark panel). On desktop the page is locked to the viewport and the form column scrolls internally only when the window is very short. The illustration is now an inline, theme-aware SVG component (`components/auth/LoginVisual.tsx`; the static `assets/login-visual.svg` was removed). The old "Signed, short-lived sessions" note was replaced by a shield icon and a quotation on the left. Form upgrades: linked labels, `autocomplete` hints (username/current-password vs email/new-password), show/hide password toggle, tab semantics on the Sign In / Create Account switch, `role="alert"` errors, per-mode headings and page title, and the backend password rule (12-72 characters) enforced and shown when creating an account.
+* Verification: Vitest 33 passed (5 in `LoginPage.test.tsx`); build passed; screenshots of sign-in in dark and light, Create Account at 1440x800 (fits without page scroll), and a narrow width.
+
+## 2026-11-01 - Split sign-in page and Create organisation placeholder (uncommitted)
+
+* Changed: `LoginPage` is a two-column layout (`auth-*` classes in `index.css`): a charcoal brand panel on the left (white logo, `assets/login-visual.svg` illustration of SOM → CC → CI → FI-CA feeding a verified answer, short tagline) and the existing sign-in/create-account form on the right. Below 900px only the form shows, with the logo above it. The submit button is now the brand orange button (the dark button was nearly invisible in dark mode). A disabled "Create an organisation" button with a "Coming soon" badge sits below the form; its behaviour is not implemented yet. `OnboardingPage` still uses the old `login-layout` classes and is unchanged.
+* Verification: Vitest 32 passed (4 new in `LoginPage.test.tsx`: panel order, organisation option placement and disabled state, tab per `mode`); build passed; screenshots in light/dark, both tabs, and a narrow width.
+
+## 2026-11-01 - Bold nav labels and shining logo (uncommitted)
+
+* Changed: public nav links, Sign in and Sign up are bold (nav links 12px to 13px). `BrandLogo` gained a `shine` prop, used in `PublicNav`: an orange drop-shadow glow plus a glint that sweeps across the logo every 5 seconds, masked by the logo image so no box appears. Both logo files share one alpha shape, so one mask serves light and dark themes. The global reduced-motion rule leaves only the static glow.
+* Verification: Vitest 28 passed (shine test added to `PublicNav.test.tsx`); build and lint clean; headless captures with the glint frozen mid-sweep (both themes) and sampled live (sweep visible at 1.7s, at rest otherwise). Temporary probe pages and scratch dev servers were removed.
+
+## 2026-11-01 - Public nav: plain logo, Sign in / Sign up (uncommitted)
+
+* Changed: the public nav shows the logo without the boxed, glowing "button" treatment (the `highlighted` BrandLogo variant and its `.brand-highlighted` CSS were removed; nothing else used them). "Try now" is replaced by "Sign up", linking to `/login?mode=register` (Create Account tab); "Sign in" links to `/login?mode=login`, desktop and mobile.
+* Verification: Vitest 27 passed (4 new in `PublicNav.test.tsx`); build and oxlint clean for the nav files; headless screenshots of the nav (dark/light) and of `/login?mode=register` opening the Create Account tab.
+
+## 2026-11-01 - Landing copy accuracy, brand colour system, welcome screen (uncommitted)
+
+* Changed: landing, FAQ, Features, How-it-works and login copy now matches the implementation (Sprint vs Scholar, dense + BM25 + identifier retrieval with reciprocal rank fusion, multi-signal reranking, claim-level verification, fail-closed, approved SAP web fallback, admin-only citations); removed the cross-encoder, "<250ms rerank", "100% grounded", "zero hallucination" and per-answer-citation claims, plus backend stack names on the login page. Added a Sprint/Scholar section; quotes in the boundary examples now use the real refusal and unavailable messages. Unified the palette: one `#FF6600` ramp for Tailwind `orange`/`brand`/`sap`, CSS tokens for light and dark, warm/olive greys and terracotta accents remapped to slate and the brand ramp (159 colours, 340 replacements; error reds and status colours kept), charcoal text on primary orange buttons for AA contrast, and landing labels raised from 6-10px to 10-14px. Rebuilt the chat welcome screen: SAP-scoped subtitle (replacing "Ask any question"), mode cards explaining speed and verification trade-offs, per-mode suggested prompts, attachment hint and an AI-accuracy notice; removed dead legacy welcome CSS whose unlayered rules overrode Tailwind (8px text).
+* Verification: Vitest 23 passed (5 new in `WelcomeScreen.test.tsx`); TypeScript and production build passed; oxlint warnings only in existing `DocumentManagementPage.tsx`; `git diff --check` passed. Headless Chrome screenshots of the landing page (dark and light) and the welcome screen (dark/light, Sprint/Scholar, about 526px minimum layout width) checked visually, using temporary harness files that were deleted afterwards.
+
+## 2026-10-31 - Sprint conversation memory (uncommitted)
+
+* Changed: Sprint answers first/last-question lookups from the database, recalls earlier messages (this chat or other chats) by keyword search without embeddings, sends the rolling summary to the LLM, and updates that summary after each turn. Memory questions bypass the SAP-only refusal. `search_history` gained `use_embeddings`; `get_first_user_message` gained `exclude_message_id`; new `exact_lookup_answer`. Fixed missing `grounding_score` on the synchronous Sprint refusal.
+* Verification: `test_sprint_conversation_memory.py` 8 passed, `test_chat_modes.py` 3 passed; wider selection 93 passed, with failures/errors only from missing PostgreSQL. DB-backed memory tests not run.
+
+## 2026-10-31 - RAG hot-path loop cleanup (uncommitted)
+
+* Changed: `grounding_service.verify_answer` lowercases each passage once and scores every passage once per claim (the best-passage pick and supporting-source list previously ran two separate scoring loops); term regexes are compiled once via `_term_pattern`. `retrieval_service` caches lowercased chunk text (`text_lower`) at index build so BM25/coverage scoring no longer lowercases a chunk per query term. `rag_service._retrieve_aspect_evidence` uses an id set instead of a quadratic identity scan when guaranteeing per-aspect passages.
+* Verification: old-vs-new equivalence harness produced identical outputs (120 grounding cases, 60 hybrid-search cases on a fake session). Alternating timing on a loaded host: hybrid search median 1,183 -> 907 ms/query at 12,400 synthetic chunks; verify_answer median 3,010 -> 2,270 ms for 90 claims x 16 passages. New `backend/tests/test_rag_hot_path_loops.py`: 4 passed. RAG/grounding/router selection: 91 passed; 2 failures and 13 errors are pre-existing (Groq token-budget expectation vs `GROQ_TOKENS_PER_MINUTE=20000`, and DB-dependent fixtures with no PostgreSQL); the restriction-endpoint failure was reproduced on the original code. `git diff --check` passed.
+
+## 2026-10-29 - Upload bounds and source authority tiers (commits 0da1283, 80dda9a, c67b5e4, bedece9, 704e8fa, 12244f8)
+
+* Changed: added chunked admin upload spooling and request-body limits, format signature checks, opt-in extended formats, and PDF page caps (F-20); parsed hostname boundary matching (F-52); persisted `documents.source_tier` with a conservative default, historical mapping backfill, audited admin classification, and retrieval/confidence propagation (F-53); excluded self-authored sources before ranking by default and removed misleading generator labels (F-08/F-54); added account export/deletion and dry-run attachment retention (F-31).
+* Verification: upload/security/RAG selection: 72 passed; focused hostname/source-tier/migration/upload selection: 5 passed; changed modules compiled; `git diff --check` passed. Tests importing retrieval required Hugging Face offline mode.
+* Verification: F-31 account privacy suite, including final-admin protection: 4 passed.
+* Verification: self-authored exclusion, F-01 access groups, and generator-label tests: 3 passed; upload/process/classify/retrieve integration: 1 passed.
+* Remaining: extraction timeout and F-21 daily/message/attachment budgets; F-52 still trusts upstream web license/gate fields; existing PDFs were not regenerated and orphan records were not purged; encrypted backup setup remains an owner/deployment task. See `NEXT_SESSION.md`.
+
+# Engineering changelog
+
+## 2026-10-28 — Portable Docker and local development setup guide
+
+* Changed: added `docker-setup/README.md`; updated root `README.md` and `backend/.env.example` with current setup, authentication, environment, and CORS details; removed machine-specific paths.
+* Reason: help new contributors start Docker dependencies and run the FastAPI/React app without relying on this workstation's paths or credentials.
+* Verification: documentation references, Compose configuration, and whitespace checks recorded in the current handover.
+
+## 2026-10-28 — Initial security audit remediation
+
+* Changed: auth/demo paths, roles/provisioning, token expiry and revocation, extraction auth/size/type checks, direct RAG output filtering, in-process rate/body limits, admin processing SSE, share revocation, CORS/security headers, SearXNG secret configuration, and related frontend flows/tests.
+* Reason: address high/critical behaviors identified in the audit characterization tests. `SECURITY_AUDIT_REPORT.md` was not available in this checkout.
+* Verification: focused regression suites: 20 passed; frontend tests: 10 passed; Python compilation and frontend TypeScript/Vite build passed; `git diff --check` passed. npm advisory scan failed due to unreachable registry endpoint; Python audit scanner unavailable. Full backend suite and Postgres behavior not verified.
+* Remaining: see SEC-001 in `KNOWN_ISSUES.md` and `NEXT_SESSION.md`.
+
+## 2026-10-27 — Initial audit, route correctness, and handover memory
+
+* Changed: `backend/app/services/query_router.py`, `backend/app/api/rag.py`, `backend/tests/test_query_router.py`; added `docs/engineering-memory/` and `AGENTS.md`.
+* Reason: prevent retrieval bypass for SAP component comparisons; align streaming RAG chat authorization; establish persistent handover documentation.
+* Verification: backend compilation passed; frontend build passed; direct route smoke checks passed; 41 focused tests collected; 16 parameterized router cases plus 1 stream ownership regression passed. Full focused pytest final result was not captured and is not claimed as passing.
+* Migration/config impact: none from this audit change. The pre-existing message-embedding/chat-summary schema change still needs live DB migration verification.
+* Remaining concern: memory summary completeness and full integration verification.
+
+## 2026-10-27 — Watermarked conversation summary and isolated regression
+
+* Changed: `conversation_memory_service.py`, `models/chat.py`, `database.py`; expanded memory/follow-up tests and added `test_memory_schema_migration.py`.
+* Reason: process messages as they leave the 20-message window in stable order, avoid duplicate updates, and commit the summary with its progress watermark.
+* Verification: focused isolated-PostgreSQL run — 54 passed, 2 deselected. The full non-live run crashed in Python 3.14 Torch/Transformers during corpus ingestion. After storage recovered, backend compilation and frontend build passed, as did a pure follow-up test (1 passed, 6 deselected).
+* Migration/config impact: two nullable columns (`summary_through_created_at`, `summary_through_message_id`) added using existing additive runtime migration convention. Scratch-schema test verified idempotency and preserved existing data.
+* Remaining concerns: summary is lossy and capped at 4,000 characters; migration system remains non-versioned; full suite and Docker test-container cleanup are blocked by the daemon metadata error.
+
+## 2026-10-27 — Docker/PostgreSQL port alignment and Windows startup docs
+
+* Changed: `docker-compose.yml`, `.env.example`, `backend/.env.example`, `README.md`, and `docker.md`.
+* Reason: Compose defaults/examples were inconsistent at 5435 while the stopped PostgreSQL container was configured for host port 5434; setup documentation also named the wrong volume and offered stale SQLite fallback/restore instructions.
+* Configuration: aligned defaults to `127.0.0.1:5434` -> `5432`; verified the data volume name `sap_brim_pgdata`; documented that app config expects role/database `sap_brim_ai`, but the actual database catalog could not be queried.
+* Verification: `docker compose config --quiet` passed; rendered config resolved port 5434 and alternate fresh-project volume `sap_brim_fresh_pgdata`. `py -3.14 -m compileall -q backend` passed. `npm run build` passed (TypeScript + Vite 8.3.3).
+* Blocker at that point: Docker reported a read-only internal container `hosts` path, missing `runc`, and containerd image blob I/O error. It was subsequently recovered; see the following entry.
+
+## 2026-10-27 — Recover Docker Desktop WSL data disk and verify application
+
+* Recovery: Docker Desktop logs showed WSL data-disk format failure (`mkfs` exit 1) and failure to detach `docker_data.vhdx`. Ran `wsl --shutdown` then `docker desktop start`; existing containers and `sap_brim_pgdata` resumed. No container or volume was deleted.
+* Verification: `docker compose up -d postgres searxng siftdog` succeeded; PostgreSQL healthy and published on 5434; read-only SQL confirmed 62 documents and 12,406 chunks plus pgvector 0.8.7. Backend `/health` returned healthy. Frontend, Swagger, Siftdog health, and SearXNG returned HTTP 200.
+* Remaining: no backup created; full regression suite not rerun. Existing `pg_isready` healthcheck uses `sap_assistant`, a role absent in this cluster, and does not verify authentication. App role `sap_brim_ai` works.
+
+## 2026-10-27 — Adaptive RAG Answer Generation, Output Budget & Root-Cause Pipeline Fixes
+
+* Changed:
+  - `backend/app/services/answer_planner.py`: Added dedicated `production_incident` archetype with mandatory 10-section structure (Executive Summary, Problem Analysis, Evidence and Findings, Root-Cause Analysis, Step-by-Step Investigation, Corrective and Recovery Actions, Duplicate Prevention and Financial Integrity, Validation and Reconciliation, Risks and Limitations, Final Recommendations) while preserving solution-design and upgrade reconciliation archetypes.
+  - `backend/app/services/answer_style_router.py`: Added `production_incident` to `AnswerType` and `DOMAIN_STRUCTURED_ARCHETYPES`. Configured up to 10 sections, detailed depth, procedural steps, and 10-section layout template. Updated `render_style_instructions` to enforce adaptive length (100–250 words simple, 400–800 words intermediate, 1,200–2,000 words complex incident target).
+  - `backend/app/services/evidence_selection_service.py`: Fixed chunk starvation bug in `select_strongest_evidence` where evidence was rigidly sliced to `settings.RERANK_TOP_K` (4 chunks). Implemented dynamic budget scaling (`internal_top_k` up to 16 chunks) when queries contain multiple aspects.
+  - `backend/app/services/rag_service.py`: Enhanced multi-aspect query generation in `scenario_aspects` to detect complex multi-component incidents (CC, CI, FI-CA, duplicate financial records, safe recovery, reconciliation matrix) and split queries into independent aspect searches. Added structured `diagnostics` logging and metadata to `process_query` and `stream_query`.
+  - `backend/app/services/llm_service.py`: Updated `EVIDENCE_AWARE_ANSWER_INSTRUCTIONS` with explicit adaptive word targets. Increased evidence context budget to `(20, 24000)` for `production_incident`. Added finish reason detection (`finish_reason == "length"`), seamless continuation logic (`_continue_gemini`, `_continue_openrouter`), and token diagnostics tracking attributes.
+  - `backend/tests/test_adaptive_rag_pipeline.py`: Added 10 automated regression tests covering Tests A–F (complex production incident, simple question brevity, insufficient evidence boundaries, multi-turn context retention, finish reason continuation and diagnostic tracking, existing behavior preservation).
+* Verification:
+  - `py -3.14 -m pytest backend/tests/test_adaptive_rag_pipeline.py -v`: 10 passed.
+  - Full regression run: `backend/tests/test_adaptive_rag_pipeline.py`, `backend/tests/test_solution_design_answers.py`, `backend/tests/test_senior_upgrade_and_reconciliation.py`, `backend/tests/test_answer_style_router.py`, `backend/tests/test_sap_restriction.py`, `backend/tests/test_citation_provenance.py`, `backend/tests/test_security.py`: 80 passed in 7.03s.
+  - `git diff --check`: 0 errors.
+
+## 2026-10-28 — Branch Creation and Knowledge Base Ingestion to Remote
+
+* Branch created: `SE-updated-rag-kb`
+* Changed: `.gitignore` updated to track all knowledge base documents under `knowledge_base/documents/`.
+* Code pushed: All adaptive RAG pipeline additions, conversation memory services, streaming authorization fixes, and test suites.
+* Knowledge base pushed: All 61 PDF documents (~489 MB total) pushed in sequential size-managed batches directly to `origin/SE-updated-rag-kb` without hitting HTTP request timeouts or requiring LFS bandwidth quotas.
+* Verification: `git status` clean; remote branch `origin/SE-updated-rag-kb` fully synchronized.
+
+
+## 2026-11-03 - Sidebar Organisation shortcut
+
+Removed the Organisation link from the bottom-left workspace sidebar only. Organisation routes and modules remain intact. Updated rendered-sidebar regression coverage for individual users, organisation members and super admins; focused sidebar/routing tests passed (14).
+TypeScript build check (tsc -b) and git diff --check also passed.
+
+## 2026-11-03 - Light default theme
+
+Light is now the default in the HTML shell, pre-render bootstrap, workspace and Appearance settings. Existing saved Dark/System choices remain available and respected. Added 13 theme regression checks; full frontend suite passed (96 tests, 16 files), TypeScript tsc -b passed.
+
+## 2026-11-03 - Complete admin and dialog light styling
+
+Converted fixed-dark admin screens, access states, guide, inspector, sharing dialog and grounding tooltip to light base colours with their original dark variants. Business logic remains unchanged. Existing browsers switch to Light once; subsequent explicit theme choices persist. Regression suite: 106 passed; tsc -b passed; isolated Chrome confirmed 14 light surfaces across admin tabs, workspace and public pages.
+Production npm run build and git diff --check also passed.
+
+## 2026-11-03 - Accounts inner panels inherit Light
+
+Scoped the previously forced-dark .org-console palette and form/status overrides to .dark. Organisations and Individual users now inherit the light theme. Added 3 theme regressions; focused suite 8 passed and production build passed. Browser verified both inner panels, search input and populated table header; visually inspected Individual users.
+
+## 2026-11-03 - Profile-specific projects and pins
+
+Removed the auto-pinned SAP BRIM Architecture sample generated for every profile and hid untouched saved copies while preserving custom projects. Account-keyed workspace remounts discard previous-user UI state; project/pin storage remains user-scoped. Expanded isolation regressions; 114 frontend tests and production build passed. Two-account browser check confirmed projects/pins isolation and foreign project URL rejection.
+
+## 2026-11-03 - Slightly larger sidebar logo
+
+Workspace sidebar uses the existing lg BrandLogo preset (40px instead of 32px). No shared component or behaviour changes.
+Sidebar logo follow-up: increased to existing xl preset (48px, 56px on desktop); focused sidebar tests 5 passed.
+
+## 2026-11-03 - Collapsible Chats list
+
+Added a Chats dropdown above the date-grouped sidebar history, initially expanded, with native mouse/keyboard support and themed chevron/focus styling. Existing chat actions, pinned section and Projects are preserved. Sidebar tests 6 passed, TypeScript passed, browser collapse/Enter reopening check passed.
+
+## 2026-11-03 - Remember collapsed Chats
+
+Chats now defaults collapsed and remembers each account's expanded/collapsed choice across admin navigation and refresh. Sidebar tests 8 passed; TypeScript passed; browser admin roundtrip/reload checks passed.
+
+## 2026-11-03 - Projects dropdown
+
+Projects now collapses independently of Chats and remembers its choice per profile across admin navigation and refresh. Create-project remains accessible while collapsed. Sidebar tests 10 passed, TypeScript passed and browser mouse/keyboard/navigation/create-control checks passed.
+
+## 2026-11-13 - RAG evaluation integrity audit
+
+Audited the existing SAP BRIM retrieval/answer path and corrected evaluation scoring so retriever-generated chunk IDs are not treated as gold labels. Retrieval Recall@5/10, MRR and nDCG@10 now require independently reviewed document/page labels; lexical coverage is named as a proxy, and missing claim/judge/refusal/identifier denominators remain unscored. Added custom reviewed JSONL support, reproducibility metadata, and explicit baseline overwrite opt-in. Added `EVALUATION_CORPUS_VERSION` configuration after verifying the metadata field was otherwise not configurable. Regression coverage: offline focused evaluation suites 39 passed; `py_compile` passed; `git diff --check` passed. No live database benchmark, paid provider call, or deployment was run. Valid current RAG quality metrics remain not established pending an SME-reviewed dataset and corpus release identifier.

@@ -1,0 +1,2050 @@
+{
+  "documents": [
+    {
+      "id": "0170b31e-c796-4828-bf01-ff579f1ffa6a",
+      "filename": "CC_Administration_and_Operation_Guide.pdf",
+      "status": "failed",
+      "tier": "unreviewed",
+      "chunks": 0,
+      "pages": 512,
+      "size_bytes": 3037036,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "03ebbe25-f218-4aab-a665-bcbb2292baee",
+      "filename": "SAP-PRESS-Catalog-Shop.pdf",
+      "status": "completed",
+      "tier": "sap_partner_or_book",
+      "chunks": 181,
+      "pages": 88,
+      "size_bytes": 10086575,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {
+        "SOM": 0.0055,
+        "RAR": 0.0055,
+        "integration": 0.0055,
+        "general": 0.0055
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "0feef422-f40f-4424-8d24-ce1e956bbb55",
+      "filename": "Interest_Calculation.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 581,
+      "pages": 179,
+      "size_bytes": 3759742,
+      "category": "fica",
+      "reason": "classified",
+      "confidence": 0.4475,
+      "shares": {
+        "FI-CA": 0.4475
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "11a543fd-0240-4027-bd2f-638cfe21b83e",
+      "filename": "BR234_EN_SOM 2.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 364,
+      "pages": 300,
+      "size_bytes": 96820139,
+      "category": "som",
+      "reason": "classified",
+      "confidence": 0.3874,
+      "shares": {
+        "SOM": 0.3874,
+        "CC": 0.1181,
+        "CI": 0.033,
+        "FI-CA": 0.0495,
+        "integration": 0.1401,
+        "general": 0.0137
+      },
+      "secondary": [
+        "CC"
+      ],
+      "prior": "SOM",
+      "duplicate_of": null
+    },
+    {
+      "id": "17d9b9e5-572c-42d9-a378-31dbdc50d88a",
+      "filename": "SAP CC.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 62,
+      "pages": 34,
+      "size_bytes": 502774,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.5645,
+      "shares": {
+        "SOM": 0.0806,
+        "CC": 0.5645,
+        "CM": 0.0323,
+        "integration": 0.0806,
+        "general": 0.0323
+      },
+      "secondary": [],
+      "prior": "CC",
+      "duplicate_of": null
+    },
+    {
+      "id": "18f9988b-b9b4-4c78-8b55-28fb31130b02",
+      "filename": "SAP BRIM AI Architect.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 149,
+      "pages": 50,
+      "size_bytes": 331460,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.443,
+      "shares": {
+        "SOM": 0.1074,
+        "CC": 0.1544,
+        "CI": 0.0805,
+        "FI-CA": 0.0872,
+        "CM": 0.0134,
+        "integration": 0.1812
+      },
+      "secondary": [
+        "CC",
+        "SOM"
+      ],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "1a2bb5ad-f962-4517-9c39-f42b887c0abe",
+      "filename": "master_guide.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 81,
+      "pages": 43,
+      "size_bytes": 1123693,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.6543,
+      "shares": {
+        "CC": 0.6543,
+        "CI": 0.0123,
+        "CM": 0.0123,
+        "integration": 0.0494,
+        "general": 0.0247
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": "72d945c9-96f3-4fad-8ccc-5f2178980615"
+    },
+    {
+      "id": "1c7c3cfd-1620-4703-bd29-ffc57a3b39a9",
+      "filename": "E_Book_ABAP_RESTful_Programming_Model_2020_Rel_NW_wwwERPExamsCom.pdf",
+      "status": "failed",
+      "tier": "sap_partner_or_book",
+      "chunks": 0,
+      "pages": 560,
+      "size_bytes": 68232256,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "1fa0159c-347f-4d6f-bd57-1d214667ea7b",
+      "filename": "CI.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 4,
+      "pages": 3,
+      "size_bytes": 165311,
+      "category": "ci",
+      "reason": "classified",
+      "confidence": 0.5,
+      "shares": {
+        "CI": 0.5,
+        "integration": 0.5
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "2084cead-6dd5-46d0-baa6-e177bdfd5180",
+      "filename": "ECR.pdf",
+      "status": "failed",
+      "tier": "unreviewed",
+      "chunks": 0,
+      "pages": 3130,
+      "size_bytes": 12181820,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "215f5a2f-89ff-430b-a0c8-d297d94ae6de",
+      "filename": "Installation_and_Maintenance_Guide.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 761,
+      "pages": 304,
+      "size_bytes": 2204877,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.3929,
+      "shares": {
+        "CC": 0.3929,
+        "CI": 0.0158,
+        "integration": 0.0197
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "23caca4c-d896-4f99-baab-f77e05b489c4",
+      "filename": "SAP_Hana.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 9,
+      "pages": 4,
+      "size_bytes": 156536,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "2525788b-d4a6-4b59-ab89-32bac61e71dd",
+      "filename": "CC_Application_Help.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 967,
+      "pages": 452,
+      "size_bytes": 3243896,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.5367,
+      "shares": {
+        "SOM": 0.0341,
+        "CC": 0.5367,
+        "CI": 0.0331,
+        "CM": 0.0093,
+        "integration": 0.0693
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "25e0a3fb-d29d-489d-9a19-66017b64097e",
+      "filename": "pdf 1.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 824,
+      "pages": 270,
+      "size_bytes": 4447096,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.6517,
+      "shares": {
+        "SOM": 0.0303,
+        "CC": 0.6517,
+        "CI": 0.0182,
+        "integration": 0.0461
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "29c3f355-5b26-4d65-a16b-d567ea123995",
+      "filename": "SAP FI-CA.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 49,
+      "pages": 49,
+      "size_bytes": 247038,
+      "category": "fica",
+      "reason": "classified",
+      "confidence": 0.449,
+      "shares": {
+        "FI-CA": 0.449,
+        "general": 0.0408
+      },
+      "secondary": [],
+      "prior": "FI-CA",
+      "duplicate_of": null
+    },
+    {
+      "id": "33a32433-c9c8-43e9-a4de-ca4c9b696111",
+      "filename": "SAP CI4.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 697,
+      "pages": 327,
+      "size_bytes": 9738557,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {
+        "CC": 0.0029
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null,
+      "ci_inspection": {
+        "verdict": "cloud_integration",
+        "cloud_integration_terms": 1327,
+        "convergent_invoicing_terms": 0,
+        "strong_evidence": [
+          [
+            "CC",
+            "subscriber account"
+          ]
+        ],
+        "excerpts": [
+          "SAP Cloud Integration Generated on: 2026-10-06 12:05:13 GMT+0000 SAP Cloud Integration | Cloud Public Original content: https://help.sap.com/docs/CLOUD_INTEGRATION/368c481cd6954bdfa5d0435479fd4eaf?locale=en- US&state=PRODUCTION&version=Clou\u2026",
+          "Security, Cloud Foundry Environment Using a cloud-based integration platform imposes dedicated security measures on the software vendor (SAP) that hosts the platform, as well as on those (the customers) who use the platform. This section de\u2026"
+        ]
+      }
+    },
+    {
+      "id": "3510f357-13f8-4c1c-a716-9fafb4f9761c",
+      "filename": "SAP_BRIM_Deep_Dive - Copy.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 37,
+      "pages": 10,
+      "size_bytes": 88301,
+      "category": "fica",
+      "reason": "classified",
+      "confidence": 0.3514,
+      "shares": {
+        "SOM": 0.027,
+        "CC": 0.027,
+        "FI-CA": 0.3514,
+        "CM": 0.0541,
+        "integration": 0.0811
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "38057a0b-f5df-49db-98b3-d6d969250840",
+      "filename": "SAP Revenue Recognition _RAR_ Processing Flow_ Exemptions_ Reversals _ System Integration.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 3,
+      "pages": 2,
+      "size_bytes": 666989,
+      "category": "rar",
+      "reason": "classified",
+      "confidence": 0.6667,
+      "shares": {
+        "RAR": 0.6667
+      },
+      "secondary": [],
+      "prior": "RAR",
+      "duplicate_of": null
+    },
+    {
+      "id": "3d1b2ff6-2b74-4c2a-8dbc-887fc94ca325",
+      "filename": "pdfdownload.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 801,
+      "pages": 283,
+      "size_bytes": 7813862,
+      "category": "som",
+      "reason": "classified",
+      "confidence": 0.4869,
+      "shares": {
+        "SOM": 0.4869,
+        "CC": 0.0687,
+        "CI": 0.0162,
+        "FI-CA": 0.01,
+        "RAR": 0.005,
+        "integration": 0.1024
+      },
+      "secondary": [],
+      "prior": "SOM",
+      "duplicate_of": null
+    },
+    {
+      "id": "3e01badb-b4fd-47d8-a241-10cff109aee5",
+      "filename": "RAR Contract Reversal Process.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 5,
+      "pages": 3,
+      "size_bytes": 792451,
+      "category": "rar",
+      "reason": "classified",
+      "confidence": 0.6,
+      "shares": {
+        "RAR": 0.6
+      },
+      "secondary": [],
+      "prior": "RAR",
+      "duplicate_of": null
+    },
+    {
+      "id": "41d3dbed-2d0c-4e62-8d47-2cd03892505d",
+      "filename": "CC_Error_Codes.pdf",
+      "status": "failed",
+      "tier": "unreviewed",
+      "chunks": 0,
+      "pages": 3242,
+      "size_bytes": 12647844,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "42792a39-56cd-4297-a1ae-74ed74d81d8a",
+      "filename": "SAP_BRIM_SOM_Subscription_Order_Management_Master_Guide.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 11,
+      "pages": 11,
+      "size_bytes": 11366,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.7272,
+      "shares": {
+        "SOM": 0.2727,
+        "CC": 0.0909,
+        "integration": 0.3636,
+        "general": 0.2727
+      },
+      "secondary": [
+        "SOM"
+      ],
+      "prior": "SOM",
+      "duplicate_of": null
+    },
+    {
+      "id": "4c35da7f-b6e9-45a5-9c6a-82b82448e5dc",
+      "filename": "BRIM_AC240_EN_Col16.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 348,
+      "pages": 299,
+      "size_bytes": 88564718,
+      "category": "fica",
+      "reason": "classified",
+      "confidence": 0.319,
+      "shares": {
+        "CC": 0.0029,
+        "CI": 0.0201,
+        "FI-CA": 0.319,
+        "integration": 0.0086,
+        "general": 0.0259
+      },
+      "secondary": [],
+      "prior": "FI-CA",
+      "duplicate_of": null
+    },
+    {
+      "id": "4c8dd6b7-90a9-469d-b43b-ad7f27383942",
+      "filename": "Release_Notes_SAP_Convergent_Charging_40__SP09E.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 25,
+      "pages": 18,
+      "size_bytes": 992643,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.56,
+      "shares": {
+        "SOM": 0.04,
+        "CC": 0.56,
+        "integration": 0.12
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "58c06b5c-34d6-4eb6-a13b-57e649e35881",
+      "filename": "CC_Getting_Started_Guide.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 63,
+      "pages": 34,
+      "size_bytes": 506524,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.5397,
+      "shares": {
+        "SOM": 0.0794,
+        "CC": 0.5397,
+        "CM": 0.0317,
+        "integration": 0.127,
+        "general": 0.0317
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "5965fe5d-083a-43d3-a537-d8553951885a",
+      "filename": "SAP CI3.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 680,
+      "pages": 211,
+      "size_bytes": 6980088,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {
+        "CC": 0.0015
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null,
+      "ci_inspection": {
+        "verdict": "cloud_integration",
+        "cloud_integration_terms": 1552,
+        "convergent_invoicing_terms": 0,
+        "strong_evidence": [
+          [
+            "CC",
+            "subscriber account"
+          ]
+        ],
+        "excerpts": [
+          "SAP Cloud Integration Generated on: 2026-10-06 11:57:10 GMT+0000 SAP Cloud Integration | Cloud Public Original content: https://help.sap.com/docs/CLOUD_INTEGRATION/368c481cd6954bdfa5d0435479fd4eaf?locale=en-US&state=PRODUCTION&version=Cloud\u2026",
+          "Basic Concepts of Integration Design This section provides an overview of the concepts of integration content design. Related Information Elements of an Integration Flow The Camel Data Model in a Nutshell Updating your Existing Integration \u2026"
+        ]
+      }
+    },
+    {
+      "id": "604aef69-c27d-4912-8b96-ccf6ece7a416",
+      "filename": "100 4 ans.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 160,
+      "pages": 54,
+      "size_bytes": 298064,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.2813,
+      "shares": {
+        "SOM": 0.0625,
+        "CC": 0.0625,
+        "CI": 0.0063,
+        "FI-CA": 0.1313,
+        "CM": 0.0125,
+        "integration": 0.0875,
+        "general": 0.0125
+      },
+      "secondary": [
+        "FI-CA"
+      ],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "63fb0336-2bf6-4ca2-8532-b6886aaea3a1",
+      "filename": "SAP_BRIM_FICA_Contract_Accounts_Master_Handbook.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 11,
+      "pages": 11,
+      "size_bytes": 11992,
+      "category": "fica",
+      "reason": "classified",
+      "confidence": 0.8182,
+      "shares": {
+        "FI-CA": 0.8182,
+        "general": 0.1818
+      },
+      "secondary": [],
+      "prior": "FI-CA",
+      "duplicate_of": null
+    },
+    {
+      "id": "687f1a3e-1e1f-455b-b0a4-c333b0863880",
+      "filename": "CC_Core_Tool_w_Contracts.pdf",
+      "status": "failed",
+      "tier": "unreviewed",
+      "chunks": 0,
+      "pages": 832,
+      "size_bytes": 4658030,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "72d945c9-96f3-4fad-8ccc-5f2178980615",
+      "filename": "mg.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 81,
+      "pages": 43,
+      "size_bytes": 1123693,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.6543,
+      "shares": {
+        "CC": 0.6543,
+        "CI": 0.0123,
+        "CM": 0.0123,
+        "integration": 0.0494,
+        "general": 0.0247
+      },
+      "secondary": [],
+      "prior": "CC",
+      "duplicate_of": null
+    },
+    {
+      "id": "7fb5d58c-26de-477d-b8c7-e6785add2367",
+      "filename": "SIMPL_OP1709.pdf",
+      "status": "failed",
+      "tier": "official_sap",
+      "chunks": 0,
+      "pages": 894,
+      "size_bytes": 7587038,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "80eeb485-21d8-4c32-87cc-187bec65fd60",
+      "filename": "SAP_BRIM_End_to_End_Integration_and_SPRO_Cookbook.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 6,
+      "pages": 6,
+      "size_bytes": 7382,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.8333,
+      "shares": {
+        "FI-CA": 0.3333,
+        "integration": 0.5,
+        "general": 0.1667
+      },
+      "secondary": [
+        "FI-CA"
+      ],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "8f26af0c-78cb-4c95-b3a1-e4d61781e01c",
+      "filename": "Authorizations-in-S4-HANA-and-Fiori.pdf",
+      "status": "failed",
+      "tier": "sap_partner_or_book",
+      "chunks": 0,
+      "pages": 629,
+      "size_bytes": 23127266,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "90b535f4-cff0-42ce-a262-696bd0866714",
+      "filename": "SAP_BRIM_Convergent_Invoicing_CIT_BIT_Master_Architecture.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 11,
+      "pages": 11,
+      "size_bytes": 11227,
+      "category": "ci",
+      "reason": "classified",
+      "confidence": 0.7273,
+      "shares": {
+        "CI": 0.7273,
+        "RAR": 0.0909,
+        "integration": 0.1818
+      },
+      "secondary": [],
+      "prior": "CI",
+      "duplicate_of": null
+    },
+    {
+      "id": "912d9896-04b3-4d3c-8fd8-e8a7bd828bab",
+      "filename": "DOCUMENTS_formatted.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 77,
+      "pages": 30,
+      "size_bytes": 67025,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.5065,
+      "shares": {
+        "SOM": 0.2078,
+        "CI": 0.0519,
+        "FI-CA": 0.1429,
+        "CM": 0.1429,
+        "integration": 0.1558,
+        "general": 0.1429
+      },
+      "secondary": [
+        "SOM",
+        "FI-CA",
+        "CM"
+      ],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "998ca4d0-cbc5-4fe7-a857-eb8bb2167fff",
+      "filename": "SAP BRIM Press Book 2nd Edition - Expertsoft.pdf",
+      "status": "failed",
+      "tier": "sap_partner_or_book",
+      "chunks": 0,
+      "pages": 582,
+      "size_bytes": 75857590,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "a5a8b508-298f-457d-878b-40adda8cedd0",
+      "filename": "SAP CI1.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 537,
+      "pages": 181,
+      "size_bytes": 5628558,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null,
+      "ci_inspection": {
+        "verdict": "cloud_integration",
+        "cloud_integration_terms": 895,
+        "convergent_invoicing_terms": 0,
+        "strong_evidence": [],
+        "excerpts": [
+          "SAP Cloud Integration Generated on: 2026-10-06 11:44:06 GMT+0000 SAP Cloud Integration | Cloud Public Original content: https://help.sap.com/docs/CLOUD_INTEGRATION/368c481cd6954bdfa5d0435479fd4eaf?locale=en-US&state=PRODUCTION&version=Cloud\u2026",
+          "Getting Started with Integration Flow Development Learn how to develop and run your first integration flow. A key part of an SAP Cloud Integration project is to develop integration flows. An integration flow allows you to specify how SAP Cl\u2026"
+        ]
+      }
+    },
+    {
+      "id": "aa2b956c-f94c-4dea-a163-1d1dcc00d331",
+      "filename": "BR234_EN_Col22_CO_A4.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 40,
+      "pages": 39,
+      "size_bytes": 444868,
+      "category": "som",
+      "reason": "classified",
+      "confidence": 0.325,
+      "shares": {
+        "SOM": 0.325,
+        "CC": 0.075,
+        "CI": 0.05,
+        "FI-CA": 0.05,
+        "integration": 0.025
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "abef1fed-b87f-485f-a54c-5a3ee6585a9d",
+      "filename": "Integration Guide O2C S4HANA.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 148,
+      "pages": 68,
+      "size_bytes": 6273452,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.6081,
+      "shares": {
+        "SOM": 0.0878,
+        "CC": 0.2973,
+        "CI": 0.0946,
+        "FI-CA": 0.0541,
+        "RAR": 0.0135,
+        "integration": 0.2162,
+        "general": 0.1622
+      },
+      "secondary": [
+        "CC"
+      ],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "ac00477c-3d8d-4110-9583-806da169d999",
+      "filename": "Billing_and_Revenue_Innovation_Management.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 39,
+      "pages": 32,
+      "size_bytes": 1764085,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.3846,
+      "shares": {
+        "CC": 0.1282,
+        "CI": 0.1282,
+        "CM": 0.1282,
+        "integration": 0.1282,
+        "general": 0.1026
+      },
+      "secondary": [
+        "CC",
+        "CI",
+        "CM"
+      ],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "b2c10825-32f3-43a3-8789-0e1e434709c6",
+      "filename": "100  Ans.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 164,
+      "pages": 56,
+      "size_bytes": 352957,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.2867,
+      "shares": {
+        "SOM": 0.0732,
+        "CC": 0.1159,
+        "CI": 0.0427,
+        "FI-CA": 0.122,
+        "CM": 0.0122,
+        "RAR": 0.0183,
+        "integration": 0.0488,
+        "general": 0.0061
+      },
+      "secondary": [
+        "FI-CA",
+        "CC"
+      ],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "b631543c-713c-415b-a444-6eaeb74c3788",
+      "filename": "BRIM Q Bank.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 19,
+      "pages": 7,
+      "size_bytes": 710820,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.1578,
+      "shares": {
+        "CC": 0.0526,
+        "CI": 0.0526,
+        "CM": 0.0526,
+        "integration": 0.0526,
+        "general": 0.5789
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "bb3238e8-37c9-420d-8e02-3275f8cd2375",
+      "filename": "SAP_BRIM_Deep_Dive.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 37,
+      "pages": 10,
+      "size_bytes": 88301,
+      "category": "fica",
+      "reason": "classified",
+      "confidence": 0.3514,
+      "shares": {
+        "SOM": 0.027,
+        "CC": 0.027,
+        "FI-CA": 0.3514,
+        "CM": 0.0541,
+        "integration": 0.0811
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": "3510f357-13f8-4c1c-a716-9fafb4f9761c"
+    },
+    {
+      "id": "c066fc90-585f-4153-abbf-ad13c5e1803a",
+      "filename": "100 Ans 2.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 133,
+      "pages": 57,
+      "size_bytes": 351387,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.3308,
+      "shares": {
+        "SOM": 0.0977,
+        "CC": 0.0977,
+        "CI": 0.1128,
+        "FI-CA": 0.1203,
+        "CM": 0.0376,
+        "RAR": 0.0301,
+        "integration": 0.0977,
+        "general": 0.0075
+      },
+      "secondary": [
+        "FI-CA",
+        "CI"
+      ],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "c2f11699-c0de-4505-9836-423948e5ba0a",
+      "filename": "Getting_Started_Guide.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 64,
+      "pages": 36,
+      "size_bytes": 510000,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.4844,
+      "shares": {
+        "SOM": 0.0781,
+        "CC": 0.4844,
+        "FI-CA": 0.0156,
+        "CM": 0.0312,
+        "integration": 0.1406,
+        "general": 0.0156
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "ca7442ec-4d00-45c7-ae9e-74c95640c4d4",
+      "filename": "Tuning_Guide.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 680,
+      "pages": 322,
+      "size_bytes": 2007354,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.6941,
+      "shares": {
+        "CC": 0.6941,
+        "CI": 0.0103,
+        "CM": 0.0015,
+        "integration": 0.05
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "cb06fea9-07df-46b5-ba9b-3c3205b9cffd",
+      "filename": "FSD_OP2025_latest.pdf",
+      "status": "failed",
+      "tier": "unreviewed",
+      "chunks": 0,
+      "pages": 772,
+      "size_bytes": 3243126,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "cd6ecd11-d0f9-4959-9544-cb03a6da09d5",
+      "filename": "BR245_EN_Col23_CO_A4.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 42,
+      "pages": 39,
+      "size_bytes": 443797,
+      "category": "ci",
+      "reason": "classified",
+      "confidence": 0.2381,
+      "shares": {
+        "CI": 0.2381,
+        "FI-CA": 0.0238,
+        "RAR": 0.0476,
+        "integration": 0.0714
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "d47377d9-e3fa-44b6-893b-a276065d7d32",
+      "filename": "Fi-CA.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 483,
+      "pages": 231,
+      "size_bytes": 5223327,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "d5825699-a026-422e-ba29-97b18c210d01",
+      "filename": "SAP_BRIM_CC_Convergent_Charging_Advanced_Architecture.pdf",
+      "status": "completed",
+      "tier": "self_authored",
+      "chunks": 11,
+      "pages": 11,
+      "size_bytes": 12112,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.7273,
+      "shares": {
+        "CC": 0.7273,
+        "integration": 0.0909,
+        "general": 0.1818
+      },
+      "secondary": [],
+      "prior": "CC",
+      "duplicate_of": null
+    },
+    {
+      "id": "d828743b-c418-43de-ae79-2d52950f4ea8",
+      "filename": "2020_S4H_BRIM_SOM_Device_as_a_Service.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 27,
+      "pages": 27,
+      "size_bytes": 2062221,
+      "category": "som",
+      "reason": "classified",
+      "confidence": 0.4074,
+      "shares": {
+        "SOM": 0.4074
+      },
+      "secondary": [],
+      "prior": "SOM",
+      "duplicate_of": null
+    },
+    {
+      "id": "e0735b78-d308-48cf-888b-a42c45ee82a0",
+      "filename": "convergent_mediation.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 26,
+      "pages": 17,
+      "size_bytes": 4360682,
+      "category": "cm",
+      "reason": "classified",
+      "confidence": 0.5,
+      "shares": {
+        "CI": 0.0385,
+        "CM": 0.5,
+        "integration": 0.3462,
+        "general": 0.1154
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "e590bdf0-1bdb-4f4e-8710-be38f90678d9",
+      "filename": "cg.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 818,
+      "pages": 479,
+      "size_bytes": 5981990,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.7396,
+      "shares": {
+        "SOM": 0.0037,
+        "CC": 0.7396,
+        "CI": 0.0232,
+        "CM": 0.0049,
+        "integration": 0.0587,
+        "general": 0.0024
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "ed352521-6c79-4483-b683-cb2d7adb246c",
+      "filename": "SAP CI2.pdf",
+      "status": "completed",
+      "tier": "official_sap",
+      "chunks": 474,
+      "pages": 217,
+      "size_bytes": 5739399,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null,
+      "ci_inspection": {
+        "verdict": "cloud_integration",
+        "cloud_integration_terms": 182,
+        "convergent_invoicing_terms": 0,
+        "strong_evidence": [],
+        "excerpts": [
+          "SAP Cloud Integration Generated on: 2026-10-06 11:48:51 GMT+0000 SAP Cloud Integration | Cloud Public Original content: https://help.sap.com/docs/CLOUD_INTEGRATION/368c481cd6954bdfa5d0435479fd4eaf?locale=en- US&state=PRODUCTION&version=Clou\u2026",
+          "SAP Integration Advisor SAP Integration Advisor is a cloud application that helps you to simplify and streamline the implementation flow of your B2B/A2A and B2G integration process. It uses a crowd-based machine learning approach to help yo\u2026"
+        ]
+      }
+    },
+    {
+      "id": "eeab193e-bfb3-443c-a025-26108ab2767d",
+      "filename": "Administrator_s Guide for SAP Revenue.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 270,
+      "pages": 132,
+      "size_bytes": 2157266,
+      "category": "rar",
+      "reason": "classified",
+      "confidence": 0.7519,
+      "shares": {
+        "FI-CA": 0.063,
+        "RAR": 0.7519,
+        "integration": 0.0074
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "f179329f-f629-4530-86fd-c5e830afe24c",
+      "filename": "CC_LMR.pdf",
+      "status": "failed",
+      "tier": "unreviewed",
+      "chunks": 0,
+      "pages": 1030,
+      "size_bytes": 4250344,
+      "category": "unclassified",
+      "reason": "not_chunked",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "f21dd750-8005-4f29-842d-070d05a0da5b",
+      "filename": "Accounts.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 405,
+      "pages": 170,
+      "size_bytes": 3476821,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "f3c53c9b-d66a-4506-b891-d734b561a836",
+      "filename": "transg.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 85,
+      "pages": 42,
+      "size_bytes": 1058801,
+      "category": "cross_module",
+      "reason": "classified",
+      "confidence": 0.8823,
+      "shares": {
+        "CC": 0.1529,
+        "CI": 0.1647,
+        "integration": 0.5647
+      },
+      "secondary": [
+        "CI",
+        "CC"
+      ],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "f5c9f014-cd94-4e51-920f-d51a653eef6f",
+      "filename": "Budget billing.pdf",
+      "status": "completed",
+      "tier": "forum",
+      "chunks": 5,
+      "pages": 5,
+      "size_bytes": 790300,
+      "category": "fica",
+      "reason": "classified",
+      "confidence": 0.4,
+      "shares": {
+        "FI-CA": 0.4
+      },
+      "secondary": [],
+      "prior": "FI-CA",
+      "duplicate_of": null
+    },
+    {
+      "id": "fc89cf34-44be-4a5d-bc9a-4cb713b40a8c",
+      "filename": "Business Transactions.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 575,
+      "pages": 183,
+      "size_bytes": 3924316,
+      "category": "fica",
+      "reason": "classified",
+      "confidence": 0.56,
+      "shares": {
+        "CI": 0.0017,
+        "FI-CA": 0.56,
+        "integration": 0.0017
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "fd62ae91-b0ba-4466-87ad-57ef803535f7",
+      "filename": "ah.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 858,
+      "pages": 312,
+      "size_bytes": 4292904,
+      "category": "cc",
+      "reason": "classified",
+      "confidence": 0.6492,
+      "shares": {
+        "SOM": 0.0233,
+        "CC": 0.6492,
+        "CI": 0.0221,
+        "integration": 0.0396
+      },
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "a4f2fdde-901a-4792-87a5-08b22c334ff0",
+      "filename": "Clyptus_SAP_T_Code_List_Manual_Formatted.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 1611,
+      "pages": 417,
+      "size_bytes": 844444,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "9137d9a5-97d9-4d95-94fc-e7341b2ed58f",
+      "filename": "Clyptus_SAP_Transaction_Code_Knowledge_Base.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 687,
+      "pages": 255,
+      "size_bytes": 476566,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    },
+    {
+      "id": "78a3780d-620f-484c-ab8b-4c029ae3059a",
+      "filename": "SAP_T_Codes_Standardized_Reference.pdf",
+      "status": "completed",
+      "tier": "unreviewed",
+      "chunks": 662,
+      "pages": 230,
+      "size_bytes": 468981,
+      "category": "unclassified",
+      "reason": "weak_evidence",
+      "confidence": 0.0,
+      "shares": {},
+      "secondary": [],
+      "prior": null,
+      "duplicate_of": null
+    }
+  ],
+  "coverage": {
+    "som": {
+      "percent": 92,
+      "counts": {
+        "matching": 11,
+        "limited": 1
+      },
+      "topics": [
+        {
+          "id": "som.provider_contract",
+          "label": "Provider contract",
+          "matched": 942,
+          "authoritative": 130,
+          "status": "matching"
+        },
+        {
+          "id": "som.subscription_contract",
+          "label": "Subscription contract",
+          "matched": 607,
+          "authoritative": 543,
+          "status": "matching"
+        },
+        {
+          "id": "som.subscription_order",
+          "label": "Subscription order",
+          "matched": 450,
+          "authoritative": 368,
+          "status": "matching"
+        },
+        {
+          "id": "som.solution_quotation",
+          "label": "Solution quotation",
+          "matched": 185,
+          "authoritative": 164,
+          "status": "matching"
+        },
+        {
+          "id": "som.order_distribution",
+          "label": "Order distribution infrastructure",
+          "matched": 39,
+          "authoritative": 25,
+          "status": "matching"
+        },
+        {
+          "id": "som.master_agreement",
+          "label": "Master agreement",
+          "matched": 111,
+          "authoritative": 85,
+          "status": "matching"
+        },
+        {
+          "id": "som.change_process",
+          "label": "Change processes",
+          "matched": 192,
+          "authoritative": 174,
+          "status": "matching"
+        },
+        {
+          "id": "som.technical_resource",
+          "label": "Technical resources",
+          "matched": 34,
+          "authoritative": 25,
+          "status": "matching"
+        },
+        {
+          "id": "som.business_agreement",
+          "label": "Business agreement",
+          "matched": 23,
+          "authoritative": 1,
+          "status": "matching"
+        },
+        {
+          "id": "som.product_modeling",
+          "label": "Subscription product modelling",
+          "matched": 119,
+          "authoritative": 96,
+          "status": "matching"
+        },
+        {
+          "id": "som.termination",
+          "label": "Contract termination and cancellation",
+          "matched": 5,
+          "authoritative": 3,
+          "status": "matching"
+        },
+        {
+          "id": "som.order_management_objects",
+          "label": "Order management objects and transactions",
+          "matched": 1,
+          "authoritative": 0,
+          "status": "limited"
+        }
+      ]
+    },
+    "cc": {
+      "percent": 100,
+      "counts": {
+        "matching": 13
+      },
+      "topics": [
+        {
+          "id": "cc.charge_plan",
+          "label": "Charge plan",
+          "matched": 747,
+          "authoritative": 92,
+          "status": "matching"
+        },
+        {
+          "id": "cc.price_plan",
+          "label": "Price plan",
+          "matched": 373,
+          "authoritative": 8,
+          "status": "matching"
+        },
+        {
+          "id": "cc.chargeable_item",
+          "label": "Chargeable items",
+          "matched": 750,
+          "authoritative": 13,
+          "status": "matching"
+        },
+        {
+          "id": "cc.charged_item",
+          "label": "Charged items",
+          "matched": 543,
+          "authoritative": 7,
+          "status": "matching"
+        },
+        {
+          "id": "cc.rating",
+          "label": "Rating logic",
+          "matched": 88,
+          "authoritative": 14,
+          "status": "matching"
+        },
+        {
+          "id": "cc.allowance",
+          "label": "Allowances",
+          "matched": 295,
+          "authoritative": 62,
+          "status": "matching"
+        },
+        {
+          "id": "cc.mapping_tables",
+          "label": "Range, mapping and translation tables",
+          "matched": 154,
+          "authoritative": 29,
+          "status": "matching"
+        },
+        {
+          "id": "cc.subscriber_account",
+          "label": "Subscriber and prepaid accounts",
+          "matched": 791,
+          "authoritative": 35,
+          "status": "matching"
+        },
+        {
+          "id": "cc.refill",
+          "label": "Refill and top-up",
+          "matched": 671,
+          "authoritative": 28,
+          "status": "matching"
+        },
+        {
+          "id": "cc.core_tool",
+          "label": "Core tool",
+          "matched": 458,
+          "authoritative": 15,
+          "status": "matching"
+        },
+        {
+          "id": "cc.online_charging",
+          "label": "Online and real-time charging",
+          "matched": 125,
+          "authoritative": 6,
+          "status": "matching"
+        },
+        {
+          "id": "cc.tiered_pricing",
+          "label": "Tiered pricing",
+          "matched": 25,
+          "authoritative": 1,
+          "status": "matching"
+        },
+        {
+          "id": "cc.runtime_components",
+          "label": "Rater, guider and bulk loader",
+          "matched": 406,
+          "authoritative": 1,
+          "status": "matching"
+        }
+      ]
+    },
+    "ci": {
+      "percent": 83,
+      "counts": {
+        "matching": 10,
+        "requires_verification": 2
+      },
+      "topics": [
+        {
+          "id": "ci.billable_item",
+          "label": "Billable items",
+          "matched": 552,
+          "authoritative": 67,
+          "status": "matching"
+        },
+        {
+          "id": "ci.consumption_item",
+          "label": "Consumption items",
+          "matched": 281,
+          "authoritative": 11,
+          "status": "matching"
+        },
+        {
+          "id": "ci.item_classes",
+          "label": "Billable and consumption item classes",
+          "matched": 189,
+          "authoritative": 10,
+          "status": "matching"
+        },
+        {
+          "id": "ci.billing_process",
+          "label": "Billing process",
+          "matched": 19,
+          "authoritative": 5,
+          "status": "matching"
+        },
+        {
+          "id": "ci.invoicing_process",
+          "label": "Invoicing process",
+          "matched": 18,
+          "authoritative": 5,
+          "status": "matching"
+        },
+        {
+          "id": "ci.billing_document",
+          "label": "Billing documents",
+          "matched": 65,
+          "authoritative": 10,
+          "status": "matching"
+        },
+        {
+          "id": "ci.invoicing_document",
+          "label": "Invoicing documents",
+          "matched": 18,
+          "authoritative": 2,
+          "status": "matching"
+        },
+        {
+          "id": "ci.billing_cycle",
+          "label": "Billing cycles and billing orders",
+          "matched": 52,
+          "authoritative": 21,
+          "status": "matching"
+        },
+        {
+          "id": "ci.bix_tables",
+          "label": "Billable item tables (FKKBIX)",
+          "matched": 27,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "ci.invoicing_functions",
+          "label": "Invoicing functions (FKKINV)",
+          "matched": 14,
+          "authoritative": 2,
+          "status": "matching"
+        },
+        {
+          "id": "ci.item_transfer",
+          "label": "Billable item upload and transfer",
+          "matched": 4,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "ci.partner_settlement",
+          "label": "Partner settlement",
+          "matched": 36,
+          "authoritative": 15,
+          "status": "matching"
+        }
+      ]
+    },
+    "fica": {
+      "percent": 100,
+      "counts": {
+        "matching": 14
+      },
+      "topics": [
+        {
+          "id": "fica.contract_account",
+          "label": "Contract account",
+          "matched": 998,
+          "authoritative": 182,
+          "status": "matching"
+        },
+        {
+          "id": "fica.dunning",
+          "label": "Dunning",
+          "matched": 175,
+          "authoritative": 14,
+          "status": "matching"
+        },
+        {
+          "id": "fica.payment_lot",
+          "label": "Payment lots",
+          "matched": 175,
+          "authoritative": 26,
+          "status": "matching"
+        },
+        {
+          "id": "fica.returns_lot",
+          "label": "Returns lots",
+          "matched": 48,
+          "authoritative": 8,
+          "status": "matching"
+        },
+        {
+          "id": "fica.clearing_control",
+          "label": "Clearing control",
+          "matched": 70,
+          "authoritative": 25,
+          "status": "matching"
+        },
+        {
+          "id": "fica.open_items",
+          "label": "Open items",
+          "matched": 85,
+          "authoritative": 12,
+          "status": "matching"
+        },
+        {
+          "id": "fica.reconciliation_key",
+          "label": "Reconciliation keys",
+          "matched": 123,
+          "authoritative": 11,
+          "status": "matching"
+        },
+        {
+          "id": "fica.posting_area",
+          "label": "Posting areas",
+          "matched": 39,
+          "authoritative": 18,
+          "status": "matching"
+        },
+        {
+          "id": "fica.transactions",
+          "label": "Main and sub-transactions",
+          "matched": 86,
+          "authoritative": 18,
+          "status": "matching"
+        },
+        {
+          "id": "fica.payment_run",
+          "label": "Payment run",
+          "matched": 151,
+          "authoritative": 26,
+          "status": "matching"
+        },
+        {
+          "id": "fica.collections",
+          "label": "Collections",
+          "matched": 108,
+          "authoritative": 10,
+          "status": "matching"
+        },
+        {
+          "id": "fica.budget_billing",
+          "label": "Budget billing",
+          "matched": 11,
+          "authoritative": 4,
+          "status": "matching"
+        },
+        {
+          "id": "fica.tables",
+          "label": "FI-CA document tables (DFKKOP/DFKKKO)",
+          "matched": 28,
+          "authoritative": 1,
+          "status": "matching"
+        },
+        {
+          "id": "fica.mass_activities",
+          "label": "Mass activities",
+          "matched": 93,
+          "authoritative": 7,
+          "status": "matching"
+        }
+      ]
+    },
+    "cm": {
+      "percent": 30,
+      "counts": {
+        "matching": 3,
+        "requires_verification": 4,
+        "none": 3
+      },
+      "topics": [
+        {
+          "id": "cm.convergent_mediation",
+          "label": "Convergent Mediation",
+          "matched": 85,
+          "authoritative": 17,
+          "status": "matching"
+        },
+        {
+          "id": "cm.digital_route",
+          "label": "DigitalRoute MediationZone",
+          "matched": 42,
+          "authoritative": 4,
+          "status": "matching"
+        },
+        {
+          "id": "cm.cdr",
+          "label": "Call detail records",
+          "matched": 29,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "cm.usage_records",
+          "label": "Usage events and records",
+          "matched": 31,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "cm.event_collection",
+          "label": "Event collection",
+          "matched": 0,
+          "authoritative": 0,
+          "status": "none"
+        },
+        {
+          "id": "cm.deduplication",
+          "label": "Deduplication",
+          "matched": 0,
+          "authoritative": 0,
+          "status": "none"
+        },
+        {
+          "id": "cm.enrichment",
+          "label": "Event enrichment",
+          "matched": 0,
+          "authoritative": 0,
+          "status": "none"
+        },
+        {
+          "id": "cm.mediation_flow",
+          "label": "Mediation workflows",
+          "matched": 3,
+          "authoritative": 1,
+          "status": "matching"
+        },
+        {
+          "id": "cm.aggregation",
+          "label": "Usage aggregation",
+          "matched": 3,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "cm.rejected_records",
+          "label": "Rejected record handling",
+          "matched": 5,
+          "authoritative": 0,
+          "status": "requires_verification"
+        }
+      ]
+    },
+    "rar": {
+      "percent": 25,
+      "counts": {
+        "matching": 3,
+        "requires_verification": 8,
+        "limited": 1
+      },
+      "topics": [
+        {
+          "id": "rar.revenue_accounting",
+          "label": "Revenue Accounting and Reporting",
+          "matched": 260,
+          "authoritative": 20,
+          "status": "matching"
+        },
+        {
+          "id": "rar.revenue_recognition",
+          "label": "Revenue recognition",
+          "matched": 8,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "rar.performance_obligation",
+          "label": "Performance obligations",
+          "matched": 34,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "rar.ssp",
+          "label": "Standalone selling price",
+          "matched": 3,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "rar.rai",
+          "label": "Revenue accounting items",
+          "matched": 52,
+          "authoritative": 2,
+          "status": "matching"
+        },
+        {
+          "id": "rar.standards",
+          "label": "IFRS 15 / ASC 606",
+          "matched": 6,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "rar.contract_balances",
+          "label": "Contract liabilities and assets",
+          "matched": 15,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "rar.farr_tables",
+          "label": "RAR tables and programs (FARR_)",
+          "matched": 107,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "rar.allocation",
+          "label": "Transaction price allocation",
+          "matched": 2,
+          "authoritative": 0,
+          "status": "limited"
+        },
+        {
+          "id": "rar.fulfillment",
+          "label": "Fulfilment events",
+          "matched": 10,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "rar.revenue_posting",
+          "label": "Revenue posting",
+          "matched": 20,
+          "authoritative": 1,
+          "status": "matching"
+        },
+        {
+          "id": "rar.contract_changes",
+          "label": "Contract modification, combination and reversal",
+          "matched": 22,
+          "authoritative": 0,
+          "status": "requires_verification"
+        }
+      ]
+    },
+    "cross_module": {
+      "percent": 88,
+      "counts": {
+        "matching": 7,
+        "requires_verification": 1
+      },
+      "topics": [
+        {
+          "id": "cross_module.som_cc_replication",
+          "label": "SOM to CC: provider contract replication",
+          "matched": 151,
+          "authoritative": 31,
+          "status": "matching"
+        },
+        {
+          "id": "cross_module.cc_ci_chargeable_items",
+          "label": "CC to CI: chargeable items to billable items",
+          "matched": 242,
+          "authoritative": 20,
+          "status": "matching"
+        },
+        {
+          "id": "cross_module.ci_fica_posting",
+          "label": "CI to FI-CA: invoice posting",
+          "matched": 9,
+          "authoritative": 0,
+          "status": "requires_verification"
+        },
+        {
+          "id": "cross_module.rar_integration",
+          "label": "CI / FI-CA / SOM to RAR: revenue integration",
+          "matched": 9,
+          "authoritative": 2,
+          "status": "matching"
+        },
+        {
+          "id": "cross_module.cm_cc_events",
+          "label": "CM to CC: usage events to charging",
+          "matched": 96,
+          "authoritative": 16,
+          "status": "matching"
+        },
+        {
+          "id": "cross_module.odi_distribution",
+          "label": "ODI distribution to downstream systems",
+          "matched": 7,
+          "authoritative": 1,
+          "status": "matching"
+        },
+        {
+          "id": "cross_module.business_partner_sync",
+          "label": "Business partner and master data replication",
+          "matched": 7,
+          "authoritative": 3,
+          "status": "matching"
+        },
+        {
+          "id": "cross_module.order_to_cash",
+          "label": "End-to-end order-to-cash",
+          "matched": 57,
+          "authoritative": 11,
+          "status": "matching"
+        }
+      ]
+    }
+  },
+  "checks": [
+    {
+      "check": "SAP CI4.pdf: content says cloud_integration (CPI terms 1327, CI terms 0) \u2192 expected unclassified, got unclassified",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP CI3.pdf: content says cloud_integration (CPI terms 1552, CI terms 0) \u2192 expected unclassified, got unclassified",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP CI1.pdf: content says cloud_integration (CPI terms 895, CI terms 0) \u2192 expected unclassified, got unclassified",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP CI2.pdf: content says cloud_integration (CPI terms 182, CI terms 0) \u2192 expected unclassified, got unclassified",
+      "result": "PASS"
+    },
+    {
+      "check": "BR234_EN_SOM 2.pdf: known SOM document \u2192 som",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP CC.pdf: known CC document \u2192 cc",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP FI-CA.pdf: known FI-CA document \u2192 fica",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP Revenue Recognition _RAR_ Processing Flow_ Exemptions_ Reversals _ System Integration.pdf: known RAR document \u2192 rar",
+      "result": "PASS"
+    },
+    {
+      "check": "pdfdownload.pdf: known SOM document \u2192 som",
+      "result": "PASS"
+    },
+    {
+      "check": "RAR Contract Reversal Process.pdf: known RAR document \u2192 rar",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP_BRIM_SOM_Subscription_Order_Management_Master_Guide.pdf: known SOM document \u2192 cross_module",
+      "result": "REVIEW (content mixed)"
+    },
+    {
+      "check": "BRIM_AC240_EN_Col16.pdf: known FI-CA document \u2192 fica",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP_BRIM_FICA_Contract_Accounts_Master_Handbook.pdf: known FI-CA document \u2192 fica",
+      "result": "PASS"
+    },
+    {
+      "check": "mg.pdf: known CC document \u2192 cc",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP_BRIM_Convergent_Invoicing_CIT_BIT_Master_Architecture.pdf: known CI document \u2192 ci",
+      "result": "PASS"
+    },
+    {
+      "check": "SAP_BRIM_CC_Convergent_Charging_Advanced_Architecture.pdf: known CC document \u2192 cc",
+      "result": "PASS"
+    },
+    {
+      "check": "2020_S4H_BRIM_SOM_Device_as_a_Service.pdf: known SOM document \u2192 som",
+      "result": "PASS"
+    },
+    {
+      "check": "Budget billing.pdf: known FI-CA document \u2192 fica",
+      "result": "PASS"
+    },
+    {
+      "check": "largest folder share among chunked documents: cc 24% (limit 60%)",
+      "result": "PASS"
+    }
+  ]
+}

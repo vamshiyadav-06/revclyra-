@@ -1,0 +1,20 @@
+{"id":"gen-01","query":"What is SAP BRIM?","primary_intent":"GENERAL_SAP_KNOWLEDGE","requires_web_search":false}
+{"id":"gen-02","query":"Explain the SOM to CC to CI process in SAP BRIM.","primary_intent":"GENERAL_SAP_KNOWLEDGE","requires_web_search":false}
+{"id":"tcode-01","query":"Which T-Code is used to display a billing document in SAP BRIM?","primary_intent":"SAP_TCODE_LOOKUP","requires_web_search":true}
+{"id":"tcode-02","query":"List SAP BRIM transactions used for subscription orders.","primary_intent":"SAP_TCODE_LOOKUP","requires_web_search":true}
+{"id":"tcode-03","query":"Is BTX_SOM a valid SAP transaction?","primary_intent":"SAP_TCODE_LOOKUP","requires_web_search":true}
+{"id":"technical-01","query":"Explain CRMD_ORDER","primary_intent":"SAP_TECHNICAL_IDENTIFIER","requires_web_search":true}
+{"id":"technical-02","query":"Is CRMD_ORDER a T-Code or database table?","primary_intent":"SAP_TCODE_LOOKUP","requires_web_search":true}
+{"id":"technical-03","query":"What does BAPI_BUPA_CENTRAL_CHANGE do in SAP BRIM?","primary_intent":"SAP_TECHNICAL_IDENTIFIER","requires_web_search":true}
+{"id":"recent-01","query":"What are the latest SAP S/4HANA SOM changes?","primary_intent":"RECENT_SAP_INFORMATION","requires_web_search":true}
+{"id":"recent-02","query":"Which Fiori applications are currently available for SOM?","primary_intent":"RECENT_SAP_INFORMATION","requires_web_search":true}
+{"id":"recent-03","query":"What functionality was newly introduced in the SAP BRIM release?","primary_intent":"RECENT_SAP_INFORMATION","requires_web_search":true}
+{"id":"recent-04","query":"Which SAP BRIM T-Codes were deprecated recently?","primary_intent":"SAP_TCODE_LOOKUP","requires_web_search":true}
+{"id":"historical-01","query":"Historically, how does dunning run in SAP FI-CA?","primary_intent":"GENERAL_SAP_KNOWLEDGE","requires_web_search":false}
+{"id":"doc-01","query":"In the attached SAP BRIM document, where is dunning configured?","primary_intent":"DOCUMENT_SPECIFIC_QUERY","requires_web_search":false}
+{"id":"reasoning-01","query":"Compare the end-to-end SAP BRIM billing architecture.","primary_intent":"COMPLEX_SAP_REASONING","requires_web_search":false}
+{"id":"ambiguous-01","query":"What about that transaction?","analysis_needs_clarification":true,"primary_intent":"AMBIGUOUS_SAP_QUERY","requires_web_search":false}
+{"id":"negative-01","query":"What is the latest football score?","primary_intent":"GENERAL_SAP_KNOWLEDGE","requires_web_search":false}
+{"id":"negative-02","query":"Who won yesterday's football match?","primary_intent":"GENERAL_SAP_KNOWLEDGE","requires_web_search":false}
+{"id":"multilingual-01","query":"¿Qué T-Code muestra el documento de facturación de SAP BRIM?","primary_intent":"SAP_TCODE_LOOKUP","requires_web_search":true}
+{"id":"misspelling-01","query":"wich t code displays a billing document in SAP BRIM?","primary_intent":"SAP_TCODE_LOOKUP","requires_web_search":true}

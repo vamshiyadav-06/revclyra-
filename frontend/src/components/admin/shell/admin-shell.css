@@ -1,0 +1,466 @@
+/* Super Admin shell and pages, in the same visual language as the chat workspace (index.css .app-*):
+   light grey sidebar, plain text rows, a 55px top bar, flat white pages, hairline dividers, small controls.
+   Scoped to .adm-shell so the organisation portal (which shares organisation.css) is unaffected.
+   Buttons on orange use charcoal text (--on-orange, 6.1:1, WCAG AA). Text colours on buttons and links are
+   set with class selectors because index.css has unlayered `button{color:inherit}` / `a{color:inherit}`
+   rules that override Tailwind utilities (KNOWN_ISSUES UI-001). */
+
+/* ---------- Tokens (light values match the chat workspace sidebar and top bar) ---------- */
+.adm-shell{
+  --adm-sidebar-w:260px;
+  --adm-header-h:55px;
+  --adm-sidebar-bg:#f9f9f9;
+  --adm-sidebar-line:#e5e5e5;
+  --adm-sidebar-hover:#ececec;
+  --adm-sidebar-active:#e2e8f0;
+  --adm-sidebar-text:#1e293b;
+  --adm-sidebar-muted:#64748b;
+  --adm-sidebar-icon:#94a3b8;
+  --paper:#ffffff;--surface:#ffffff;--raised:#f8fafc;--line:#e6ebf3;--line-strong:#d6dde8;
+  min-height:100vh;background:var(--paper);color:var(--ink);font-family:"DM Sans",sans-serif;font-size:13px
+}
+.dark .adm-shell,.dark .adm-shell .org-console{
+  --paper:#000000;--surface:#0a0a0e;--raised:#12121a;--line:#1f1f28;--line-strong:#2e2e38;
+  --ink:#fcfcfc;--text:#e2e8f0;--muted:#94a3b8;--faint:#64748b;--orange-text:#ff8a38;--orange-soft:rgba(255,102,0,.12)
+}
+.dark .adm-shell{
+  --adm-sidebar-bg:#171717;--adm-sidebar-line:#262626;--adm-sidebar-hover:#212121;--adm-sidebar-active:#2a2a2a;
+  --adm-sidebar-text:#e4e4e7;--adm-sidebar-muted:#a1a1aa;--adm-sidebar-icon:#71717a
+}
+.adm-shell *:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+
+.adm-skip{position:absolute;left:12px;top:-60px;z-index:100;padding:8px 12px;border-radius:8px;background:var(--orange);color:var(--on-orange);font-weight:700;font-size:13px}
+.adm-skip:focus{top:12px}
+
+/* ---------- Sidebar (mirrors .app-sidebar) ---------- */
+.adm-sidebar{position:fixed;inset:0 auto 0 0;z-index:50;width:var(--adm-sidebar-w);display:flex;flex-direction:column;padding:12px 10px 10px;background:var(--adm-sidebar-bg);color:var(--adm-sidebar-text);border-right:1px solid var(--adm-sidebar-line);transition:width .2s ease}
+.adm-brand{flex:none;height:46px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 4px;margin-bottom:8px}
+.adm-brand-link{display:inline-flex;align-items:center;min-width:0;border-radius:8px}
+.adm-brand-full{height:40px;width:auto;max-width:150px;object-fit:contain}
+.adm-brand-dark{display:none}
+.dark .adm-brand-light{display:none}
+.dark .adm-brand-dark{display:block}
+.adm-brand-icon{display:none;height:30px;width:30px;object-fit:contain}
+/* Close button only exists in the mobile drawer (specific enough to beat .adm-icon-btn's display). */
+.adm-icon-btn.adm-sidebar-close{display:none}
+
+.adm-icon-btn{flex:none;width:32px;height:32px;display:inline-grid;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:#475569;cursor:pointer;transition:background .15s,color .15s}
+.adm-icon-btn:hover{background:var(--adm-sidebar-hover);color:#0f172a}
+.dark .adm-icon-btn{color:#a1a1aa}
+.dark .adm-icon-btn:hover{color:#fff}
+.adm-icon-btn-sm{width:24px;height:24px;border-radius:6px}
+
+.adm-nav{flex:1;overflow-y:auto;padding:0 2px 8px 0;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,.3) transparent}
+.adm-nav-link{position:relative;display:flex;align-items:center;gap:9px;padding:7px 10px;margin-bottom:2px;border-radius:8px;color:var(--adm-sidebar-text);font-size:13px;font-weight:600;line-height:1.3;transition:background .15s}
+.adm-nav-link:hover{background:var(--adm-sidebar-hover)}
+.adm-nav-icon{flex:none;color:var(--adm-sidebar-icon);transition:color .15s}
+/* The one highlighted item: the current page (NavLink sets aria-current="page"), like the selected chat. */
+.adm-nav-link[aria-current="page"]{background:var(--adm-sidebar-active);font-weight:700;color:#0f172a}
+.dark .adm-nav-link[aria-current="page"]{color:#fff}
+.adm-nav-link:hover .adm-nav-icon,.adm-nav-link[aria-current="page"] .adm-nav-icon{color:var(--orange)}
+.adm-nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Category headings: small uppercase labels like "CHATS" / "PROJECTS"; each collapses on its own. */
+.adm-nav-group{margin-top:10px}
+.adm-nav-group-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:8px 10px 4px;border:0;border-radius:8px;background:transparent;color:var(--adm-sidebar-muted);font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;text-align:left;cursor:pointer}
+.adm-nav-group-btn:hover{color:var(--adm-sidebar-text)}
+.adm-nav-group-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-nav-chevron{flex:none;transition:transform .15s}
+.adm-nav-group-btn[aria-expanded="false"] .adm-nav-chevron{transform:rotate(-90deg)}
+.adm-nav-panel{display:grid;grid-template-rows:1fr;transition:grid-template-rows .18s ease}
+.adm-nav-panel.is-collapsed{grid-template-rows:0fr}
+.adm-nav-panel.is-collapsed .adm-nav-list{visibility:hidden}
+.adm-nav-list{min-height:0;overflow:hidden;list-style:none;margin:0;padding:2px 0 0}
+.adm-tip{display:none}
+
+/* Compact (icon) mode: desktop only. Labels stay in the accessibility tree; tooltips show on hover/focus. */
+@media(min-width:1025px){
+  .adm-shell.is-compact{--adm-sidebar-w:64px}
+  .is-compact .adm-sidebar{padding:12px 8px 10px}
+  .is-compact .adm-brand{flex-direction:column;justify-content:flex-start;height:auto;gap:8px;padding:0}
+  .is-compact .adm-brand-full{display:none!important}
+  .is-compact .adm-brand-icon{display:block}
+  .is-compact .adm-nav{overflow:visible;padding:0}
+  .is-compact .adm-nav-link{justify-content:center;padding:8px 0}
+  .is-compact .adm-nav-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .is-compact .adm-nav-group{margin-top:8px;padding-top:8px;border-top:1px solid var(--adm-sidebar-line)}
+  .is-compact .adm-nav-group-btn{display:none}
+  .is-compact .adm-nav-panel{grid-template-rows:1fr}
+  .is-compact .adm-nav-panel .adm-nav-list{visibility:visible}
+  .is-compact .adm-tip{display:block;position:absolute;left:calc(100% + 12px);top:50%;transform:translateY(-50%);z-index:60;padding:5px 9px;border-radius:6px;background:#0f172a;color:#f8fafc;font-size:12px;font-weight:600;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s}
+  .is-compact .adm-nav-link:hover .adm-tip,.is-compact .adm-nav-link:focus-visible .adm-tip{opacity:1}
+  .is-compact .adm-profile-btn{justify-content:center;padding:6px 0}
+  .is-compact .adm-profile-text,.is-compact .adm-profile-chevron{display:none}
+  .is-compact .adm-profile-btn:hover .adm-tip,.is-compact .adm-profile-btn:focus-visible .adm-tip{opacity:1}
+  .is-compact .adm-profile-btn[aria-expanded="true"]:hover .adm-tip{opacity:0}
+  .is-compact .adm-popover.adm-profile-menu{left:calc(100% + 10px);right:auto;bottom:0;width:240px}
+}
+
+/* ---------- Main column and top bar (mirrors .app-topbar) ---------- */
+.adm-main{margin-left:var(--adm-sidebar-w);min-width:0;min-height:100vh;display:flex;flex-direction:column;transition:margin-left .2s ease}
+.adm-header{position:sticky;top:0;z-index:40;height:var(--adm-header-h);display:flex;align-items:center;gap:12px;padding:0 24px;background:var(--paper);border-bottom:1px solid var(--line)}
+.adm-icon-btn.adm-menu-btn{display:none}
+.adm-header-title{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.adm-header-title h1{margin:0;font-size:14px;font-weight:700;color:var(--ink);white-space:nowrap}
+.adm-header-tag{flex:none;padding:2px 8px;border-radius:999px;border:1px solid rgba(255,102,0,.3);background:var(--orange-soft);color:var(--orange-text);font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.adm-header-actions{display:flex;align-items:center;gap:8px;flex:none}
+
+/* Small outline buttons in the top bar (like "New chat") */
+.adm-pill-btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s}
+.adm-pill-btn:hover:not(:disabled){background:var(--raised);border-color:var(--faint)}
+.adm-pill-btn:disabled{cursor:not-allowed;opacity:.7}
+.adm-pill-icon{flex:none;color:var(--orange)}
+.adm-pill-accent{gap:8px}
+.adm-signup{position:relative}
+.adm-signup-error{position:absolute;right:0;top:calc(100% + 6px);z-index:45;width:240px;padding:7px 10px;border-radius:8px;border:1px solid rgba(244,63,94,.35);background:var(--surface);color:#be123c;font-size:12px;box-shadow:0 8px 20px rgba(15,23,42,.1)}
+.dark .adm-signup-error{color:#fda4af}
+
+/* Small switch. OFF: white on slate (4.8:1). ON: charcoal on orange. */
+.adm-switch{position:relative;flex:none;width:34px;height:18px;border-radius:999px;background:#94a3b8;transition:background .2s}
+.adm-switch-text{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.adm-switch-knob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .18s ease}
+.adm-switch.is-on{background:var(--orange)}
+.adm-switch.is-on .adm-switch-knob{transform:translateX(16px)}
+
+/* Bell, badge, avatar */
+.adm-round-btn{position:relative;flex:none;width:32px;height:32px;display:grid;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:#475569;cursor:pointer;transition:background .15s,color .15s}
+.adm-round-btn:hover{background:var(--raised);color:var(--ink)}
+.dark .adm-round-btn{color:#a1a1aa}
+.dark .adm-round-btn:hover{color:#fff}
+.adm-badge{position:absolute;top:1px;right:1px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;display:grid;place-items:center;background:var(--orange);color:var(--on-orange);font-size:9.5px;font-weight:800;line-height:1;box-shadow:0 0 0 2px var(--paper)}
+.adm-avatar{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--orange);color:var(--on-orange);font:800 11px/1 "Manrope",sans-serif;letter-spacing:.02em}
+
+/* Account row at the bottom of the sidebar (mirrors .sidebar-bottom-section / .chatgpt-profile-btn) */
+.adm-sidebar-footer{flex:none;display:grid;gap:3px;margin-top:auto;padding-top:8px;border-top:1px solid var(--adm-sidebar-line)}
+.adm-sidebar-footer .adm-nav-link{margin-bottom:0}
+.adm-profile-btn{position:relative;display:flex;align-items:center;gap:10px;width:100%;padding:7px 8px;border:0;border-radius:10px;background:transparent;color:var(--adm-sidebar-text);text-align:left;cursor:pointer;transition:background .15s}
+.adm-profile-btn:hover,.adm-profile-btn[aria-expanded="true"]{background:var(--adm-sidebar-hover)}
+.adm-profile-text{display:grid;flex:1;min-width:0;line-height:1.25}
+.adm-profile-text strong{font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-profile-text small{font-size:10.5px;font-weight:600;color:var(--adm-sidebar-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-profile-chevron{flex:none;color:var(--adm-sidebar-icon)}
+/* Opens upward from the row, inside the sidebar (more specific than the mobile .adm-popover rule). */
+.adm-popover.adm-profile-menu{position:absolute;top:auto;bottom:calc(100% + 6px);left:0;right:0;width:auto}
+
+/* Popovers (mirror .chatgpt-profile-menu) */
+.adm-popover-root{position:relative}
+.adm-popover{position:absolute;right:0;top:calc(100% + 8px);z-index:60;width:260px;padding:6px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);box-shadow:0 12px 30px rgba(0,0,0,.12)}
+.dark .adm-popover{background:#1c1c1c;border-color:#2e2e2e;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.adm-popover-wide{width:320px}
+.adm-popover-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px 8px;margin-bottom:4px;border-bottom:1px solid var(--line);font-size:13px}
+.dark .adm-popover-head{border-color:#2e2e2e}
+.adm-popover-note{margin:0;padding:8px;font-size:12.5px;color:var(--muted)}
+.adm-popover-error{color:#be123c}
+.dark .adm-popover-error{color:#fda4af}
+.adm-popover-empty{display:grid;justify-items:center;gap:3px;padding:14px 10px;text-align:center;font-size:12.5px;color:var(--muted)}
+.adm-popover-empty svg{color:#059669}
+.adm-popover-empty strong{color:var(--ink);font-size:13px}
+.adm-link-btn{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;color:var(--orange-text);font-size:12px;font-weight:600;cursor:pointer}
+.adm-link-btn:hover{text-decoration:underline;text-underline-offset:2px}
+
+.adm-notice-list{list-style:none;margin:0;padding:0;display:grid;gap:1px}
+.adm-notice-item{display:flex;align-items:center;gap:9px;padding:8px;border-radius:8px;color:var(--ink);font-size:13px;line-height:1.4;transition:background .12s}
+.adm-notice-item:hover{background:var(--raised)}
+.dark .adm-notice-item:hover{background:#282828}
+.adm-notice-item>svg{flex:none;color:var(--faint)}
+.adm-notice-text{flex:1;min-width:0}
+.adm-notice-list-card{border:1px solid var(--line);border-radius:10px;gap:0;overflow:hidden}
+.adm-notice-list-card li+li{border-top:1px solid var(--line)}
+.adm-notice-list-card .adm-notice-item{padding:10px 12px;border-radius:0}
+.adm-dot{flex:none;width:7px;height:7px;border-radius:50%}
+.adm-dot-brand{background:var(--orange)}
+.adm-dot-danger{background:#e11d48}
+.adm-dot-warn{background:#d97706}
+
+.adm-menu{padding:6px}
+/* Menu rows: same as .chatgpt-profile-menu (34px rows, 12px semibold, icon in the text colour). */
+.adm-menu-item{display:flex;align-items:center;gap:9px;width:100%;height:34px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:#334155;font-size:12px;font-weight:600;text-align:left;text-decoration:none;cursor:pointer;transition:background .12s ease}
+.dark .adm-menu-item{color:#e2e8f0}
+.adm-menu-item:hover,.adm-menu-item:focus-visible{background:#f1f5f9}
+.dark .adm-menu-item:hover,.dark .adm-menu-item:focus-visible{background:#282828}
+.adm-menu-item>svg{flex:none}
+.adm-menu-divider{height:1px;margin:4px 0;background:#e2e8f0}
+.dark .adm-menu-divider{background:#27272a}
+.adm-menu-danger{color:#be123c}
+.adm-menu-danger>svg{color:#be123c}
+.dark .adm-menu-danger,.dark .adm-menu-danger>svg{color:#fda4af}
+
+/* ---------- Content: flat pages, hairline dividers (like Settings) ---------- */
+.adm-content{flex:1;padding:28px 40px 56px;outline:none}
+.adm-content>*{max-width:1200px;margin-inline:auto}
+.adm-stack{display:grid;gap:32px}
+.adm-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:32px}
+.adm-grid-tight{gap:16px}
+
+/* Page sections are flat: no card frame or shadow. The account panels keep their .org-panel class. */
+.adm-card,.adm-shell .org-panel.adm-card{margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;min-width:0;container-type:inline-size}
+.adm-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid var(--line)}
+.adm-card-titles{min-width:0;flex:1 1 360px}
+.adm-card-titles h2{margin:0;font:750 22px/1.25 "Manrope",sans-serif;letter-spacing:-.02em;color:var(--ink)}
+.adm-card-titles p{margin:5px 0 0;font-size:13px;line-height:1.5;color:var(--muted);max-width:720px}
+.adm-card-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.adm-section-title{margin:0 0 12px;font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.adm-subsection-title{display:flex;align-items:center;gap:7px;margin:0;font-size:13px;font-weight:700;color:var(--ink)}
+.adm-subsection-title>svg{color:var(--orange)}
+.adm-section-row{display:flex;align-items:center;gap:8px;margin:0 0 10px}
+.adm-count-pill{min-width:22px;padding:1px 7px;border-radius:999px;background:var(--raised);border:1px solid var(--line);color:var(--text);font-size:11.5px;font-weight:700;text-align:center}
+
+/* Buttons: 32px, 13px, 8px corners (28px in tables) */
+.adm-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);font-size:13px;font-weight:600;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s}
+.adm-btn:hover:not(:disabled){background:var(--raised);border-color:var(--faint)}
+.adm-btn:disabled{opacity:.55;cursor:not-allowed}
+.adm-btn>svg{flex:none;width:15px;height:15px}
+.adm-btn-primary{background:var(--orange);border-color:var(--orange);color:var(--on-orange)}
+.adm-btn-primary:hover:not(:disabled){background:#ff8a38;border-color:#ff8a38}
+.adm-btn-sm{height:28px;padding:0 10px;font-size:12px;border-radius:7px}
+.adm-grow{flex:1;min-width:0}
+
+/* Account-panel primitives from organisation.css, sized like the rest (scoped to the admin area). */
+.adm-shell .org-btn{min-height:32px;padding:0 12px;border-radius:8px;font-size:13px;gap:6px}
+.adm-shell .org-btn-sm{min-height:28px;padding:0 10px;border-radius:7px;font-size:12px}
+.adm-shell .org-btn:not(.org-btn-primary):not(.org-btn-danger):hover:not(:disabled){border-color:var(--faint);background:var(--raised)}
+.adm-shell .org-btn-sm>svg{width:13px;height:13px}
+.adm-shell .org-row-actions{gap:6px}
+.adm-shell .org-filter-pills.adm-filter-pills{gap:6px;margin:0 0 16px}
+.adm-shell .adm-filter-pills button{min-height:28px;padding:0 11px;border-radius:999px;border:1px solid var(--line-strong);background:transparent;color:var(--text);font-size:12.5px;font-weight:600}
+.adm-shell .adm-filter-pills button:hover{border-color:var(--faint);color:var(--ink)}
+.adm-shell .adm-filter-pills button[aria-pressed="true"]{background:var(--orange-soft);border-color:rgba(255,102,0,.45);color:var(--orange-text)}
+.adm-shell .org-table-wrap{border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.adm-shell .org-table{font-size:13px;min-width:720px}
+.adm-shell .org-table th{padding:9px 12px;background:var(--raised);color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.adm-shell .org-table td{padding:10px 12px;white-space:nowrap}
+/* Names and secondary lines may wrap; dates, statuses and numbers never break. */
+.adm-shell .org-table td:first-child{white-space:normal;min-width:190px}
+.adm-shell .org-table td small{white-space:normal;max-width:210px;font-size:12px}
+.adm-shell .org-table td:last-child{min-width:200px}
+.adm-shell .org-table td:last-child .org-row-actions{flex-wrap:wrap}
+@media(min-width:1280px){.adm-shell .org-table td:last-child .org-row-actions{flex-wrap:nowrap}}
+.adm-shell .org-table tbody tr:hover{background:var(--raised)}
+.adm-shell .org-table td strong{font-weight:650}
+.adm-shell .org-badge{padding:1px 8px;font-size:11.5px}
+.adm-shell .org-search{min-width:200px}
+.adm-shell .org-search input{min-height:34px;border-radius:8px;font-size:13px}
+.adm-shell .org-input{min-height:34px;border-radius:8px;font-size:13px}
+.adm-shell .org-alert,.adm-shell .org-notice{align-items:center;padding:8px 12px;border-radius:8px;font-size:12.5px}
+.adm-shell .org-detail{border-radius:10px;border-color:var(--line)}
+.adm-shell .org-result-count{font-size:12.5px}
+.adm-toolbar{margin-bottom:12px}
+.adm-inline-panel{margin-bottom:14px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--raised)}
+.adm-badge-violet{background:rgba(124,58,237,.08);border-color:rgba(124,58,237,.3);color:#6d28d9}
+.dark .adm-badge-violet{color:#c4b5fd}
+
+/* Statistics: one plain strip of figures with hairline dividers; a small dot marks the status colour. */
+.adm-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;margin-bottom:20px;border:1px solid var(--line);border-radius:10px;background:var(--line);overflow:hidden}
+.adm-card>.adm-tiles:last-child{margin-bottom:0}
+.adm-tile{display:flex;flex-direction:column;gap:3px;min-width:0;padding:12px 16px;background:var(--surface)}
+.adm-tile-label{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.adm-tile-label::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--tile-dot,transparent);display:var(--tile-dot-display,none)}
+.adm-tile-value{font:750 22px/1.2 "Manrope",sans-serif;letter-spacing:-.02em;color:var(--ink);font-variant-numeric:tabular-nums}
+.adm-tile-unavailable{font-size:13px;font-weight:600;color:var(--muted);letter-spacing:0}
+.adm-tile-hint{font-size:12px;line-height:1.35;color:var(--muted)}
+.adm-tile-skeleton{width:48px;height:22px;margin-top:1px}
+.adm-tone-brand{--tile-dot:var(--orange);--tile-dot-display:block}
+.adm-tone-success{--tile-dot:#059669;--tile-dot-display:block}
+.adm-tone-warn{--tile-dot:#d97706;--tile-dot-display:block}
+.adm-tone-violet{--tile-dot:#7c3aed;--tile-dot-display:block}
+.adm-tone-danger{--tile-dot:#e11d48;--tile-dot-display:block}
+.adm-tiles-6{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+
+/* Loading, empty and error states */
+.adm-skeleton{display:block;border-radius:6px;background:linear-gradient(90deg,var(--raised),var(--line),var(--raised));background-size:200% 100%;animation:adm-shimmer 1.4s ease-in-out infinite}
+.adm-skeleton-list{display:grid;gap:8px;margin-bottom:12px}
+.adm-skeleton-list .adm-skeleton{height:36px;border-radius:8px}
+@keyframes adm-shimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}
+@media(prefers-reduced-motion:reduce){.adm-skeleton{animation:none}.adm-sidebar,.adm-main,.adm-nav-panel,.adm-switch-knob{transition:none}}
+.adm-state{display:grid;justify-items:center;gap:4px;padding:24px 16px;text-align:center;font-size:12.5px;color:var(--muted);border:1px dashed var(--line-strong);border-radius:10px}
+.adm-state strong{font-size:13px;color:var(--ink)}
+.adm-state-icon{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;margin-bottom:2px;background:var(--raised);color:var(--muted)}
+.adm-state-icon svg{width:18px;height:18px}
+.adm-state-icon-success{color:#047857}
+.dark .adm-state-icon-success{color:#6ee7b7}
+.adm-state-error .adm-state-icon{color:#be123c}
+.dark .adm-state-error .adm-state-icon{color:#fda4af}
+.adm-state-inline{display:flex;justify-content:center;align-items:center;gap:8px;padding:18px 12px;border:0}
+
+/* Dashboard: organisations by status */
+.adm-status-bars{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.adm-status-bars li+li{border-top:1px solid var(--line)}
+.adm-status-row{display:grid;grid-template-columns:140px minmax(0,1fr) 40px;align-items:center;gap:12px;padding:9px 12px;color:var(--ink);font-size:13px}
+.adm-status-row:hover{background:var(--raised)}
+.adm-status-name{color:var(--text)}
+.adm-status-track{height:4px;border-radius:999px;background:var(--raised);overflow:hidden}
+.adm-status-fill{display:block;height:100%;border-radius:999px}
+.adm-status-count{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.adm-fill-requested{background:var(--orange)}
+.adm-fill-pending_activation{background:#d97706}
+.adm-fill-active{background:#059669}
+.adm-fill-suspended{background:#7c3aed}
+.adm-fill-deactivated{background:#94a3b8}
+.adm-fill-rejected{background:#e11d48}
+
+/* Sources table bits */
+.adm-file-cell{display:flex;align-items:center;gap:8px;min-width:0;max-width:420px}
+.adm-file-icon{flex:none;color:var(--faint)}
+.adm-min-0{min-width:0}
+.adm-truncate{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
+.adm-coverage{display:flex;align-items:center;gap:8px}
+.adm-coverage-track{width:64px;height:4px;border-radius:999px;background:var(--raised);overflow:hidden}
+.adm-coverage-fill{display:block;height:100%;border-radius:999px;background:#059669}
+.adm-capitalise{text-transform:capitalize}
+
+/* Sandbox form and results */
+.adm-form{display:grid;gap:14px}
+.adm-input-row{display:flex;gap:8px}
+.adm-input-row .org-input{flex:1;min-width:0}
+.adm-chip-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.adm-muted-label{font-size:12px;font-weight:600;color:var(--muted)}
+.adm-chip{height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line-strong);background:transparent;color:var(--text);font-size:12px;cursor:pointer}
+.adm-chip:hover{border-color:var(--faint);color:var(--ink)}
+.adm-form-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;padding-top:12px;border-top:1px solid var(--line)}
+.adm-inline-field{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:var(--text)}
+.adm-input-narrow{width:72px!important;text-align:center}
+.adm-check{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text);cursor:pointer}
+.adm-check input{width:15px;height:15px;accent-color:var(--orange)}
+.adm-mini-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:1px;margin-bottom:18px;border:1px solid var(--line);border-radius:10px;background:var(--line);overflow:hidden}
+.adm-mini-stat{display:grid;gap:3px;padding:12px 16px;background:var(--surface)}
+.adm-mini-label{font-size:12px;font-weight:600;color:var(--muted)}
+.adm-mini-value{font:750 20px/1.2 "Manrope",sans-serif;color:var(--ink)}
+.adm-mini-hint{font-size:12px;color:var(--muted)}
+.adm-mini-badge{justify-self:start;margin:2px 0}
+.adm-text-brand{color:var(--orange-text)}
+.adm-chunk-list{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
+.adm-chunk{padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface)}
+.adm-chunk-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 14px;font-size:13px}
+.adm-chunk-title{display:flex;flex-wrap:wrap;align-items:center;gap:7px;min-width:0;color:var(--ink)}
+.adm-rank{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:var(--raised);color:var(--text);font-size:11px;font-weight:700}
+.adm-tag{padding:1px 6px;border-radius:5px;background:var(--raised);color:var(--text);font-size:11.5px}
+.adm-chunk-section{font-size:12px;color:var(--muted)}
+.adm-chunk-scores{display:flex;gap:12px;color:var(--muted)}
+.adm-chunk-scores strong{color:var(--ink)}
+.adm-chunk-snippet{margin:10px 0 0;padding:10px 12px;border-radius:8px;background:var(--raised);color:var(--text);font-size:13px;line-height:1.6}
+
+/* System page */
+.adm-panel{padding:16px;border-radius:10px;border:1px solid var(--line);background:var(--surface);min-width:0}
+.adm-panel-title{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:13px;font-weight:700;color:var(--ink)}
+.adm-panel-title>svg{width:16px;height:16px;color:var(--faint)}
+.adm-check-list{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.adm-check-list li{display:flex;gap:9px;font-size:12.5px;line-height:1.55;color:var(--text)}
+.adm-check-list li>svg{flex:none;margin-top:2px;width:15px;height:15px;color:#059669}
+.dark .adm-check-list li>svg{color:#34d399}
+.adm-check-list strong{display:block;color:var(--ink);font-size:13px}
+.adm-check-list code,.adm-dl dd{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
+.adm-dl{margin:0;display:grid}
+.adm-dl div{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.adm-dl div:last-child{border-bottom:0}
+.adm-dl dt{color:var(--muted)}
+.adm-dl dd{margin:0;color:var(--ink);font-weight:600;text-align:right;overflow-wrap:anywhere}
+
+/* One-time unlock key */
+.adm-secret{margin-bottom:16px;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,102,0,.35);background:var(--orange-soft)}
+.adm-secret h3{margin:0;font-size:13px;font-weight:700;color:var(--ink)}
+.adm-secret p{margin:4px 0 0;font-size:12.5px;line-height:1.55;color:var(--text)}
+.adm-secret code{display:block;margin-top:10px;padding:9px 12px;border-radius:8px;border:1px dashed rgba(255,102,0,.5);background:var(--surface);color:var(--ink);font:700 14px/1.3 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.04em;user-select:all;word-break:break-all}
+
+/* Account pages (/admin/settings, /admin/profile) reuse the chat workspace pages; the admin content area already
+   provides the top spacing, so their own top padding is dropped here. */
+.adm-content>.workspace-page{padding-top:0}
+
+/* BRIM knowledge folders (Knowledge & AI › BRIM) */
+.adm-breadcrumb{display:flex;align-items:center;gap:6px;margin:0 0 10px;font-size:12.5px;color:var(--muted);min-width:0}
+.adm-breadcrumb a{color:var(--orange-text);font-weight:600}
+.adm-breadcrumb a:hover{text-decoration:underline;text-underline-offset:2px}
+.adm-breadcrumb>svg{flex:none;color:var(--faint)}
+.adm-breadcrumb [aria-current]{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.adm-folder-note{margin:-4px 0 14px;max-width:820px;font-size:12.5px;line-height:1.55;color:var(--muted)}
+.adm-folder-note strong{color:var(--text);font-weight:650}
+.adm-folder-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
+.adm-folder-list li+li{border-top:1px solid var(--line)}
+.adm-folder-row{display:grid;grid-template-columns:32px minmax(0,1fr) minmax(220px,300px) 16px;align-items:center;gap:12px;padding:11px 14px;color:var(--ink);transition:background .12s}
+.adm-folder-row:hover{background:var(--raised)}
+.adm-folder-icon{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;background:var(--orange-soft);color:var(--orange-text)}
+.adm-folder-main{display:grid;gap:2px;min-width:0}
+.adm-folder-main strong{font-size:13px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.adm-folder-main small{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
+.adm-folder-side{min-width:0}
+.adm-folder-review{font-size:12.5px;font-weight:600;color:var(--text)}
+.adm-folder-chevron{color:var(--faint)}
+.adm-evidence{display:grid;gap:5px;min-width:0}
+.adm-evidence-track{display:flex;height:6px;border-radius:999px;background:var(--raised);border:1px solid var(--line);overflow:hidden}
+.adm-evidence-seg{display:block;height:100%}
+.adm-evidence-seg.is-matching{background:#059669}
+.adm-evidence-seg.is-verify{background:#d97706}
+.adm-evidence-seg.is-limited{background:#fbbf24}
+.adm-evidence-text{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:12px;line-height:1.35}
+.adm-evidence-text strong{color:var(--ink);font-weight:650;font-variant-numeric:tabular-nums}
+.adm-evidence-text small{color:var(--muted);font-size:12px}
+.adm-topic-summary{max-width:360px;margin:0 0 14px}
+.adm-topic-list{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface)}
+.adm-topic-list li+li{border-top:1px solid var(--line)}
+.adm-topic-row{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(150px,auto);align-items:center;gap:8px 14px;padding:9px 12px;font-size:13px}
+.adm-topic-label{min-width:0;color:var(--ink)}
+.adm-topic-count{justify-self:end;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.adm-badge-row{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.adm-shell .adm-move-select{min-height:28px;max-width:220px;border-radius:7px;font-size:12px}
+.adm-brim-progress{display:flex;align-items:center;gap:7px;margin:0 0 6px;font-size:12.5px;color:var(--text)}
+.adm-brim-progress:empty{margin:0}
+.adm-brim-progress>svg{flex:none;color:var(--orange)}
+.adm-brim-progress-detail{margin:0 0 14px 21px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.adm-brim-stale{display:flex;align-items:center;gap:6px;margin:0 0 14px;font-size:12px;color:#b45309}
+.dark .adm-brim-stale{color:#fcd34d}
+.adm-folder-row:focus-visible{outline-offset:-2px}
+.adm-focus-target:focus{outline:none}
+.adm-focus-target:focus-visible{outline:2px solid var(--orange);outline-offset:2px;border-radius:4px}
+.adm-badge-cell{display:grid;gap:3px;white-space:normal;max-width:240px}
+.adm-badge-note{font-size:11.5px;line-height:1.35;color:var(--muted)}
+.adm-move-cell{display:inline-flex;align-items:center;gap:6px}
+.adm-confirm p{margin:0 0 10px;font-size:12.5px;line-height:1.5;color:var(--text)}
+.dark .adm-evidence-seg.is-matching{background:#34d399}
+.dark .adm-evidence-seg.is-verify{background:#f59e0b}
+.dark .adm-evidence-seg.is-limited{background:#fcd34d}
+
+/* Documents page: the existing sections below the header keep their own styling. */
+.adm-docs{min-width:0}
+
+/* Scrim for the mobile drawer */
+.adm-scrim{display:none}
+
+/* ---------- Responsive ---------- */
+@media(max-width:1100px){
+  .adm-grid-2{grid-template-columns:1fr}
+}
+/* Tablet and mobile: the sidebar becomes an off-canvas drawer (hidden from keyboard while closed). */
+@media(max-width:1024px){
+  .adm-sidebar{transform:translateX(-100%);visibility:hidden;transition:transform .22s ease,visibility 0s .22s}
+  .adm-shell.is-nav-open .adm-sidebar{transform:none;visibility:visible;transition:transform .22s ease;box-shadow:16px 0 40px rgba(0,0,0,.18)}
+  .adm-compact-btn{display:none}
+  .adm-icon-btn.adm-sidebar-close{display:inline-grid}
+  .adm-main{margin-left:0}
+  .adm-icon-btn.adm-menu-btn{display:inline-grid}
+  .adm-scrim{display:block;position:fixed;inset:0;z-index:45;background:rgba(2,6,23,.4)}
+  .adm-header{padding:0 16px}
+  .adm-content{padding:24px 20px 40px}
+  .adm-pill-label{display:none}
+  .adm-pill-btn{padding:0 9px}
+}
+@media(max-width:640px){
+  .adm-header{padding:0 10px;gap:6px}
+  .adm-header-tag{display:none}
+  .adm-header-actions{gap:4px}
+  .adm-content{padding:18px 14px 32px}
+  .adm-card-titles h2{font-size:19px}
+  .adm-card-actions{width:100%}
+  .adm-card-actions .adm-btn{flex:1}
+  .adm-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .adm-status-row{grid-template-columns:110px minmax(0,1fr) 32px;gap:10px}
+  .adm-input-row{flex-direction:column}
+  .adm-folder-row{grid-template-columns:32px minmax(0,1fr) 16px;gap:8px 10px}
+  .adm-folder-side{grid-column:2/3;grid-row:2}
+  .adm-folder-chevron{grid-column:3;grid-row:1}
+  .adm-topic-row{grid-template-columns:minmax(0,1fr) auto}
+  .adm-topic-count{grid-column:1/-1;justify-self:start}
+  .adm-brim .adm-tiles>.adm-tile:last-child:nth-child(odd){grid-column:1/-1}
+  .adm-popover,.adm-popover-wide{position:fixed;left:10px;right:10px;top:calc(var(--adm-header-h) + 6px);width:auto}
+  .adm-shell .adm-filter-pills{flex-wrap:nowrap;overflow-x:auto;margin-right:-14px;padding-right:14px;scrollbar-width:none}
+  .adm-shell .adm-filter-pills button{flex:none}
+}

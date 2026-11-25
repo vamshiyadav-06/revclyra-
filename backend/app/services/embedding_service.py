@@ -1,0 +1,163 @@
+import logging
+import gc
+import numpy as np
+from typing import List
+from backend.app.config import settings
+from backend.app.services.embedding_profiles import get_profile
+
+logger = logging.getLogger(__name__)
+
+import threading
+
+class EmbeddingService:
+    def __init__(self):
+        self._model = None
+        self.embedding_dim = settings.EMBEDDING_DIM
+        self.embedding_model = settings.EMBEDDING_MODEL
+        self.embedding_version = settings.EMBEDDING_VERSION
+        self._query_cache: dict = {}
+        self._cache_lock = threading.Lock()
+        self._profile_models = {}
+
+    def _get_model(self):
+        if self._model is not None:
+            return self._model
+        # Try FastEmbed ONNX runtime first (robust, fast, no AppLocker/torch DLL block)
+        try:
+            from fastembed import TextEmbedding
+            logger.info("Loading FastEmbed model: %s", self.embedding_model)
+            self._model = ("fastembed", TextEmbedding(model_name=self.embedding_model))
+            logger.info("FastEmbed ONNX model loaded successfully.")
+            return self._model
+        except Exception as fe_err:
+            logger.info("FastEmbed could not load configured embedding model (%s); trying SentenceTransformer.", type(fe_err).__name__)
+
+        try:
+            from sentence_transformers import SentenceTransformer
+            logger.info(f"Loading embedding model: {settings.EMBEDDING_MODEL}")
+            self._model = ("st", SentenceTransformer(settings.EMBEDDING_MODEL))
+            logger.info("SentenceTransformer model loaded successfully.")
+            return self._model
+        except Exception as e:
+            logger.error("Could not load SentenceTransformer model (%s).", type(e).__name__)
+            raise RuntimeError(f"Unable to load embedding model '{self.embedding_model}'.") from e
+
+    def embed_text(self, text: str) -> List[float]:
+        cleaned = text.strip()
+        if not cleaned:
+            return [0.0] * self.embedding_dim
+
+        # Check embedding cache
+        with self._cache_lock:
+            if cleaned in self._query_cache:
+                return self._query_cache[cleaned]
+
+        tag, model = self._get_model()
+        try:
+            if tag == "fastembed":
+                emb = list(model.embed([cleaned]))[0]
+            else:
+                emb = model.encode(cleaned, convert_to_numpy=True)
+            emb = np.array(emb, dtype=np.float32)
+            if emb.shape != (self.embedding_dim,):
+                raise ValueError(f"Expected {self.embedding_dim} dimensions, received {emb.shape}.")
+            norm = np.linalg.norm(emb)
+            if norm > 0:
+                emb = emb / norm
+            res = emb.tolist()
+        except Exception as e:
+            logger.error("Embedding encoding failed (%s, %s).", tag, type(e).__name__, exc_info=True)
+            raise RuntimeError(f"Embedding failed for configured model '{self.embedding_model}'.") from e
+        with self._cache_lock:
+            if len(self._query_cache) >= 1024:
+                self._query_cache.pop(next(iter(self._query_cache)))
+            self._query_cache[cleaned] = res
+        return res
+
+    def embed_batch(self, texts: List[str]) -> List[List[float]]:
+        if not texts:
+            return []
+        cleaned_texts = [t.strip() for t in texts]
+        tag, model = self._get_model()
+        try:
+            if tag == "fastembed":
+                embs = list(model.embed(cleaned_texts, batch_size=64))
+            else:
+                embs = model.encode(cleaned_texts, batch_size=32, convert_to_numpy=True)
+            result = []
+            for emb in embs:
+                emb = np.asarray(emb, dtype=np.float32)
+                if emb.shape != (self.embedding_dim,):
+                    raise ValueError(f"Expected {self.embedding_dim} dimensions, received {emb.shape}.")
+                norm = np.linalg.norm(emb)
+                if norm > 0:
+                    emb = emb / norm
+                result.append(emb.tolist())
+            if len(result) != len(cleaned_texts):
+                raise ValueError("Embedding model returned an unexpected number of vectors.")
+            return result
+        except Exception as e:
+            logger.error("Batch embedding failed (%s, %s).", tag, type(e).__name__, exc_info=True)
+            raise RuntimeError(f"Embedding failed for configured model '{self.embedding_model}'.") from e
+
+    def _get_profile_model(self, profile_key: str):
+        profile = get_profile(profile_key)
+        with self._cache_lock:
+            existing = self._profile_models.get(profile_key)
+            evict_models = existing is None and bool(self._profile_models)
+            if evict_models:
+                # A comparison may load several large encoders in one process. Keep at most
+                # one candidate model resident; retrieval matrices remain independently cached.
+                self._profile_models.clear()
+        if evict_models:
+            gc.collect()
+        if existing is not None:
+            return profile, existing
+        try:
+            from sentence_transformers import SentenceTransformer
+            logger.info("Loading embedding profile %s at pinned revision %s", profile.key, profile.revision)
+            revision = None if profile.revision == "unrecorded-local-baseline" else profile.revision
+            model = SentenceTransformer(profile.model, revision=revision, device="cpu")
+            model.max_seq_length = profile.max_length
+        except Exception as exc:
+            raise RuntimeError(
+                f"Unable to load embedding profile '{profile.key}' ({profile.model}@{profile.revision})."
+            ) from exc
+        with self._cache_lock:
+            self._profile_models.setdefault(profile_key, model)
+            return profile, self._profile_models[profile_key]
+
+    def embed_profile_batch(self, profile_key: str, texts: List[str], *, query: bool = False,
+                            batch_size: int = 8) -> List[List[float]]:
+        """Encode a pinned evaluation/retrieval profile using normalized SentenceTransformer vectors.
+
+        `query=True` applies the BGE-small v1.5 query instruction from its model card. Documents
+        use the same model revision and preprocessing without that query-only instruction.
+        """
+        if not texts:
+            return []
+        profile, model = self._get_profile_model(profile_key)
+        prefix = profile.query_prefix if query else ""
+        cleaned = [prefix + str(text).strip() for text in texts]
+        try:
+            encoded = model.encode(
+                cleaned, batch_size=batch_size, convert_to_numpy=True,
+                normalize_embeddings=True, show_progress_bar=False,
+            )
+            vectors = np.asarray(encoded, dtype=np.float32)
+            if vectors.shape != (len(cleaned), profile.dimensions):
+                raise ValueError(
+                    f"Profile {profile.key} expected {(len(cleaned), profile.dimensions)}, got {vectors.shape}."
+                )
+            if not np.isfinite(vectors).all():
+                raise ValueError(f"Profile {profile.key} produced non-finite components.")
+            norms = np.linalg.norm(vectors, axis=1)
+            if np.any(norms <= 0):
+                raise ValueError(f"Profile {profile.key} produced a zero vector.")
+            vectors /= norms[:, None]
+            return vectors.tolist()
+        except Exception as exc:
+            logger.error("Profile embedding failed (%s, %s).", profile.key, type(exc).__name__)
+            raise RuntimeError(f"Embedding failed for profile '{profile.key}'.") from exc
+
+embedding_service = EmbeddingService()

@@ -1,0 +1,149 @@
+{
+  "no_passages": {
+    "answer": "Convergent Invoicing transfers invoicing documents to FI-CA. The posting area defines the account determination used when invoicing documents are posted. Configure the posting area in Customizing before running invoicing for the first time.",
+    "citation_chunk_ids": [],
+    "external_search_used": false,
+    "follow_up_questions": [
+      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
+      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
+      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
+    ],
+    "grounding_score": 0.0,
+    "route": "COMPLEX_SAP",
+    "source_type": "insufficient",
+    "verification_status": "unverified"
+  },
+  "off_topic_passages": {
+    "answer": "Convergent Invoicing transfers invoicing documents to FI-CA [E1]. The posting area defines the account determination used when invoicing documents are posted [E1]. Configure the posting area in Customizing before running invoicing for the first time [E2].",
+    "citation_chunk_ids": [
+      "chunk-off-1",
+      "chunk-off-2"
+    ],
+    "external_search_used": false,
+    "follow_up_questions": [
+      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
+      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
+      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
+    ],
+    "grounding_score": 0.2,
+    "route": "COMPLEX_SAP",
+    "source_type": "knowledge_base",
+    "verification_status": "unverified"
+  },
+  "simple_sap_fast_path_off": {
+    "answer": "Convergent Invoicing transfers invoicing documents to FI-CA [E1]. The posting area defines the account determination used when invoicing documents are posted [E1]. Configure the posting area in Customizing before running invoicing for the first time [E2].",
+    "citation_chunk_ids": [
+      "chunk-ci-1",
+      "chunk-ci-2"
+    ],
+    "external_search_used": false,
+    "follow_up_questions": [
+      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
+      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
+      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
+    ],
+    "grounding_score": 0.94,
+    "route": "SIMPLE_SAP",
+    "source_type": "knowledge_base",
+    "verification_status": "verified"
+  },
+  "simple_sap_fast_path_on": {
+    "answer": "FI-CA stands for Contract Accounts Receivable and Payable. In SAP BRIM, it supports high-volume receivables and payables processing, including payments, clearing, and dunning.",
+    "citation_chunk_ids": [],
+    "external_search_used": false,
+    "follow_up_questions": [
+      "Can you explain the end-to-end SAP BRIM billing and invoicing process flow?",
+      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
+      "What is the difference between online charging and offline rating in SAP CC?"
+    ],
+    "grounding_score": null,
+    "route": "SIMPLE_SAP",
+    "source_type": "direct_llm",
+    "verification_status": "unverified"
+  },
+  "supported_answer": {
+    "answer": "Convergent Invoicing transfers invoicing documents to FI-CA [E1]. The posting area defines the account determination used when invoicing documents are posted [E1]. Configure the posting area in Customizing before running invoicing for the first time [E2].",
+    "citation_chunk_ids": [
+      "chunk-ci-1",
+      "chunk-ci-2"
+    ],
+    "external_search_used": false,
+    "follow_up_questions": [
+      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
+      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
+      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
+    ],
+    "grounding_score": 0.94,
+    "route": "COMPLEX_SAP",
+    "source_type": "knowledge_base",
+    "verification_status": "verified"
+  },
+  "supported_answer_stream_done": {
+    "answer": "Convergent Invoicing transfers invoicing documents to FI-CA [E1]. The posting area defines the account determination used when invoicing documents are posted [E1]. Configure the posting area in Customizing before running invoicing for the first time [E2].",
+    "citation_chunk_ids": [
+      "chunk-ci-1",
+      "chunk-ci-2"
+    ],
+    "external_search_used": false,
+    "follow_up_questions": [
+      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
+      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
+      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
+    ],
+    "grounding_score": 0.94,
+    "route": "COMPLEX_SAP",
+    "source_type": "knowledge_base",
+    "verification_status": "verified"
+  },
+  "two_part_question": {
+    "answer": "Convergent Invoicing transfers invoicing documents to FI-CA [E1]. The posting area defines the account determination used when invoicing documents are posted [E1]. Configure the posting area in Customizing before running invoicing for the first time [E2].",
+    "citation_chunk_ids": [
+      "chunk-ci-1",
+      "chunk-ci-2"
+    ],
+    "external_search_used": false,
+    "follow_up_questions": [
+      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
+      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
+      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
+    ],
+    "grounding_score": 0.94,
+    "route": "COMPLEX_SAP",
+    "source_type": "knowledge_base",
+    "verification_status": "verified"
+  },
+  "unsupported_answer_reference_mode": {
+    "answer": "Run transaction ZQQ_FAKE_UNBLOCK and update table ZFAKE_POSTING directly to change the posting area [E1]. Convergent Invoicing transfers invoicing documents to FI-CA [E1].",
+    "citation_chunk_ids": [
+      "chunk-ci-1",
+      "chunk-ci-2"
+    ],
+    "external_search_used": false,
+    "follow_up_questions": [
+      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
+      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
+      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
+    ],
+    "grounding_score": 0.36,
+    "route": "COMPLEX_SAP",
+    "source_type": "knowledge_base",
+    "verification_status": "unverified"
+  },
+  "unsupported_answer_strict_mode": {
+    "answer": "Convergent Invoicing transfers invoicing documents to FI-CA [E1]. The posting area defines the account determination used when invoicing documents are posted [E1]. Configure the posting area in Customizing before running invoicing for the first time [E2].",
+    "citation_chunk_ids": [
+      "chunk-ci-1",
+      "chunk-ci-2"
+    ],
+    "external_search_used": false,
+    "follow_up_questions": [
+      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
+      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
+      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
+    ],
+    "grounding_score": 0.94,
+    "route": "COMPLEX_SAP",
+    "source_type": "knowledge_base",
+    "verification_status": "verified"
+  }
+}
