@@ -5,6 +5,16 @@
 > - Before schema work, ask the owner to stop that backend, or to set `AUTO_MIGRATE=false`.
 > - This happened with BRIM migration 0020 on 2026-11-24.
 
+## Chat failed-answer box removed; `.env.example` restored for CI (2026-11-25) - branch `fix/restore-env-example`, not committed yet
+
+* Branch `fix/restore-env-example` was created from `target/main` (`c8efa17`, which includes merged PR #1). The changes are uncommitted and await owner approval to commit, push and open a PR.
+* `.env.example` is restored. It fixes CI's `compose` job; the commented-out `RAG_DENSE_EMBEDDING_PROFILE=minilm` is now uncommented.
+* Chat: the "Generation interrupted. / Retry" box under failed or stopped answers is removed. The owner asked for this because the answer already says it could not answer.
+* Verified: tsc clean; vitest 372/372 (2 new); `vite build` passes; `test_single_env_file.py` 6/6; CI compose steps run locally (compose config OK, `validate_env.py` refuses the unfilled template, scripts parse).
+* **Not verified in a browser.** This is a pure removal, covered by the render test.
+* Same branch: `vite.config.ts` now scans only `index.html` for dependencies and stops watching `.venv`, `venv` and `dist`. The cold dev-server first load went from 166 s to 1.6 s (see the changelog). Pending owner decision: delete the stray `frontend/.venv` (PyTorch, unused).
+* The 61 knowledge_base PDF deletions in the working tree are intentional and stay out of commits.
+
 ## Super Admin › System configuration shows the real settings; Settings sized like the chat app (2026-11-25) — PR to `target/main`
 
 **Where the work is.**

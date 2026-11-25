@@ -38,8 +38,14 @@ export default defineConfig(({ mode }) => ({
   plugins: [react(), contentSecurityPolicy(loadEnv(mode, process.cwd(), 'VITE_').VITE_API_BASE_URL)],
   // The app calls the same-origin path /api; in development (and `npm run preview`) Vite forwards it to
   // the backend. Override the target with VITE_DEV_API_PROXY_TARGET when the backend is elsewhere.
+  // Scan only the app's own entry for dependencies to pre-bundle. Without this Vite globs every *.html
+  // under frontend/, including ignored Python virtualenvs (frontend/.venv held a PyTorch install whose
+  // walk made the first dev-server load take minutes).
+  optimizeDeps: { entries: ['index.html'] },
   server: {
     port: 5173,
+    // Do not watch Python virtualenvs or build output: neither is part of the app.
+    watch: { ignored: ['**/.venv/**', '**/venv/**', '**/dist/**'] },
     proxy: {
       '/api': {
         target: loadEnv(mode, process.cwd(), 'VITE_').VITE_DEV_API_PROXY_TARGET || 'http://localhost:8000',

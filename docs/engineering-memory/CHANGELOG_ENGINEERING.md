@@ -1,3 +1,16 @@
+## 2026-11-25 - Frontend dev server: first load 166 s -> 1.6 s
+
+* Cause: `frontend/.venv`, a Python 3.12 virtualenv with PyTorch created inside `frontend/` on 2026-11-23. Git ignores it, but Vite does not. The dependency scanner globbed every `*.html` under `frontend/`, walked the whole venv and took `torch/utils/model_dump/skeleton.html` as an entry. The file watcher walked it too.
+* `vite.config.ts`: `optimizeDeps.entries: ['index.html']` and `server.watch.ignored` for `.venv`, `venv` and `dist`. The production build is unchanged.
+* Measured with headless Edge on a fresh dependency cache (`vite --force`), time until the login form appears: first visit 165,957 ms before, 1,590 ms after. Reloads are about 0.4-1.2 s either way.
+* `frontend/.venv` was left in place (not deleted without owner approval). Nothing in the repo uses it.
+
+## 2026-11-25 - Chat: no "Generation interrupted. / Retry" box under failed answers; CI template restored
+
+* `ChatMessage` no longer draws the amber "Generation interrupted." box with a Retry button under `error` and `interrupted` answers. The answer text already says it could not answer, so the box repeated it. Removed with it: the `onRetry` prop and the `lastUserPromptRef` it read in `ChatPage`. The "Generation Paused" badge and Regenerate stay. New vitest `failedAnswer.test.tsx`.
+* `.env.example` is restored at the repository root. Commit `ff06325` deleted it, which broke CI's `compose` job (`sed: can't read .env.example`). `RAG_DENSE_EMBEDDING_PROFILE=minilm` is now uncommented, because `docker-compose.prod.yml` reads it (`test_template_covers_every_compose_variable` failed without it). It is the same default as Compose and `config.py`. The file holds placeholders only.
+* `chatRetry.ts` (`retryRequestFor`) was already unused by the UI and is left as is.
+
 ## 2026-11-25 - Settings: admin page sized like the chat app; question language above answer language
 
 * `/admin/settings` uses the chat Settings page's 16px base size and 760px column (`.adm-content>.settings-page`). Measured in the browser, it now equals `/app/settings`.
