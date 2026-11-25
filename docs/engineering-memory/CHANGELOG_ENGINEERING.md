@@ -1,3 +1,25 @@
+## 2026-11-25 - Settings: admin page sized like the chat app; question language above answer language
+
+* `/admin/settings` uses the chat Settings page's 16px base size and 760px column (`.adm-content>.settings-page`). Measured in the browser, it now equals `/app/settings`.
+* `LanguageCard` (chat and admin Settings): Question language comes first, Answer language below it. There is a new vitest for the order.
+
+## 2026-11-25 - Super Admin: System configuration shows the settings the system actually uses
+
+* `GET /api/rag-inspect/system-config` adds the following; existing fields are unchanged:
+  * `retrieval_embedding`: the `RAG_DENSE_EMBEDDING_PROFILE` model and dimensions;
+  * `answer_model_chain`: the order in which `generate_answer` tries providers and models, last-resort models last.
+* `grounding_threshold` now reports `ANSWER_GROUNDING_THRESHOLD`, the real gate. `GROUNDING_THRESHOLD` is read by nothing.
+* The page shows:
+  * the retrieval model (`BAAI/bge-small-en-v1.5`, 384);
+  * the base model, with what it is still used for;
+  * the ordered answer models.
+* The access-control text is corrected: the admin API key works on `/documents/*`, `/knowledge/brim/*` and `/admin/documents/ingest`, not on `/rag-inspect/*`. Stream sanitisation is now named too.
+* Verification:
+  * pytest: 6 new tests, 67/67 with the admin security suites;
+  * vitest: 369 passed (7 new); `tsc` clean, build passes;
+  * browser: 24/24 (rows equal the API; light, dark, 390 px).
+* Rollback: revert the commit.
+
 ## 2026-11-25 - Super Admin: Settings and Profile open inside the admin portal (frontend only)
 
 * The sidebar Settings row and the account menu now open `/admin/settings` and `/admin/profile`. These render the shared Settings and Profile pages inside the admin shell, instead of leaving for `/app/settings` and `/app/profile`.

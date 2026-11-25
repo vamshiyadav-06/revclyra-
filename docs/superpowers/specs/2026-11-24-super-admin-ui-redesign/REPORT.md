@@ -124,8 +124,14 @@ More in [`screenshots/`](screenshots/):
 
 ## Rollback
 
-All work is uncommitted.
+**The owner committed this work on 2026-11-25** (`ff06325`, `58cecd4`). The patches below are relative to `2946a21`.
 
+- **System configuration fix and Settings sizing (2026-11-25).** Branch `feature/admin-settings-system-config`, with a PR to `target/main`. The changes:
+  - System configuration now shows the retrieval embedding profile, the ordered answer models, the real answer grounding threshold and corrected access-control text;
+  - `/admin/settings` is sized like the chat Settings page;
+  - Question language is shown above Answer language.
+
+  Revert the commit to undo it.
 - **Since 2026-11-24 the BRIM knowledge folders sit on top of the redesign.** Revert in this order:
   1. Downgrade any database at migration 0020 (see the BRIM REPORT §12).
   2. `git apply -R docs/superpowers/specs/2026-11-24-brim-knowledge-folders/brim-knowledge-folders.patch`

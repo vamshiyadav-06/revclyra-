@@ -5,7 +5,63 @@
 > - Before schema work, ask the owner to stop that backend, or to set `AUTO_MIGRATE=false`.
 > - This happened with BRIM migration 0020 on 2026-11-24.
 
-## BRIM knowledge folders, Phase 1 (2026-11-24) — uncommitted, awaiting owner review
+## Super Admin › System configuration shows the real settings; Settings sized like the chat app (2026-11-25) — PR to `target/main`
+
+**Where the work is.**
+- Branch: `feature/admin-settings-system-config`, created from `target/main` (SAP-BRIM/BRIM_Deployment-).
+- The owner deploys from that remote. `target/main` is an orphan commit whose tree equals local `58cecd4`.
+- A pull request to `main` was requested by the owner.
+- Rollback: revert the commit.
+
+**Settings (owner request, 2026-11-25):**
+- `/admin/settings` now uses the chat page's 16px base size and 760px column: `.adm-content>.settings-page`. The admin shell's 13px base had shrunk the dropdowns and the 1200px rule widened the page. In the browser, every measured element now equals `/app/settings`.
+- `LanguageCard` now shows **Question language first, Answer language below**. This applies in both the chat and admin Settings; there is a vitest for the order.
+
+**Repository state.** The owner committed the redesign, BRIM and admin Settings work on 2026-11-25:
+- `ff06325` "Updated SAP BRIM AI codebase";
+- `58cecd4` "Remove temporary browser files and update gitignore".
+
+So the only uncommitted code is this fix. The older `redesign.patch` and `brim-knowledge-folders.patch` are relative to `2946a21`.
+
+**What was wrong on `/admin/system`:**
+
+| Row or text | What it showed | What the code actually uses |
+|---|---|---|
+| Embedding model | `EMBEDDING_MODEL` (MiniLM) | Retrieval embeds queries with `RAG_DENSE_EMBEDDING_PROFILE` (`.env`: `bge_small_en_v1_5` → `BAAI/bge-small-en-v1.5`, 384). |
+| Answer model | `LLM_MODEL (LLM_PROVIDER)` | Answers walk a chain: `LLMService._provider_order` → per-provider models → `LLM_LAST_RESORT_MODELS` in a final pass. |
+| Grounding threshold | `GROUNDING_THRESHOLD` (0.65) | Nothing reads it. The gate is `ANSWER_GROUNDING_THRESHOLD` (0.80), which the sandbox already reported. |
+| Access-control text | `/rag-inspect/*` accepts the admin API key | It doesn't. |
+
+**The fix:**
+- `GET /api/rag-inspect/system-config` gains:
+  - `retrieval_embedding {profile, model, dimensions}`; for `minilm`, `EMBEDDING_MODEL`/`EMBEDDING_DIM`; for an unknown profile, null model and dimensions;
+  - `answer_model_chain [{provider, model, last_resort}]`, computed with `llm_service`'s own `_provider_order` / `_has_api_key` / `_get_models` and the model pools, so it cannot drift from `generate_answer`.
+- `grounding_threshold` now reports `ANSWER_GROUNDING_THRESHOLD`. All existing fields stay.
+- The page shows: retrieval model and dimensions; the base model, labelled "Stored chunk vectors, chat memory and the relevance gate"; the ordered answer list with "last resort" tags; and the "Answer grounding threshold".
+- The access text now names:
+  - the routes that accept the key: `/documents/*`, `/knowledge/brim/*`, `/admin/documents/ingest`;
+  - the routes that need a signed-in admin: `/rag-inspect/*` and the other `/admin/*` routes;
+  - the `/messages/stream` sanitisation.
+- `GroundedGeneratorService` (`GROUNDED_GENERATOR_MODEL`) is instantiated but never called, so it is not listed.
+- Files:
+  - `backend/app/api/rag_inspect.py`, `backend/tests/test_system_config.py` (6 tests);
+  - `frontend/src/services/api.ts` (`SystemConfig`, `AnswerModelStep`);
+  - `AdminSystemPage.tsx` (new optional `initial` prop for tests), `AdminSystemPage.test.tsx` (7 tests);
+  - `admin-shell.css` (`.adm-dl-hint`, `.adm-model-chain*`, nowrap endpoint paths).
+
+**Verification (2026-11-25):**
+- pytest: `test_system_config` 6/6 (each failed first); with `test_admin_portal_security` and `test_role_boundaries`, 67/67.
+- vitest: 369/369. `tsc` clean, `vite build` passed, oxlint clean, `git diff --check` clean.
+- Browser, throwaway stack: `scratchpad/e2e/system-config.mjs` 24/24. Every row equals the API, the old rows are gone, light, dark and 390 px with no horizontal scroll, 0 console errors.
+
+
+**Owner's dev backend:** the `rag_inspect.py` change goes live on :8000's next start or reload. There is no migration.
+
+**Knowledge-base PDFs.** The owner deleted them on purpose (confirmed 2026-11-25).
+- `knowledge_base/documents/` is empty on disk, but the 61 PDFs are still tracked in git.
+- The deletions were left out of the PR commit. Whether to remove them from the repository is the owner's call.
+
+## BRIM knowledge folders, Phase 1 (2026-11-24) — committed by the owner in `ff06325` (2026-11-25)
 
 Super Admin › Knowledge & AI › **BRIM** (`/admin/brim`, `/admin/brim/<id>`): eight folders, automatic filing from chunk text, manual moves, and Preliminary Topic Coverage.
 

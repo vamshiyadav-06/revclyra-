@@ -23,6 +23,8 @@ from backend.app.models.user import User
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.reranking_service import reranking_service
 from backend.app.services.embedding_service import embedding_service
+from backend.app.services.embedding_profiles import get_profile
+from backend.app.services.llm_service import llm_service, _model_pool_scope, _model_pools
 from backend.app.services.evidence_selection_service import evidence_selection_service
 from backend.app.services.web_search_service import web_search_service
 from backend.app.services.grounding_service import grounding_service
@@ -39,17 +41,48 @@ class SimilarityTestRequest(BaseModel):
     include_web_search: bool = False
 
 
+def _retrieval_embedding() -> Dict[str, Any]:
+    """The model that embeds queries for dense retrieval (RAG_DENSE_EMBEDDING_PROFILE, as retrieval_service reads it)."""
+    profile_key = settings.RAG_DENSE_EMBEDDING_PROFILE
+    if profile_key == "minilm":  # retrieval_service embeds with the base embedding_service model
+        return {"profile": profile_key, "model": settings.EMBEDDING_MODEL, "dimensions": settings.EMBEDDING_DIM}
+    try:
+        profile = get_profile(profile_key)
+    except ValueError:
+        return {"profile": profile_key, "model": None, "dimensions": None}
+    return {"profile": profile_key, "model": profile.model, "dimensions": profile.dimensions}
+
+
+def _answer_model_chain() -> List[Dict[str, Any]]:
+    """The models a first answer attempt tries, in order: the same walk as LLMService.generate_answer
+    (each model pool, then each allowed provider with a key, then that provider's models in the pool)."""
+    chain: List[Dict[str, Any]] = []
+    for pool in _model_pools():
+        with _model_pool_scope(pool):
+            for provider in llm_service._provider_order(regeneration_index=0):
+                if not llm_service._has_api_key(provider):
+                    continue
+                for model in llm_service._get_models(provider, regeneration_index=0):
+                    chain.append({"provider": provider, "model": model, "last_resort": pool == "last_resort"})
+    return chain
+
+
 @router.get("/system-config")
 def get_system_config(current_user: User = Depends(get_current_admin_user)) -> Dict[str, Any]:
     """The live model and threshold settings, for the admin System tab. No secrets."""
     return {
+        # Base model: stored chunk vectors, chat memory and the BRIM relevance gate.
         "embedding_model": settings.EMBEDDING_MODEL,
         "embedding_dim": settings.EMBEDDING_DIM,
+        "retrieval_embedding": _retrieval_embedding(),
+        # Preferred provider and its first model (also the query rewriter's model).
         "llm_provider": settings.LLM_PROVIDER,
         "llm_model": settings.LLM_MODEL,
+        "answer_model_chain": _answer_model_chain(),
         "similarity_threshold": settings.SIMILARITY_THRESHOLD,
         "internal_evidence_threshold": settings.INTERNAL_EVIDENCE_THRESHOLD,
-        "grounding_threshold": settings.GROUNDING_THRESHOLD,
+        # The answer grounding gate (same value the retrieval sandbox reports).
+        "grounding_threshold": settings.ANSWER_GROUNDING_THRESHOLD,
         "admin_api_key_enabled": bool(settings.ADMIN_API_KEY),
         "signed_in_admin": current_user.email,
     }
