@@ -1,3 +1,110 @@
+## 2026-11-26 - Scalable, fault-tolerant document ingestion queue (Super Admin)
+
+* Owner request: upload any number of folders and documents (nested folders too). "Process all documents" runs a managed queue with workload balancing, page segmentation of large documents, controlled concurrency, retries, live per-document progress, checkpoint resume, duplicate detection, fault isolation and restart survival. The chatbot must stay available, and a Pause / Resume (continue where stopped) button was requested. Design and reasons: DECISIONS 2026-11-26.
+* Backend (new `backend/app/ingestion/`):
+  * `task_queue.py`: jobs and tasks in PostgreSQL, `SKIP LOCKED` claiming with leases, retries with backoff, pause / resume / cancel, progress snapshot.
+  * `executor.py`: PDF page segments with a checkpoint per segment, staged chunks, atomic promotion with count verification.
+  * `worker.py`: slots, a heavy-task slot, resource guard, heartbeats, graceful stop, `drain_job_inline`, and the external entry point `python -m backend.app.ingestion.worker`.
+  * `paths.py` (safe folder paths, `source_path` resolution) and `resources.py` (memory / CPU / chat-load probes).
+* Models and migration: `models/ingestion.py`, `Document.source_path`, migration `0021_ingestion_queue` (additive). Applied only to the throwaway `sap_brim_ci2_test`.
+* `document_processing_service.py`:
+  * enqueue / pause / resume / cancel;
+  * progress from the database (a 1 s cached snapshot; one poller thread feeds the SSE stream);
+  * nested-folder disk scan with duplicate skipping and repair of old rows;
+  * folder-aware registration with content-duplicate detection and atomic file writes;
+  * the listing uses grouped counts and shows each document's folder and queue state;
+  * `_execute_pipeline` runs the queue inline.
+* API (`api/documents.py`):
+  * `relative_paths` on `/upload`, a per-request file cap (`UPLOAD_MAX_FILES_PER_REQUEST`, 413 `UPLOAD_TOO_MANY_FILES`) and a `duplicates` list;
+  * `GET /upload-config`; `POST /processing/pause|resume|cancel` (audited, generic 500 code);
+  * `/process-all` returns `job_id` and `queued`, with a generic 500 code.
+* Retrieval (`retrieval_service.py`): the index is built outside the cache lock (single-flight); the signature is (count, max `insertion_order`); a stale index keeps serving while a background rebuild runs (`schedule_index_refresh`); `invalidate_cache()` still drops the index immediately and blocks installing older builds.
+* `document_extractor.py`: `pdf_page_count`, `extract_pdf_pages` (page range read straight from the file).
+* App: the embedded worker starts in the lifespan when `INGESTION_WORKER_MODE=embedded` (resuming queued work) and stops on shutdown, returning running tasks to the queue with their checkpoint.
+* Deployment: new `ingest-worker` service in `docker-compose.prod.yml` (same image, `INGESTION_WORKER_MODE=external` for both containers, no ports, internal network only, limits `INGEST_WORKER_CPUS` / `INGEST_WORKER_MEMORY`); `.env.example` and `DEPLOYMENT.md` "Document ingestion queue".
+* Frontend:
+  * `services/uploadBatches.ts`: folder walk for drop and picker, filtering, batching, sequential upload with one retry, and a stop between batches;
+  * a "Select a folder" button and drop of folders, progress across batches, a summary of the selection, and an upload result notice (registered / duplicates / set aside / failed);
+  * `components/admin/IngestionProgressPanel.tsx`: Pause / Resume / Cancel (two-click), "Add new uploads", per-document progress bars, pages, retries, ETA, and notes for no worker or throttling;
+  * the header button becomes "Resume processing" while paused;
+  * table rows show the folder and the queue stage / attempt / progress;
+  * the summary dialog opens only after a run this page watched.
+* Tests:
+  * new `test_ingestion_queue.py` (34) and `test_ingestion_queue_migration.py` (4);
+  * `test_document_processing_concurrency.py`: the start/lock test was rewritten for the queue;
+  * `test_generic_document_errors.py`: the worker test was replaced by process-all and queue-control generic-error tests;
+  * `test_postgres_migration.py` (staged vector column) and `test_deployment_config.py` (worker service);
+  * `conftest.py` sets `INGESTION_WORKER_MODE=off`;
+  * frontend: `uploadBatches.test.ts` (7) and `IngestionProgressPanel.test.tsx` (6).
+* Independent code review (a subagent read the code, ran nothing); every finding is fixed and has a regression test:
+  * a dead worker's task in a cancelled or paused job is now reaped when the next task is claimed (before, it blocked its document forever);
+  * the job row is locked in enqueue / pause / resume / cancel / completion, and cancel locks only the tasks that are still waiting (before, tasks could be added to a job that had just completed);
+  * every executor write runs `lock_owned` (owner check plus lease extension in the same transaction), a background `_LeaseKeeper` renews the lease during long steps, `record_failure` checks the owner, and `ingestion_staged_chunks` has UNIQUE (task_id, chunk_index) (before, a worker that had lost its lease could overwrite the worker that took over);
+  * the job completes when its last task fails as `WORKER_LOST`;
+  * uploading the same file again for a failed document restores its missing file;
+  * a disk scan racing an upload no longer causes a 500 or deletes the uploaded file;
+  * worker shutdown returns held tasks to the queue without using an attempt (`release_owned_tasks`);
+  * retrieval: query results and profile matrices computed from an index that was replaced or invalidated meanwhile are not cached (`_index_version`); a background install keeps the profile matrices and the refresh rebuilds them, so the next chat query does not;
+  * pausing or resuming a job with no open tasks completes it.
+* Verified:
+  * document / ingestion / BRIM-hook / upload / deployment / migration files on `sap_brim_ci2_test`: all passed, except `test_audit_migrations` (a known local permission problem on `sap_brim_ai_empty_test`).
+  * Full backend suite: 1997 passed, 29 failed, 3 skipped, 7 deselected on `sap_brim_ci2_test` (final code, after the review fixes). None of the 29 is caused by this change. 28 fail identically with the original `retrieval_service.py` swapped back in: `test_identifier_lookup` 15, `test_rag_hot_path_loops` 3, `test_audit_auth` 3, `test_org_activation` 2, `test_rag_thin_evidence_policy` 2, and one each in `test_rag_pipeline_v2` (test_11), `test_grounded_contract_and_packing` and `test_sap_brim_quality_v2_dataset`. The 29th is `test_audit_migrations`, the known local permission problem. Most come from the dev `.env` (bge_m3 profile, rate limits) and the test DB contents.
+  * In-process end-to-end run (real lifespan, embedded worker, real MiniLM + bge_m3 models, throwaway DB, temporary folder): folder upload kept `Kit/Billing`, `Kit/SOM`, `Kit`; the duplicate was skipped; pause held 3 queued documents; resume finished them (a 12-page PDF in 3-page segments); summary 3/3, 14 chunks, verification Successful; new content was retrievable (rerun after the review fixes: same result); profile vectors are written on promotion (direct check: 2 chunks, 2 `bge_m3` rows).
+  * Frontend: `npm test` 62 files / 385 tests; `tsc -p tsconfig.app.json` clean; `npm run build` passed.
+  * `git diff --check` clean.
+* Not done: browser check, container build or run, load test. See KNOWN_ISSUES INGEST-001.
+
+## 2026-11-25 - "Recommended follow-up questions" removed from answers
+
+* Owner request: remove the follow-up suggestions shown under RAG answers.
+* Chat UI:
+  * the box in `ChatMessage.tsx` is removed, along with its `onSelectFollowUp` prop (ChatPage) and the unused icons. It is hidden for old stored answers too.
+  * The landing, How-it-works and FAQ copy no longer promises suggestions.
+* Backend:
+  * `FOLLOWUP_QUESTION_COUNT` now defaults to 0. `FollowupService.enabled` is false then, so every method returns `[]` and no LLM call is made.
+  * Setting a count turns generation back on; the UI would still not show it.
+  * The API field `follow_up_questions` stays, now always empty.
+* Answer prompts:
+  * the deep-answer plan (`answer_planner`) and the troubleshooting archetype (`answer_style_router`) no longer ask the model to write follow-up questions into the answer.
+  * The single "gentle follow-up question" rule for small talk is unchanged.
+* Tests:
+  * new `test_followups_disabled.py` (3);
+  * `rag_flag_off_golden.json` recaptured with `UPDATE_RAG_GOLDEN=1`; the diff only empties `follow_up_questions` in 9 scenarios;
+  * `test_9` pins the count to 3; the conversational-flow test expects `[]`;
+  * the vitest asserts the box never renders.
+* Verified:
+  * backend follow-up-related files: 200 passed; the 6 failures in `test_rag_pipeline_v2` were already failing before this change;
+  * prompt/planner tests: 37 passed;
+  * `tsc` clean; vitest 372/372 (the e2e Playwright spec is not a vitest file);
+  * oxlint: no new warnings in the changed files;
+  * `git diff --check` clean.
+* Not checked in a browser.
+
+## 2026-11-25 - Question scope: every SAP BRIM connection is checked before a question is declined
+
+* Owner request: answer every question related to SAP BRIM; check every way it could be BRIM; answer BRIM follow-ups in the chat; reject only what has no connection. Standalone MM/SD/FI/ABAP: answered from the BRIM angle (owner's choice).
+* `intent_analyzer._SYSTEM`:
+  * four scope checks: BRIM itself, continuation, connected SAP area, BRIM profession;
+  * ambiguous wording takes the BRIM reading;
+  * `other_sap` now means no BRIM link (HR payroll, PP, QM, PM, EWM).
+  * `parse_analysis`: scope `brim` or `brim_integration` makes `about_sap` true.
+* `llm_service.BRIM_SCOPE_RULE`:
+  * answer connected SAP areas from the BRIM angle;
+  * also added to the Sprint prompt.
+* `brim_scope`: new `NO_BRIM_LINK_SAP_TERMS` and `BRIM_LINKED_SAP_TERMS`; `is_outside_brim` uses them.
+* `sap_classifier`: BRIM subject matter without the word SAP is accepted.
+* `.env` `BRIM_ONLY_SCOPE=True`; the scope comment is updated in `.env` and `.env.example`.
+* Live check, intent model through the configured provider. Some calls were rate-limited and retried.
+  * Baseline: 13/22 as wanted. MM, SD, GL and ABAP were declined, and rate limits blocked 6 more.
+  * After: 21/22, plus 17/17 and 2/2 in later edge-case runs. The 22nd was a rate-limit failure; the fallback accepts it.
+  * Rejected as intended: HR payroll, PP, EWM, jokes, weather, Python, Java, Salesforce, Stripe, Netflix, a laptop question, and "capital of France" inside a BRIM chat.
+* Tests: `test_brim_scope.py`, `test_sap_restriction.py` and `test_sprint_scope.py` were updated for the new rule, with new cases for:
+  * a connected area filed under `general`;
+  * fallback acceptance of connected areas;
+  * declines for unlinked areas;
+  * BRIM terms without SAP;
+  * the Sprint prompt.
+
 ## 2026-11-25 - CI: backend tests no longer assume a live-database clone or a developer .env
 
 * CI on `main` failed 28 tests. About 18 of them read `.env.example`, which was missing; the rest assumed the conftest's "clone of the live database" and dev settings. Fixed in the tests only; no app code changed:

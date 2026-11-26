@@ -269,8 +269,10 @@ UNTRUSTED EVIDENCE RULES:
 BRIM_SCOPE_RULE = """
 
 SCOPE (SAP BRIM only):
-- You answer questions about SAP BRIM (Convergent Invoicing, Convergent Charging, Subscription Order Management, FI-CA as used with BRIM, subscription and usage-based billing) and about how other SAP areas (for example MM, SD, FI, ABAP) work together with BRIM. Cover another SAP area only as far as its integration with BRIM.
-- If the question is about another SAP area on its own, say briefly that it is outside the SAP BRIM scope and invite a BRIM question instead of answering it. This also holds when the references or your own knowledge could answer it."""
+- You answer questions about SAP BRIM (Convergent Invoicing, Convergent Charging, Subscription Order Management, FI-CA as used with BRIM, subscription and usage-based billing) and about the integration of other SAP areas (for example MM, SD, FI, CO, ABAP, Business Partner) with BRIM.
+- A generic billing, invoicing, charging, dunning or subscription question is a SAP BRIM question: answer it for SAP BRIM.
+- A question about another SAP area that can take part in a BRIM process (for example an MM purchase order, the SD pricing procedure, a general ledger posting, an ABAP enhancement) is answered from the BRIM angle: answer what was asked briefly, then explain how it connects to SAP BRIM (which BRIM object or process it feeds, receives or extends). Keep the focus on BRIM.
+- Only if the question is about an SAP area with no connection to any BRIM process (for example HR payroll or production orders in PP), say briefly that it is outside the SAP BRIM scope and invite a BRIM question instead of answering it. This also holds when the references or your own knowledge could answer it."""
 if brim_scope_active():
     SYSTEM_PROMPT += BRIM_SCOPE_RULE
 
@@ -460,6 +462,8 @@ summary, and recalled messages provided, and say plainly when something is not i
 question is about any other subject, even when earlier messages were about SAP, do not answer it or
 start on it: reply only with one or two short sentences saying that you can only help with SAP and
 SAP BRIM topics and inviting an SAP question. If part of a message is about SAP, answer only that part."""
+if brim_scope_active():
+    SPRINT_SYSTEM_PROMPT += BRIM_SCOPE_RULE
 
 # Sprint small talk (greetings, thanks, feelings, "who are you?"): the shared casual rules plus Sprint's
 # identity and SAP scope. Scholar keeps EMOTIONAL_CASUAL_SYSTEM_PROMPT unchanged.
@@ -2141,6 +2145,12 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
             return None
         prompt, _ = self._prepare_external_prompts("groq", model_name, prompt, purpose)
         client = Groq(api_key=slot.key, timeout=timeout, max_retries=0)
+        extra: Dict[str, Any] = {}
+        if model_name.startswith("openai/gpt-oss"):
+            # gpt-oss counts its hidden reasoning against max_tokens. At the default (medium) effort the intent
+            # analysis spent 698 of 700 tokens reasoning and returned an empty reply (finish_reason=length), so
+            # every question fell back to the keyword rules. Low effort leaves the budget for the JSON.
+            extra["reasoning_effort"] = "low"
         try:
             response = client.chat.completions.create(
                 model=model_name,
@@ -2148,6 +2158,7 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
                 temperature=0.0,
                 max_tokens=max_tokens,
                 timeout=timeout,
+                **extra,
             )
         except Exception as err:
             model_cooldowns.record_failure(slot.name, model_name, err)
@@ -2171,7 +2182,7 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
         """The intent analyzer's single LLM call (Groq only, short timeout). Raw JSON text, or None when unavailable."""
         timeout = float(getattr(settings, "INTENT_ANALYZER_TIMEOUT", 6.0))
         model_name = getattr(settings, "INTENT_ANALYZER_MODEL", "openai/gpt-oss-20b")
-        return self._fast_groq_reply(prompt, model_name, timeout, 700, "Analyse the question intent.")
+        return self._fast_groq_reply(prompt, model_name, timeout, 1000, "Analyse the question intent.")
 
     def generate_completion(self, prompt: str, system_prompt: Optional[str] = None, regeneration_index: Optional[int] = None) -> str:
         """One-shot completion helper with tiered multi-provider fallback."""

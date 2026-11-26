@@ -49,6 +49,9 @@ settings.REGISTRATION_ENABLED = True
 # warm-up enable it explicitly.
 settings.RETRIEVAL_CACHE_WARMUP = False
 
+# No in-process ingestion worker threads polling the test database; tests of the worker start one explicitly.
+settings.INGESTION_WORKER_MODE = "off"
+
 # The suite must never reach a live provider. A developer's .env normally holds real provider and web-search
 # keys, and a test that runs an unstubbed code path (e.g. a strict-grounding repair call) would spend real tokens.
 # Blank them here, before any service is imported (the LLM service reads its keys when it is created); tests that

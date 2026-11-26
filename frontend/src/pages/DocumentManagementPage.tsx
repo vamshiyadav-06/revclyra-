@@ -19,7 +19,9 @@ import {
   Image as ImageIcon,
   File,
   Activity,
-  Terminal,
+  Square,
+  FolderUp,
+  Folder,
 } from 'lucide-react';
 import {
   apiGetDocuments,
@@ -29,8 +31,21 @@ import {
   apiGetProcessingStatus,
   apiDeleteDocument,
   apiGetDocumentDetails,
+  apiGetUploadConfig,
+  apiPauseProcessing,
+  apiResumeProcessing,
+  apiCancelProcessing,
   connectProcessingStream,
+  type UploadConfig,
 } from '../services/api';
+import {
+  itemsFromDrop,
+  itemsFromFileList,
+  planUploadBatches,
+  uploadInBatches,
+  type UploadItem,
+  type UploadProgress,
+} from '../services/uploadBatches';
 import { bulkDeleteDocuments } from '../services/bulkDeleteDocuments';
 import type { KBDocument, DocumentCounts, ProcessingProgress } from '../types';
 import { useAuth } from '../context/AuthContext';
@@ -39,6 +54,16 @@ import { useRefreshSpinner } from '../components/ui/useRefreshSpinner';
 import { AdminCardHeader } from '../components/admin/shell/AdminCardHeader';
 import { AdminTile } from '../components/admin/shell/AdminTile';
 import { notifyAdminDataChanged } from '../components/admin/shell/adminEvents';
+import { IngestionProgressPanel, shouldShowIngestionPanel } from '../components/admin/IngestionProgressPanel';
+
+const formatBytes = (bytes: number): string => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+};
+
+const SELECTED_PREVIEW_LIMIT = 60;
 
 export const DocumentManagementPage: React.FC = () => {
   const { user } = useAuth();
@@ -61,11 +86,16 @@ export const DocumentManagementPage: React.FC = () => {
   const refreshSpinner = useRefreshSpinner();
 
   // Upload state
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  // Files and folders chosen for upload; relativePath keeps each file's place in its folder.
+  const [selectedItems, setSelectedItems] = useState<UploadItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadNotice, setUploadNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const uploadConfigRef = useRef<UploadConfig | null>(null);
+  const stopUploadRef = useRef(false);
 
   // Live Processing state
   const [progress, setProgress] = useState<ProcessingProgress>({
@@ -84,6 +114,9 @@ export const DocumentManagementPage: React.FC = () => {
     recent_logs: [],
   });
   const [isProcessingAction, setIsProcessingAction] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  // The summary dialog opens only when this page saw the run finish, not for an old run on every visit.
+  const sawActiveRunRef = useRef(false);
   const [showLogsDrawer, setShowLogsDrawer] = useState(false);
   const [showSummaryModal, setShowSummaryModal] = useState(false);
 
@@ -141,9 +174,7 @@ export const DocumentManagementPage: React.FC = () => {
       .then((status) => {
         if (status) {
           setProgress(status);
-          if (status.summary && !status.is_processing) {
-            // Keep last summary
-          }
+          sawActiveRunRef.current = Boolean(status.is_processing || status.is_paused);
         }
       })
       .catch((err) => console.log('Processing status check:', err));
@@ -152,11 +183,13 @@ export const DocumentManagementPage: React.FC = () => {
     const unsubscribeStream = connectProcessingStream(
       (newProgress) => {
         setProgress(newProgress);
-        if (newProgress.is_processing) {
+        if (newProgress.is_processing || newProgress.is_paused) {
+          sawActiveRunRef.current = true;
           // If actively processing, periodically sync document table
           fetchDocuments(activeTab, searchQuery, true);
-        } else if (newProgress.summary) {
+        } else if (newProgress.summary && sawActiveRunRef.current) {
           // Finished!
+          sawActiveRunRef.current = false;
           setShowSummaryModal(true);
           fetchDocuments(activeTab, searchQuery, true);
           notifyAdminDataChanged(); // BRIM folders and the dashboard reload their figures
@@ -182,7 +215,8 @@ export const DocumentManagementPage: React.FC = () => {
         if (!latest.is_processing) {
           fetchDocuments(activeTab, searchQuery, true);
           notifyAdminDataChanged();
-          if (latest.summary) {
+          if (latest.summary && sawActiveRunRef.current && !latest.is_paused) {
+            sawActiveRunRef.current = false;
             setShowSummaryModal(true);
           }
         }
@@ -194,12 +228,20 @@ export const DocumentManagementPage: React.FC = () => {
   }, [progress.is_processing, activeTab, searchQuery]);
 
   // File picker / drag & drop handlers
+  const addItems = (incoming: UploadItem[]) => {
+    if (incoming.length === 0) return;
+    setSelectedItems((prev) => {
+      const seen = new Set(prev.map((i) => `${i.relativePath}|${i.file.size}`));
+      return [...prev, ...incoming.filter((i) => !seen.has(`${i.relativePath}|${i.file.size}`))];
+    });
+    setUploadNotice(null);
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      const incoming = Array.from(e.target.files);
-      setSelectedFiles((prev) => [...prev, ...incoming]);
-      setUploadNotice(null);
+      addItems(itemsFromFileList(e.target.files));
     }
+    e.target.value = ''; // choosing the same folder again must fire onChange
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -211,40 +253,59 @@ export const DocumentManagementPage: React.FC = () => {
     setIsDragging(false);
   };
 
-  const handleDrop = (e: React.DragEvent) => {
+  const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const incoming = Array.from(e.dataTransfer.files);
-      setSelectedFiles((prev) => [...prev, ...incoming]);
-      setUploadNotice(null);
+    try {
+      addItems(await itemsFromDrop(e.dataTransfer));
+    } catch (err: any) {
+      showToast('error', err?.message || 'Could not read the dropped folder');
     }
   };
 
   const removeSelectedFile = (idx: number) => {
-    setSelectedFiles((prev) => prev.filter((_, i) => i !== idx));
+    setSelectedItems((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const selectedFolders = new Set(
+    selectedItems.filter((i) => i.relativePath.includes('/')).map((i) => i.relativePath.slice(0, i.relativePath.lastIndexOf('/'))),
+  );
+  const selectedBytes = selectedItems.reduce((n, i) => n + i.file.size, 0);
+
   const handleUploadSubmit = async () => {
-    if (selectedFiles.length === 0) return;
+    if (selectedItems.length === 0) return;
     setIsUploading(true);
     setUploadNotice(null);
+    stopUploadRef.current = false;
     try {
-      const result = await apiUploadDocuments(selectedFiles);
-      if (result.registered_count > 0) {
-        setUploadNotice({
-          type: 'success',
-          message: `Successfully registered ${result.registered_count} document(s) in Pending status. Click "Process All Documents" to chunk, embed, and index them.`,
-        });
-        showToast('success', `Registered ${result.registered_count} document(s)`);
-        setSelectedFiles([]);
-        fetchDocuments(activeTab, searchQuery, true);
-      } else if (result.errors?.length > 0) {
+      if (!uploadConfigRef.current) uploadConfigRef.current = await apiGetUploadConfig();
+      const plan = planUploadBatches(selectedItems, uploadConfigRef.current);
+      const setAside = plan.tooLarge.length + plan.unsupported.length;
+      if (plan.batches.length === 0) {
         setUploadNotice({
           type: 'error',
-          message: `Upload error: ${result.errors[0]?.error}`,
+          message: `None of the ${selectedItems.length} selected file(s) can be uploaded (${plan.unsupported.length} unsupported type, ${plan.tooLarge.length} empty or over ${formatBytes(uploadConfigRef.current.max_file_bytes)}).`,
         });
+        return;
       }
+      const summary = await uploadInBatches(
+        plan,
+        (files, paths) => apiUploadDocuments(files, paths),
+        setUploadProgress,
+        () => stopUploadRef.current,
+      );
+      const parts = [`Registered ${summary.registered} new document(s) as Pending`];
+      if (summary.duplicates) parts.push(`${summary.duplicates} duplicate(s) of existing documents skipped`);
+      if (setAside) parts.push(`${setAside} file(s) not uploaded (unsupported type, empty or too large)`);
+      if (summary.failed.length) parts.push(`${summary.failed.length} failed`);
+      if (summary.batchesDone < summary.batchesTotal) parts.push('upload stopped before the last batches');
+      setUploadNotice({
+        type: summary.failed.length && !summary.registered ? 'error' : 'success',
+        message: `${parts.join('; ')}.${summary.registered ? ' Click "Process all documents" to index them.' : ''}`,
+      });
+      if (summary.registered) showToast('success', `Registered ${summary.registered} document(s)`);
+      setSelectedItems([]);
+      fetchDocuments(activeTab, searchQuery, true);
     } catch (err: any) {
       setUploadNotice({
         type: 'error',
@@ -253,6 +314,7 @@ export const DocumentManagementPage: React.FC = () => {
       showToast('error', err.message || 'Upload failed');
     } finally {
       setIsUploading(false);
+      setUploadProgress(null);
     }
   };
 
@@ -261,9 +323,10 @@ export const DocumentManagementPage: React.FC = () => {
     if (progress.is_processing) return;
     setIsProcessingAction(true);
     try {
-      await apiProcessAllDocuments(false);
-      showToast('info', 'Batch processing initiated on backend. Monitoring live progress...');
+      const result: any = await apiProcessAllDocuments(false);
+      showToast('info', result?.message || 'Documents queued for processing. Monitoring live progress...');
       const p = await apiGetProcessingStatus();
+      sawActiveRunRef.current = Boolean(p.is_processing || p.is_paused);
       setProgress(p);
       fetchDocuments(activeTab, searchQuery, true);
     } catch (err: any) {
@@ -271,6 +334,54 @@ export const DocumentManagementPage: React.FC = () => {
     } finally {
       setIsProcessingAction(false);
     }
+  };
+
+  // Add documents uploaded during a run to the running job (only those not already queued are added).
+  const handleQueueNewUploads = async () => {
+    setIsProcessingAction(true);
+    try {
+      const result: any = await apiProcessAllDocuments(false);
+      showToast('info', result?.message || 'Queued new documents');
+      fetchDocuments(activeTab, searchQuery, true);
+    } catch (err: any) {
+      showToast('error', err.message || 'Failed to queue documents');
+    } finally {
+      setIsProcessingAction(false);
+    }
+  };
+
+  const runQueueControl = async (action: 'pause' | 'resume' | 'cancel') => {
+    setIsProcessingAction(true);
+    try {
+      const call = action === 'pause' ? apiPauseProcessing : action === 'resume' ? apiResumeProcessing : apiCancelProcessing;
+      const result = await call();
+      if (result?.progress) setProgress(result.progress);
+      if (action === 'resume') sawActiveRunRef.current = true;
+      if (action === 'cancel') sawActiveRunRef.current = false;
+      showToast(
+        'info',
+        action === 'pause'
+          ? 'Paused. Documents being processed stop at their next checkpoint; Resume continues from there.'
+          : action === 'resume'
+          ? 'Resumed from the saved checkpoints.'
+          : 'Cancelled. Unfinished documents keep their previous state.',
+      );
+      fetchDocuments(activeTab, searchQuery, true);
+    } catch (err: any) {
+      showToast('error', err.message || `Failed to ${action} processing`);
+    } finally {
+      setIsProcessingAction(false);
+      setConfirmCancel(false);
+    }
+  };
+
+  const handleCancelClick = () => {
+    if (!confirmCancel) {
+      setConfirmCancel(true);
+      setTimeout(() => setConfirmCancel(false), 5000);
+      return;
+    }
+    void runQueueControl('cancel');
   };
 
   // Process Individual Document
@@ -467,11 +578,18 @@ export const DocumentManagementPage: React.FC = () => {
 
                 <button
                   type="button"
-                  onClick={handleProcessAll}
-                  disabled={progress.is_processing || isProcessingAction || pendingOrFailedCount === 0}
+                  onClick={progress.is_paused ? () => void runQueueControl('resume') : handleProcessAll}
+                  disabled={
+                    isProcessingAction || (!progress.is_paused && (progress.is_processing || pendingOrFailedCount === 0))
+                  }
                   className="adm-btn adm-btn-primary"
                 >
-                  {progress.is_processing ? (
+                  {progress.is_paused ? (
+                    <>
+                      <Play size={16} aria-hidden="true" className="fill-current" />
+                      Resume processing ({progress.overall_progress_pct}%)
+                    </>
+                  ) : progress.is_processing ? (
                     <>
                       <RefreshCw size={16} aria-hidden="true" className="animate-spin" />
                       Processing in progress ({progress.overall_progress_pct}%)
@@ -498,95 +616,18 @@ export const DocumentManagementPage: React.FC = () => {
           </div>
         </section>
 
-        {/* Live Processing Dashboard Card (Shown when processing or when progress is available) */}
-        {(progress.is_processing || (progress.total_selected > 0 && progress.overall_progress_pct < 100)) && (
-          <div className="rounded-2xl bg-gradient-to-br from-orange-500/10 via-amber-500/5 to-transparent border border-orange-500/30 dark:border-orange-500/20 p-5 shadow-sm space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span className="relative flex h-3 w-3">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-3 w-3 bg-orange-500"></span>
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    Live Processing Pipeline Active
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-600 dark:text-orange-400 font-semibold">
-                      {progress.overall_progress_pct}% Completed
-                    </span>
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-zinc-400 mt-0.5">
-                    Current stage: <strong className="text-orange-600 dark:text-orange-400">{progress.current_stage}</strong>
-                    {progress.current_document_name && (
-                      <span className="ml-2 font-mono text-[11px] text-slate-500 dark:text-zinc-400 bg-white/60 dark:bg-zinc-800/60 px-1.5 py-0.5 rounded">
-                        ({progress.current_document_name})
-                      </span>
-                    )}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                onClick={() => setShowLogsDrawer(!showLogsDrawer)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white/80 dark:bg-zinc-800/80 border border-slate-300 dark:border-zinc-700 hover:bg-white dark:hover:bg-zinc-800 transition"
-              >
-                <Terminal size={13} />
-                {showLogsDrawer ? 'Hide Live Logs' : 'View Live Logs'}
-              </button>
-            </div>
-
-            {/* Overall Progress Bar */}
-            <div className="space-y-1.5">
-              <div className="h-3 w-full bg-slate-200 dark:bg-zinc-800 rounded-full overflow-hidden p-0.5">
-                <div
-                  className="h-full bg-gradient-to-r from-orange-500 via-amber-500 to-emerald-500 rounded-full transition-all duration-300 ease-out"
-                  style={{ width: `${Math.max(5, progress.overall_progress_pct)}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Live Metrics Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 pt-1 text-xs">
-              <div className="p-2.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800">
-                <span className="text-[10px] text-slate-500 dark:text-zinc-400 uppercase font-semibold">Selected</span>
-                <p className="font-bold text-sm text-slate-900 dark:text-white mt-0.5">{progress.total_selected}</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800">
-                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 uppercase font-semibold">Completed</span>
-                <p className="font-bold text-sm text-emerald-600 dark:text-emerald-400 mt-0.5">{progress.completed_count}</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800">
-                <span className="text-[10px] text-blue-600 dark:text-blue-400 uppercase font-semibold">Processing</span>
-                <p className="font-bold text-sm text-blue-600 dark:text-blue-400 mt-0.5">{progress.processing_count}</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800">
-                <span className="text-[10px] text-amber-600 dark:text-amber-400 uppercase font-semibold">Pending</span>
-                <p className="font-bold text-sm text-amber-600 dark:text-amber-400 mt-0.5">{progress.pending_count}</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800">
-                <span className="text-[10px] text-rose-600 dark:text-rose-400 uppercase font-semibold">Failed</span>
-                <p className="font-bold text-sm text-rose-600 dark:text-rose-400 mt-0.5">{progress.failed_count}</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800">
-                <span className="text-[10px] text-slate-500 dark:text-zinc-400 uppercase font-semibold">Chunks</span>
-                <p className="font-bold text-sm text-slate-900 dark:text-white mt-0.5">{progress.total_chunks_generated}</p>
-              </div>
-              <div className="p-2.5 rounded-xl bg-white/70 dark:bg-zinc-900/70 border border-slate-200 dark:border-zinc-800">
-                <span className="text-[10px] text-slate-500 dark:text-zinc-400 uppercase font-semibold">Vectors Stored</span>
-                <p className="font-bold text-sm text-slate-900 dark:text-white mt-0.5">{progress.total_embeddings_stored}</p>
-              </div>
-            </div>
-
-            {/* Live Logs Collapsible Terminal */}
-            {showLogsDrawer && progress.recent_logs && progress.recent_logs.length > 0 && (
-              <div className="mt-3 p-3 rounded-xl bg-black/90 font-mono text-[11px] text-emerald-400 border border-zinc-800 max-h-48 overflow-y-auto space-y-1">
-                {progress.recent_logs.map((log, i) => (
-                  <div key={i} className="leading-relaxed">
-                    {log}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+        {/* Live ingestion queue: shown while a run is active or paused */}
+        {shouldShowIngestionPanel(progress) && (
+          <IngestionProgressPanel
+            progress={progress}
+            isProcessingAction={isProcessingAction}
+            confirmCancel={confirmCancel}
+            showLogsDrawer={showLogsDrawer}
+            setShowLogsDrawer={setShowLogsDrawer}
+            runQueueControl={runQueueControl}
+            handleCancelClick={handleCancelClick}
+            handleQueueNewUploads={handleQueueNewUploads}
+          />
         )}
 
         {/* Upload Section Card */}
@@ -599,9 +640,20 @@ export const DocumentManagementPage: React.FC = () => {
               </h2>
               <p className="text-xs text-slate-500 dark:text-zinc-400">
                 Supported formats: PDF, DOCX, PNG/JPG (with Optical Character Recognition), Markdown, TXT, CSV, JSON.
+                Whole folders, including subfolders, of any size are uploaded in batches with their folder structure.
               </p>
             </div>
-            {selectedFiles.length > 0 && (
+            {isUploading && (
+              <button
+                type="button"
+                onClick={() => { stopUploadRef.current = true; }}
+                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 transition"
+              >
+                <Square size={12} />
+                Stop after this batch
+              </button>
+            )}
+            {selectedItems.length > 0 && (
               <button
                 onClick={handleUploadSubmit}
                 disabled={isUploading}
@@ -610,12 +662,12 @@ export const DocumentManagementPage: React.FC = () => {
                 {isUploading ? (
                   <>
                     <RefreshCw size={13} className="animate-spin" />
-                    Registering Files...
+                    Uploading {uploadProgress ? `${uploadProgress.filesSent}/${uploadProgress.filesTotal}` : ''}...
                   </>
                 ) : (
                   <>
                     <UploadCloud size={14} />
-                    Register {selectedFiles.length} Document(s)
+                    Upload {selectedItems.length} file(s)
                   </>
                 )}
               </button>
@@ -639,56 +691,110 @@ export const DocumentManagementPage: React.FC = () => {
               type="file"
               multiple
               onChange={handleFileChange}
-              accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.bmp,.txt,.md,.markdown,.csv,.json,.log"
+              accept=".pdf,.docx,.png,.jpg,.jpeg,.webp,.bmp,.tiff,.txt,.md,.markdown,.csv,.tsv,.json,.log"
               className="hidden"
+            />
+            <input
+              ref={(el) => {
+                folderInputRef.current = el;
+                if (el) {
+                  // Folder selection (Chrome, Edge, Firefox, Safari); not in React's typed attributes.
+                  el.setAttribute('webkitdirectory', '');
+                  el.setAttribute('directory', '');
+                }
+              }}
+              type="file"
+              multiple
+              onChange={handleFileChange}
+              className="hidden"
+              aria-label="Select a folder to upload"
             />
             <div className="flex flex-col items-center justify-center gap-2">
               <span className="p-3 rounded-full bg-orange-500/10 text-orange-500 dark:text-orange-400">
                 <UploadCloud size={24} />
               </span>
               <p className="text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                Drag and drop multiple documents here, or <span className="text-orange-500 underline">browse files</span>
+                Drag and drop documents or folders here, or <span className="text-orange-500 underline">browse files</span>
               </p>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  folderInputRef.current?.click();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-orange-400 transition"
+              >
+                <FolderUp size={13} />
+                Select a folder
+              </button>
               <p className="text-[11px] text-slate-400 dark:text-zinc-500">
-                New files are safely registered as Pending without overwriting existing documents.
+                New files are safely registered as Pending without overwriting existing documents; exact duplicates are skipped.
               </p>
             </div>
           </div>
 
+          {/* Upload progress across batches */}
+          {uploadProgress && (
+            <div className="space-y-1" aria-live="polite">
+              <div className="flex justify-between text-[11px] text-slate-600 dark:text-zinc-400">
+                <span>
+                  Uploading {uploadProgress.filesSent} of {uploadProgress.filesTotal} files (batch {Math.min(uploadProgress.batchesDone + 1, uploadProgress.batchesTotal)} of {uploadProgress.batchesTotal})
+                </span>
+                <span>{formatBytes(uploadProgress.bytesSent)} / {formatBytes(uploadProgress.bytesTotal)}</span>
+              </div>
+              <div className="h-2 w-full bg-slate-200 dark:bg-zinc-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-orange-500 rounded-full transition-all duration-300"
+                  style={{ width: `${uploadProgress.bytesTotal ? Math.round((100 * uploadProgress.bytesSent) / uploadProgress.bytesTotal) : 0}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {/* Selected File Badges */}
-          {selectedFiles.length > 0 && (
+          {selectedItems.length > 0 && (
             <div className="space-y-2 pt-2">
               <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-zinc-400">
-                <span>Selected Files ({selectedFiles.length})</span>
+                <span>
+                  Selected: {selectedItems.length} file(s)
+                  {selectedFolders.size > 0 ? ` in ${selectedFolders.size} folder(s)` : ''} · {formatBytes(selectedBytes)}
+                </span>
                 <button
-                  onClick={() => setSelectedFiles([])}
-                  className="text-rose-500 hover:underline"
+                  onClick={() => setSelectedItems([])}
+                  disabled={isUploading}
+                  className="text-rose-500 hover:underline disabled:opacity-50"
                 >
                   Clear all
                 </button>
               </div>
               <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto p-1">
-                {selectedFiles.map((f, idx) => (
+                {selectedItems.slice(0, SELECTED_PREVIEW_LIMIT).map((item, idx) => (
                   <span
-                    key={idx}
+                    key={`${item.relativePath}-${idx}`}
                     className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs font-medium text-slate-800 dark:text-zinc-200"
+                    title={item.relativePath}
                   >
                     <FileText size={13} className="text-slate-400" />
-                    <span className="max-w-[200px] truncate">{f.name}</span>
-                    <span className="text-[10px] text-slate-400">
-                      ({(f.size / 1024).toFixed(0)} KB)
-                    </span>
+                    <span className="max-w-[240px] truncate">{item.relativePath}</span>
+                    <span className="text-[10px] text-slate-400">({formatBytes(item.file.size)})</span>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
                         removeSelectedFile(idx);
                       }}
+                      disabled={isUploading}
                       className="text-slate-400 hover:text-rose-500"
+                      aria-label={`Remove ${item.relativePath}`}
                     >
                       <X size={12} />
                     </button>
                   </span>
                 ))}
+                {selectedItems.length > SELECTED_PREVIEW_LIMIT && (
+                  <span className="inline-flex items-center px-3 py-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                    and {selectedItems.length - SELECTED_PREVIEW_LIMIT} more
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -880,6 +986,12 @@ export const DocumentManagementPage: React.FC = () => {
                             <span className="block text-[11px] text-slate-500 dark:text-zinc-400 truncate">
                               {doc.title || doc.filename}
                             </span>
+                            {doc.folder && (
+                              <span className="flex items-center gap-1 text-[10px] text-slate-400 dark:text-zinc-500 truncate" title={doc.folder}>
+                                <Folder size={11} className="shrink-0" />
+                                {doc.folder}
+                              </span>
+                            )}
                             {doc.error_message && (
                               <span className="block text-[10px] text-rose-500 font-medium truncate mt-0.5">
                                 Error: {doc.error_message}
@@ -907,9 +1019,15 @@ export const DocumentManagementPage: React.FC = () => {
                       {/* Processing Status */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         {renderStatusBadge(doc.status, doc.stage)}
-                        <span className="block text-[10px] text-slate-400 dark:text-zinc-500 mt-0.5 truncate max-w-[150px]">
-                          {doc.stage}
+                        <span className="block text-[10px] text-slate-400 dark:text-zinc-500 mt-0.5 truncate max-w-[180px]" title={doc.queue?.stage || doc.stage}>
+                          {doc.queue?.stage || doc.stage}
+                          {doc.queue && doc.queue.attempts > 1 ? ` (attempt ${doc.queue.attempts}/${doc.queue.max_attempts})` : ''}
                         </span>
+                        {doc.queue?.status === 'running' && (
+                          <span className="block mt-1 h-1 w-[150px] bg-slate-200 dark:bg-zinc-800 rounded-full overflow-hidden">
+                            <span className="block h-full bg-orange-500 rounded-full" style={{ width: `${Math.max(3, doc.queue.progress_pct)}%` }} />
+                          </span>
+                        )}
                       </td>
 
                       {/* Chunks */}

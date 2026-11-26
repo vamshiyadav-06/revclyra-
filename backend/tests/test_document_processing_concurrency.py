@@ -3,25 +3,37 @@
 import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 
 from backend.app.services.document_processing_service import DocumentProcessingService
 
 
-def test_already_running_start_returns_snapshot_without_reacquiring_lock(monkeypatch):
+class _FakeSession:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+
+def test_already_running_start_returns_snapshot_without_deadlocking(monkeypatch):
+    """start_processing must never hold the non-reentrant progress lock while it reads progress (2026-11-09 fix);
+    the queue now does the work, so a call during a running job only reports it."""
+    from backend.app.services import document_processing_service as dps
+
     service = DocumentProcessingService()
     expected = {"is_processing": True, "current_stage": "Creating embeddings..."}
-    with service._lock:
-        service._is_processing = True
-        service._progress_state.update(expected)
+    monkeypatch.setattr(dps, "SessionLocal", _FakeSession)
+    monkeypatch.setattr(dps.task_queue, "enqueue",
+                        lambda db, **_kwargs: (SimpleNamespace(id="job-1"), 0, "already_running"))
+    monkeypatch.setattr(service, "sync_disk_documents_with_db", lambda db, limit=None: 0)
+    monkeypatch.setattr(service, "_wake_worker", lambda: None)
+    monkeypatch.setattr(service, "_load_snapshot", lambda: dict(expected))
 
-    def should_not_reacquire():
-        raise AssertionError("start_processing must not call get_progress_status under _lock")
-
-    monkeypatch.setattr(service, "get_progress_status", should_not_reacquire)
     result_holder = []
     caller = threading.Thread(target=lambda: result_holder.append(service.start_processing()), daemon=True)
     caller.start()
-    caller.join(timeout=1)
+    caller.join(timeout=2)
 
     assert not caller.is_alive(), "already-running response deadlocked on the progress lock"
     result = result_holder[0]

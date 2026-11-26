@@ -8,7 +8,7 @@ const faqs: Array<[string, React.ReactNode]> = [
   ['Where do RAG Pipeline answers come from?', <>From an <strong>administrator-curated knowledge base</strong> of SAP documentation. When internal evidence is weak, the RAG Pipeline can also search <strong>approved SAP sources</strong> such as SAP Help Portal, SAP Community and SAP Learning.</>],
   ['Does it remember earlier messages?', <>Yes, in both modes. It uses the <strong>last 20 messages</strong>, a <strong>running summary</strong> of older turns, and can recall what you asked earlier in this chat or in your other chats. Your conversations are private to your account unless you share a prompt link.</>],
   ['Can I upload my own documents?', <>Yes. Attach <strong>PDF, Word, text or Markdown</strong> files to a message and ask about them. Uploaded text is used as context within that chat and is not added to the shared knowledge base.</>],
-  ['Will I see the source documents?', <>Internal documents are <strong>managed and access-controlled by administrators</strong>. Regular users receive the verified answer and suggested follow-up questions; source excerpts and retrieval scores are available to administrators for review.</>],
+  ['Will I see the source documents?', <>Internal documents are <strong>managed and access-controlled by administrators</strong>. Regular users receive the verified answer; source excerpts and retrieval scores are available to administrators for review.</>],
   ['What if it cannot answer?', <>Questions outside SAP are <strong>declined up front</strong>. In the RAG Pipeline, if the evidence does not support an answer, it <strong>says so instead of guessing</strong>.</>],
 ];
 

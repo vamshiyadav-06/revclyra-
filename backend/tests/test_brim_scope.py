@@ -1,5 +1,6 @@
-"""SAP BRIM-only scope: BRIM and BRIM-integration questions are answered; standalone MM/SD/FI/ABAP and unrelated
-questions are declined for free; the scope reaches the rule-based fallback, the web query and the LLM prompts; an
+"""SAP BRIM-only scope: BRIM questions, BRIM follow-ups and SAP areas that connect to BRIM (MM, SD, FI, ABAP, answered
+from the BRIM angle) are answered; SAP areas with no BRIM link (HR payroll, PP, QM, PM, EWM) and unrelated questions
+are declined for free; the scope reaches the rule-based fallback, the web query and the LLM prompts; an
 answer with no supporting source is labelled. Offline: every model, retrieval and web call is faked."""
 
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ from backend.app.config import settings
 from backend.app.services import brim_scope
 from backend.app.services import intent_analyzer as ia
 from backend.app.services.evidence_selection_service import evidence_selection_service
-from backend.app.services.llm_service import REFERENCE_SYSTEM_PROMPT, SYSTEM_PROMPT, llm_service
+from backend.app.services.llm_service import REFERENCE_SYSTEM_PROMPT, SPRINT_SYSTEM_PROMPT, SYSTEM_PROMPT, llm_service
 from backend.app.services.query_router import QueryRoute
 from backend.app.services.rag_service import rag_service
 from backend.app.services.rag_stages.thin_evidence import FREE_SOURCE_TYPES
@@ -52,7 +53,7 @@ def test_short_module_names_do_not_match_inside_hyphenated_terms():
     assert brim_scope.contains_term("a capital city", "cap") is False
 
 
-# ---- rule-based fallback (no model): BRIM and integration in scope, standalone other SAP areas not --------------
+# ---- rule-based fallback (no model): BRIM and connected SAP areas in scope, SAP areas with no BRIM link not -----
 
 @pytest.mark.parametrize("question", [
     "How does Convergent Invoicing post invoicing documents to FI-CA?",
@@ -60,6 +61,9 @@ def test_short_module_names_do_not_match_inside_hyphenated_terms():
     "Explain usage-based billing in SAP BRIM",
     "How is rating done in Convergent Charging?",
     "What is SAP?",
+    "what is dunning?",  # BRIM subject matter without the word SAP
+    "how does usage-based billing work",
+    "How are payments allocated to a contract account?",
 ])
 def test_brim_questions_are_in_scope_without_a_model(question):
     assert sap_classifier.classify(question)[0] is True
@@ -82,9 +86,32 @@ def test_integration_questions_stay_in_scope(question):
     "What is the SD pricing procedure for sales orders?",
     "How do I post a document with FB01 in the general ledger?",
 ])
-def test_standalone_other_sap_areas_are_declined_without_a_model(question):
+def test_connected_sap_areas_are_answered_from_the_brim_angle_without_a_model(question):
+    assert sap_classifier.classify(question)[0] is True
+
+
+@pytest.mark.parametrize("question", [
+    "How do I run payroll in SAP HCM?",
+    "How do I create a production order in SAP PP?",
+    "How is an inspection lot created in SAP QM?",
+    "How do I create a maintenance order in SAP PM?",
+    "How do I confirm a warehouse task in SAP EWM?",
+])
+def test_sap_areas_with_no_brim_link_are_declined_without_a_model(question):
     allowed, message = sap_classifier.classify(question)
     assert allowed is False and message == NON_SAP_REFUSAL_RESPONSE
+
+
+def test_an_unlinked_area_named_next_to_a_brim_or_connected_term_stays_in_scope():
+    assert sap_classifier.classify("How do PP production costs reach FI-CA invoicing?")[0] is True
+    assert sap_classifier.classify("How does SAP HR payroll post to FI?")[0] is True
+
+
+@pytest.mark.parametrize("question", [
+    "Who won the cricket match yesterday?", "Write a python function to sort a list", "How do I bake a cake?",
+])
+def test_non_sap_questions_are_declined_without_a_model(question):
+    assert sap_classifier.classify(question)[0] is False
 
 
 def test_unrelated_questions_are_still_declined_without_a_model():
@@ -92,8 +119,9 @@ def test_unrelated_questions_are_still_declined_without_a_model():
 
 
 def test_the_sap_wide_scope_is_restored_by_the_flag():
+    assert sap_classifier.classify("How do I run payroll in SAP HCM?")[0] is False
     with patch.object(settings, "BRIM_ONLY_SCOPE", False):
-        assert sap_classifier.classify("How do I create a purchase order with ME21N?")[0] is True
+        assert sap_classifier.classify("How do I run payroll in SAP HCM?")[0] is True
 
 
 def test_the_decline_message_names_the_brim_scope_and_integration():
@@ -136,6 +164,24 @@ def test_an_unknown_scope_value_is_ignored():
     assert a.scope == "" and a.about_sap is True
 
 
+@pytest.mark.parametrize("category", ["general", "sap_brim", "follow_up"])
+def test_a_connected_sap_area_is_in_scope_even_when_the_model_files_it_under_general(category):
+    a = _parse(category=category, about_sap=False, scope="brim_integration")
+    assert a.about_sap is True
+
+
+def test_small_talk_wins_over_a_brim_scope():
+    assert _parse(category="general", about_sap=False, scope="brim", small_talk=True).about_sap is False
+
+
+def test_the_analyzer_prompt_checks_every_way_a_question_can_be_brim():
+    prompt = ia._SYSTEM
+    for needle in ("check every way", "BRIM angle", "Continuation", "Connected SAP area",
+                   "choose the SAP BRIM reading", "purchase order in MM", "payroll", "production orders in PP",
+                   "The BRIM profession", "what is SAP", "Never use it for a general question about SAP itself"):
+        assert needle in prompt, needle
+
+
 def test_the_sap_wide_scope_ignores_the_other_sap_verdict():
     with patch.object(settings, "BRIM_ONLY_SCOPE", False):
         assert _parse(category="sap_brim", about_sap=True, scope="other_sap").about_sap is True
@@ -167,13 +213,19 @@ def test_scholar_answers_a_brim_integration_question(monkeypatch):
 
 def test_scholar_declines_a_standalone_other_sap_question_without_retrieval(monkeypatch):
     _fake_model(monkeypatch, category="sap_brim", about_sap=True, scope="other_sap",
-                corrected_question="How do I create a purchase order in MM?")
+                corrected_question="How do I run payroll in SAP HCM?")
     monkeypatch.setattr(rag_service, "_retrieve_aspect_evidence", _forbid)
     monkeypatch.setattr(llm_service, "generate_general_reply", _forbid)
-    assert _route("how do i create a purchase order")[2].route == QueryRoute.OUT_OF_DOMAIN
-    result = _process("how do i create a purchase order")
+    assert _route("how do i run payroll in hcm")[2].route == QueryRoute.OUT_OF_DOMAIN
+    result = _process("how do i run payroll in hcm")
     assert result["answer"] == NON_SAP_REFUSAL_RESPONSE and result["source_type"] == "refusal"
     assert result["citations"] == [] and result["is_in_rag_pipeline"] is False
+
+
+def test_scholar_answers_a_connected_sap_area_the_model_filed_under_general(monkeypatch):
+    _fake_model(monkeypatch, category="general", about_sap=False, scope="brim_integration",
+                corrected_question="How do I create a purchase order in MM?")
+    assert _route("how do i create a purchase order in mm")[2].route != QueryRoute.OUT_OF_DOMAIN
 
 
 def test_scholar_declines_an_unrelated_question(monkeypatch):
@@ -193,8 +245,15 @@ def test_scholar_follow_up_inherits_the_brim_topic_from_the_conversation(monkeyp
 
 def test_scholar_follow_up_that_starts_another_sap_subject_is_declined(monkeypatch):
     _fake_model(monkeypatch, category="follow_up", about_sap=True, scope="other_sap",
-                corrected_question="And how do I maintain the material master?")
-    assert _route("and how do i maintain the material master", history=SAP_HISTORY)[2].route == QueryRoute.OUT_OF_DOMAIN
+                corrected_question="And how do I run payroll in HCM?")
+    assert _route("and how do i run payroll in hcm", history=SAP_HISTORY)[2].route == QueryRoute.OUT_OF_DOMAIN
+
+
+def test_scholar_follow_up_that_reaches_a_connected_sap_area_is_answered(monkeypatch):
+    _fake_model(monkeypatch, category="follow_up", about_sap=True, scope="brim_integration",
+                corrected_question="How is that posted to the general ledger?",
+                standalone_question="How is FI-CA dunning posted to the general ledger?")
+    assert _route("how is that posted to the GL", history=SAP_HISTORY)[2].route != QueryRoute.OUT_OF_DOMAIN
 
 
 def test_scholar_asks_when_the_scope_is_ambiguous(monkeypatch):
@@ -214,7 +273,7 @@ def test_scholar_still_answers_small_talk(monkeypatch):
 def test_sprint_declines_a_standalone_other_sap_question_for_free(monkeypatch):
     _fake_model(monkeypatch, category="sap_brim", about_sap=True, scope="other_sap")
     monkeypatch.setattr(llm_service, "generate_sprint_reply", _forbid)
-    result = messages_api._sprint_result("how do I maintain the material master", [], [])
+    result = messages_api._sprint_result("how do I run payroll in HCM", [], [])
     assert result["answer"] == NON_SAP_REFUSAL_RESPONSE and result["source_type"] == "refusal"
 
 
@@ -224,8 +283,12 @@ def test_sprint_answers_a_brim_integration_question(monkeypatch):
         _reply(category="sap_brim", about_sap=True, scope="brim_integration"), "q")) == "sprint"
 
 
-def test_sprint_without_a_model_declines_a_standalone_other_sap_question():
-    assert messages_api._sprint_route("How do I create a purchase order with ME21N?", [], [], {}) == "refusal"
+def test_sprint_without_a_model_declines_an_sap_area_with_no_brim_link():
+    assert messages_api._sprint_route("How do I run payroll in SAP HCM?", [], [], {}) == "refusal"
+
+
+def test_sprint_without_a_model_answers_a_connected_sap_area():
+    assert messages_api._sprint_route("How do I create a purchase order with ME21N?", [], [], {}) == "sprint"
 
 
 # ---- the scope reaches the web search and the LLM prompts ---------------------------------------------------------
@@ -244,10 +307,11 @@ def test_the_web_search_uses_the_anchored_query_and_the_old_one_when_the_scope_i
     assert built.startswith("SAP How are") and "BRIM" not in built
 
 
-@pytest.mark.parametrize("prompt", [REFERENCE_SYSTEM_PROMPT, SYSTEM_PROMPT])
-def test_both_answer_prompts_keep_the_model_inside_sap_brim(prompt):
+@pytest.mark.parametrize("prompt", [REFERENCE_SYSTEM_PROMPT, SYSTEM_PROMPT, SPRINT_SYSTEM_PROMPT])
+def test_every_answer_prompt_keeps_the_model_inside_sap_brim(prompt):
     assert "SCOPE" in prompt and "SAP BRIM" in prompt
     assert "integration" in prompt.lower() and "outside the SAP BRIM scope" in prompt
+    assert "from the BRIM angle" in prompt and "no connection to any BRIM process" in prompt
 
 
 # ---- RAG -> web -> LLM, and the label for an answer no source supports ---------------------------------------------

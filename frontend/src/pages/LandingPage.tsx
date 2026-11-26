@@ -41,7 +41,7 @@ const pipelineSteps: Array<[string, string, React.ReactNode, React.ComponentType
   ['03', 'Rank', <><strong>Reciprocal rank fusion</strong> and multi-signal reranking select the strongest passages.</>, Gauge],
   ['04', 'Generate', <>The LLM drafts an answer <strong>only from the selected evidence</strong>.</>, Sparkles],
   ['05', 'Verify', <><strong>Claim-level grounding checks</strong> test every statement and SAP identifier against that evidence.</>, ShieldCheck],
-  ['06', 'Respond', <>The <strong>verified answer</strong> is streamed to the chat with suggested follow-up questions.</>, ArrowRight],
+  ['06', 'Respond', <>The <strong>verified answer</strong> is streamed to the chat.</>, ArrowRight],
 ];
 
 const modes = [

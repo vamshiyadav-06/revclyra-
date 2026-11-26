@@ -225,13 +225,15 @@ def test_8_question_aware_planning():
 # ==============================================================================
 def test_9_followup_question_generation():
     """
-    Validates that followup_service produces exactly 3 distinct clickable questions.
+    Validates that followup_service produces exactly 3 distinct clickable questions when they are switched on
+    (FOLLOWUP_QUESTION_COUNT=3; the default 0 turns them off).
     """
-    follow_ups = followup_service.generate_deterministic_followups(
-        "What is SAP Convergent Invoicing?",
-        "Convergent Invoicing aggregates billable items into invoices and posts to FI-CA.",
-        []
-    )
+    with patch.object(followup_service, "question_count", 3):
+        follow_ups = followup_service.generate_deterministic_followups(
+            "What is SAP Convergent Invoicing?",
+            "Convergent Invoicing aggregates billable items into invoices and posts to FI-CA.",
+            []
+        )
     assert len(follow_ups) == 3
     for q in follow_ups:
         assert q.endswith("?")

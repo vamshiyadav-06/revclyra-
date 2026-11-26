@@ -30,25 +30,40 @@ def test_document_delete_returns_generic_error_and_logs_details(monkeypatch, cap
     assert secret_detail in caplog.text
 
 
-def test_processing_worker_broadcasts_generic_error(monkeypatch, caplog):
+def test_process_all_failure_returns_generic_error_and_logs_details(monkeypatch, caplog):
     secret_detail = "private parser path C:/private/file.pdf"
-    events = []
 
-    class FakeSession:
-        def close(self):
-            pass
+    def fail_start(**_kwargs):
+        raise RuntimeError(secret_detail)
 
-    service = processing_module.document_processing_service
-    monkeypatch.setattr(processing_module, "SessionLocal", FakeSession)
-    monkeypatch.setattr(service, "_execute_pipeline", lambda *_args: (_ for _ in ()).throw(RuntimeError(secret_detail)))
-    monkeypatch.setattr(service, "_broadcast", events.append)
+    monkeypatch.setattr(processing_module.document_processing_service, "start_processing", fail_start)
+    app.dependency_overrides[authenticate_document_operator] = lambda: SimpleNamespace(id="test-admin", is_admin=True)
+    try:
+        with TestClient(app) as client, caplog.at_level(logging.ERROR):
+            response = client.post("/api/documents/process-all", json={})
+    finally:
+        app.dependency_overrides.pop(authenticate_document_operator, None)
 
-    with caplog.at_level(logging.ERROR):
-        service._process_worker(None, False)
+    assert response.status_code == 500
+    assert response.json()["detail"] == "DOCUMENT_PROCESSING_FAILED"
+    assert secret_detail not in response.text
+    assert "RuntimeError" in caplog.text
 
-    assert events[0]["current_stage"] == "DOCUMENT_PROCESSING_FAILED"
-    assert secret_detail not in str(events)
-    assert secret_detail in caplog.text
+
+def test_queue_control_failure_returns_generic_error(monkeypatch, caplog):
+    secret_detail = "connection string with password"
+    monkeypatch.setattr(processing_module.document_processing_service, "pause_processing",
+                        lambda: (_ for _ in ()).throw(RuntimeError(secret_detail)))
+    app.dependency_overrides[authenticate_document_operator] = lambda: SimpleNamespace(id="test-admin", is_admin=True)
+    try:
+        with TestClient(app) as client, caplog.at_level(logging.ERROR):
+            response = client.post("/api/documents/processing/pause")
+    finally:
+        app.dependency_overrides.pop(authenticate_document_operator, None)
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "DOCUMENT_PROCESSING_CONTROL_FAILED"
+    assert secret_detail not in response.text
 
 
 def test_document_upload_returns_generic_code_and_logs_details(monkeypatch, caplog):

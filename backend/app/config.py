@@ -85,6 +85,35 @@ class Settings(BaseSettings):
     MAX_TOTAL_UPLOAD_BYTES: int = int(os.getenv("MAX_TOTAL_UPLOAD_BYTES", str(100 * 1024 * 1024)))
     ALLOW_EXTENDED_UPLOAD_TYPES: bool = os.getenv("ALLOW_EXTENDED_UPLOAD_TYPES", "False").lower() in ("true", "1")
     MAX_PDF_PAGES: int = int(os.getenv("MAX_PDF_PAGES", "500"))
+    # Admin uploads arrive in several requests (the browser batches a folder of any size); one request holds
+    # at most this many files and MAX_TOTAL_UPLOAD_BYTES bytes.
+    UPLOAD_MAX_FILES_PER_REQUEST: int = int(os.getenv("UPLOAD_MAX_FILES_PER_REQUEST", "100"))
+
+    # Document ingestion queue (backend/app/ingestion/task_queue.py, executor.py, worker.py). "Process all" puts
+    # documents in a PostgreSQL queue that survives restarts; large PDFs are processed in page segments with a
+    # checkpoint after each. INGESTION_WORKER_MODE "embedded" runs the worker inside the API process
+    # (development); "external" leaves it to `python -m backend.app.ingestion.worker` (the ingest-worker service
+    # in docker-compose.prod.yml), so extraction and embedding never compete with chat answers in one process.
+    INGESTION_WORKER_MODE: str = os.getenv("INGESTION_WORKER_MODE", "embedded").strip().lower()
+    INGESTION_MAX_CONCURRENCY: int = int(os.getenv("INGESTION_MAX_CONCURRENCY", "2"))
+    # A task whose estimated cost (size, pages, OCR) reaches this is "heavy"; only one heavy task runs at a time.
+    INGESTION_HEAVY_TASK_COST: int = int(os.getenv("INGESTION_HEAVY_TASK_COST", "40"))
+    INGESTION_SEGMENT_PAGES: int = int(os.getenv("INGESTION_SEGMENT_PAGES", "25"))
+    INGESTION_MAX_ATTEMPTS: int = int(os.getenv("INGESTION_MAX_ATTEMPTS", "3"))
+    INGESTION_RETRY_BASE_SECONDS: float = float(os.getenv("INGESTION_RETRY_BASE_SECONDS", "30"))
+    # A running task whose worker stops renewing its lease for this long is taken over by another worker.
+    INGESTION_LEASE_SECONDS: int = int(os.getenv("INGESTION_LEASE_SECONDS", "600"))
+    INGESTION_POLL_SECONDS: float = float(os.getenv("INGESTION_POLL_SECONDS", "2"))
+    # Resource guard: the worker starts no new segment while free memory is below this or the load per core
+    # is above INGESTION_MAX_CPU_LOAD (checks are skipped where the platform does not report them).
+    INGESTION_MIN_FREE_MEMORY_MB: int = int(os.getenv("INGESTION_MIN_FREE_MEMORY_MB", "512"))
+    INGESTION_MAX_CPU_LOAD: float = float(os.getenv("INGESTION_MAX_CPU_LOAD", "0.9"))
+    # Embedded mode only: wait (at most INGESTION_YIELD_MAX_SECONDS) between segments while chat answers run.
+    INGESTION_YIELD_TO_CHAT: bool = os.getenv("INGESTION_YIELD_TO_CHAT", "True").lower() in ("true", "1")
+    INGESTION_YIELD_MAX_SECONDS: float = float(os.getenv("INGESTION_YIELD_MAX_SECONDS", "5"))
+    # Newly indexed documents reach the chat retrieval index through a background rebuild at most this often;
+    # queries keep using the current index meanwhile instead of rebuilding it inside a user request.
+    INGESTION_INDEX_REFRESH_SECONDS: float = float(os.getenv("INGESTION_INDEX_REFRESH_SECONDS", "15"))
     MAX_REQUEST_BODY_BYTES: int = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(12 * 1024 * 1024)))
     ATTACHMENT_RETENTION_DAYS: int = int(os.getenv("ATTACHMENT_RETENTION_DAYS", "365"))
 
@@ -181,7 +210,8 @@ class Settings(BaseSettings):
     AUTO_MULTI_SOURCE_FALLBACK: bool = os.getenv("AUTO_MULTI_SOURCE_FALLBACK", "True").lower() in ("true", "1")
     ANSWER_GROUNDING_THRESHOLD: float = float(os.getenv("ANSWER_GROUNDING_THRESHOLD", "0.80"))
     MAX_GROUNDING_REPAIR_ATTEMPTS: int = int(os.getenv("MAX_GROUNDING_REPAIR_ATTEMPTS", "1"))
-    FOLLOWUP_QUESTION_COUNT: int = int(os.getenv("FOLLOWUP_QUESTION_COUNT", "3"))
+    # "Recommended follow-up questions" under answers: 0 (default) turns them off and skips their LLM call.
+    FOLLOWUP_QUESTION_COUNT: int = int(os.getenv("FOLLOWUP_QUESTION_COUNT", "0"))
     TAVILY_MAX_RESULTS: int = int(os.getenv("TAVILY_MAX_RESULTS", "5"))
     TAVILY_MAX_IMAGES: int = int(os.getenv("TAVILY_MAX_IMAGES", "4"))
 

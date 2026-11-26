@@ -25,7 +25,7 @@ How to run Clyptus.AI (SAP BRIM Knowledge Assistant) on a Linux server with Dock
 
 ## 1. What gets deployed
 
-`docker-compose.prod.yml` runs three containers on one server:
+`docker-compose.prod.yml` runs these containers on one server (plus `redis` for shared rate limits):
 
 ```text
  Browser ──HTTPS──▶ web (Caddy, ports 80/443) ──▶ backend (FastAPI, :8000) ──▶ postgres (PostgreSQL 16 + pgvector)
@@ -38,6 +38,7 @@ How to run Clyptus.AI (SAP BRIM Knowledge Assistant) on a Linux server with Dock
 | --- | --- | --- | --- |
 | `web` | `frontend/Dockerfile` + `frontend/Caddyfile` | ports 80 and 443 | volumes `caddy_data`, `caddy_config` (certificates) |
 | `backend` | `backend/Dockerfile` | no (only reachable through `web`) | bind mount `./knowledge_base` (source documents, admin uploads) |
+| `ingest-worker` | same image as `backend`, command `python -m backend.app.ingestion.worker` | no | bind mount `./knowledge_base`; its queue is in `pgdata` |
 | `postgres` | `pgvector/pgvector:pg16` | no | volume `pgdata` (users, chats, documents, embeddings) |
 
 The browser only ever talks to `https://<your domain>`: the app is served at `/` and the API at `/api`, so no CORS or API address has to be configured.
@@ -339,6 +340,17 @@ The backend runs **one** worker process on purpose: rate limits, login lockout a
 A slot lasts as long as the answer, including an answer that keeps generating after the browser left. Keep `MAX_CONCURRENT_ANSWERS + RAG_OPTIONAL_WORKER_LIMIT + 6 <= DATABASE_POOL_SIZE + DATABASE_MAX_OVERFLOW` (the optional retrieval workers of the RAG pipeline each hold one more connection, see "RAG stage flags"): each running answer can use a database connection, and sign-in and health checks need some left (the backend logs a `[CAPACITY]` warning at start if this is violated). `/health` has its own executor and a 3-second timeout, so a busy service still reports healthy and a stuck one reports unhealthy quickly instead of hanging. The limits are **per backend process**; with the single worker above they are the limits of the service.
 
 These numbers are conservative defaults, not measured capacity. The provider quotas (Groq's free tier allows about 8,000 tokens a minute) usually limit throughput before the server does. Measure on staging with `scripts/staging/test-load.py` and the approved providers, then adjust.
+
+### Document ingestion queue
+
+"Process all documents" in Super Admin > Documents & ingestion puts the documents in a queue stored in PostgreSQL (migration `0021_ingestion_queue`). The `ingest-worker` container does the extraction, OCR and embedding, so the API container keeps answering chat questions at full speed. The backend container only adds documents to the queue and reports progress (`INGESTION_WORKER_MODE=external`).
+
+- **Uploads of any size.** Admins can drop or pick whole folders, including subfolders. The browser sends them in batches of at most `UPLOAD_MAX_FILES_PER_REQUEST` files and `MAX_TOTAL_UPLOAD_BYTES` bytes, and the folder structure is kept under `knowledge_base/documents/`. A file whose content is already in the knowledge base is skipped as a duplicate.
+- **Large documents.** PDFs are processed `INGESTION_SEGMENT_PAGES` pages at a time, with a checkpoint after each segment. Restarting either container, or pressing Pause and then Resume, continues at the next segment instead of starting over. A finished document becomes searchable all at once. A document being re-processed stays searchable in its old version until the new one is complete.
+- **Balancing.** The worker runs `INGESTION_MAX_CONCURRENCY` documents at once (default 2). At most one of them is a "heavy" document (estimated from size, page count and OCR need), and the rest run smallest first. When free memory drops below `INGESTION_MIN_FREE_MEMORY_MB`, or the CPU load is too high, it processes one document at a time.
+- **Failures.** A failing document is retried up to `INGESTION_MAX_ATTEMPTS` times with growing delays, and never stops the other documents. A document that crashes the worker each time is marked failed after its attempts are used up.
+- **Status.** `docker compose logs -f ingest-worker` shows the worker's log. If the admin page says "No ingestion worker is running", start it with `docker compose up -d ingest-worker`. Queued work waits safely until then.
+- **Sizing.** Each worker loads its own copy of the embedding model. Give it `INGEST_WORKER_CPUS` / `INGEST_WORKER_MEMORY` (default 2 CPUs and 3 GB). Raise `MAX_PDF_PAGES` (default 500) if you need larger PDFs; segments keep memory flat regardless.
 
 ### Monitoring and Redis
 

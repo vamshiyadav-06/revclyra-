@@ -124,9 +124,7 @@ def test_conversational_rag_service_flow():
         # Small talk skips retrieval, so it is never labelled verified (AUDIT_REPORT F-04).
         assert res["verification_status"] == "unverified" and res["grounding_score"] is None
         assert "SAP" in res["answer"]
-        assert len(res["follow_up_questions"]) == 3
-        for fq in res["follow_up_questions"]:
-            assert fq.endswith("?")
+        assert res["follow_up_questions"] == []  # suggestions are off by default (owner request, 2026-11-25)
     finally:
         db.close()
 

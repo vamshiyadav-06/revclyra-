@@ -1,5 +1,5 @@
 import re
-from typing import Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from backend.app.services import brim_scope
 
@@ -164,6 +164,8 @@ class SAPClassifier:
                 text,
                 re.IGNORECASE
             )
+            # "t code", "t-codes", "tcodes", "transaction codes": every spelling of the word itself.
+            or re.search(r"\bt[\s-]?codes?\b|\btransaction\s+codes?\b", text, re.IGNORECASE)
         )
 
         # Common SAP table names.
@@ -179,8 +181,13 @@ class SAPClassifier:
             for table in common_tables
         )
 
+        # BRIM subject matter named without the word SAP ("how does usage-based billing work", "what is dunning"):
+        # every way a question can be about BRIM counts.
+        has_brim_subject = bool(brim_scope.strong_brim_terms_in(text)) or cls._contains_term(text, "dunning")
+
         is_sap_query = (
-            has_sap_direct
+            has_brim_subject
+            or has_sap_direct
             or has_sap_keyword
             or has_sap_module
             or has_tcode_pattern
@@ -188,8 +195,8 @@ class SAPClassifier:
         )
 
         if is_sap_query:
-            # BRIM-only scope: another SAP area (MM, SD, FI, ABAP, ...) is answered only together with a BRIM term
-            # (an integration question); on its own it is declined like a non-SAP question.
+            # BRIM-only scope: another SAP area (MM, SD, FI, ABAP, ...) is answered from the BRIM angle; only an SAP
+            # area with no BRIM link (HR payroll, PP, QM, PM, EWM, ...) and no BRIM term is declined.
             if brim_scope.brim_scope_active() and brim_scope.is_outside_brim(text):
                 return False, NON_SAP_REFUSAL_RESPONSE
             return True, "sap_domain_verified"
@@ -206,6 +213,61 @@ class SAPClassifier:
 
         # Everything else without SAP context is rejected
         return False, NON_SAP_REFUSAL_RESPONSE
+
+    @classmethod
+    def classify_in_conversation(cls, query: str, chat_history: Optional[List[Dict[str, Any]]]) -> Tuple[bool, str]:
+        """
+        `classify`, plus the conversation for a follow-up ("explain me briefly", "give me an example", "and the
+        steps?"): such a message is judged together with the chat's last three questions and the last answer
+        the assistant actually gave (a refusal is not context). A new subject ("capital of France") is not a
+        follow-up and stays out of scope. The answer prompts also decline other subjects, as a second guard.
+        """
+        allowed, message = cls.classify(query)
+        if allowed or not chat_history or not looks_like_follow_up(query):
+            return allowed, message
+        if cls.is_conversational_or_greeting(query) and not asks_for_more(query):
+            return allowed, message  # "ok thanks", "nice": small talk, not a request about the topic
+        if not any(m.get("role") == "assistant" and not str(m.get("content") or "").startswith(NON_SAP_REFUSAL_RESPONSE[:40])
+                   for m in chat_history):
+            return allowed, message  # nothing in this chat was answered: there is no topic to continue
+        prior_questions = [str(m.get("content") or "") for m in chat_history if m.get("role") == "user"][-3:]
+        answers = [str(m.get("content") or "") for m in chat_history if m.get("role") == "assistant"]
+        last_answer = answers[-1] if answers else ""
+        context = [*prior_questions]
+        if last_answer and not last_answer.startswith(NON_SAP_REFUSAL_RESPONSE[:40]):
+            context.append(last_answer[:1500])
+        return cls.classify("\n".join([*context, query]))
+
+
+# A message that leans on the conversation instead of naming a subject: pronouns, "more", "explain", "briefly",
+# "in detail", "example", "steps", or an opening "and/so/ok ...".
+_FOLLOW_UP_WORDS = re.compile(
+    r"\b(it|its|this|that|these|those|them|they|above|previous|earlier|same|again|further|more|"
+    r"explain|elaborate|brief|briefly|simply|simpler|summari[sz]e|summary|clarify|meaning|"
+    r"continue|detail|details|detailed|example|examples|shorter|steps?)\b|^\s*(and|also|so|then|ok|okay)\b",
+    re.I,
+)
+
+
+# A request for more about the topic so far (as opposed to a bare "ok", "thanks" or "nice").
+_REQUEST_FOR_MORE = re.compile(
+    r"\b(explain|elaborate|brief|briefly|simply|simpler|summari[sz]e|summary|clarify|meaning|continue|more|"
+    r"detail|details|detailed|example|examples|steps?|shorter|again)\b",
+    re.I,
+)
+
+
+def asks_for_more(query: str) -> bool:
+    return _REQUEST_FOR_MORE.search(query or "") is not None
+
+
+def looks_like_follow_up(query: str) -> bool:
+    """A short message (at most 12 words) that leans on the conversation. Only such a message inherits the topic
+    of earlier questions; a new subject ("tell me a joke", "weather in Paris") does not."""
+    text = (query or "").strip()
+    if not text or len(text.split()) > 12:
+        return False
+    return _FOLLOW_UP_WORDS.search(text) is not None
 
 
 sap_classifier = SAPClassifier()

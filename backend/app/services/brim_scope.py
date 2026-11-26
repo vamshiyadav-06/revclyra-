@@ -3,7 +3,8 @@ SAP BRIM scope: one definition shared by the rule-based classifier, the web-sear
 
 The assistant answers SAP BRIM questions: Convergent Invoicing (CI), Convergent Charging (CC), Subscription Order
 Management (SOM), FI-CA, Revenue Accounting (RAR) as used with BRIM, subscription and usage-based billing. Other SAP
-areas (MM, SD, FI, ABAP, ...) are in scope only when the question is about how they work together with BRIM.
+areas (MM, SD, FI, ABAP, ...) are answered from the BRIM angle: how they take part in or connect to a BRIM process.
+Only SAP areas with no plausible BRIM link (HR payroll, PP, QM, PM, EWM, ...) and non-SAP subjects are declined.
 
 The LLM intent analysis decides by meaning (intent_analyzer). The term lists here are the rule-based fallback for when
 the model is unavailable, the web-search anchor, and the audit's evidence; they never override the analysis.
@@ -53,6 +54,25 @@ NON_BRIM_SAP_TERMS: Set[str] = {
 }
 
 
+# SAP areas with no plausible part in a BRIM process. Under the BRIM scope a question about another SAP area is
+# answered from the BRIM angle (MM purchase orders, SD orders feeding SOM, FI/GL postings from FI-CA, Business
+# Partner, ABAP enhancements, ...); only these are declined, and only when nothing else in the question ties it to
+# BRIM. The rule-based fallback uses this list; the LLM intent analysis decides by meaning.
+NO_BRIM_LINK_SAP_TERMS: Set[str] = {
+    "hcm", "hr", "payroll", "personnel administration", "time management", "recruiting", "successfactors",
+    "pp", "production order", "production planning", "mrp", "bill of materials", "bom", "routing", "work center",
+    "qm", "quality inspection", "inspection lot", "pm", "plant maintenance", "maintenance order",
+    "ewm", "warehouse task", "storage bin", "concur", "travel expense",
+}
+
+# SAP areas that commonly feed or receive BRIM data; a question naming one of them is never declined by the fallback.
+BRIM_LINKED_SAP_TERMS: Set[str] = {
+    "fi", "co", "fico", "sd", "mm", "general ledger", "accounts receivable", "business partner", "sales order",
+    "billing document", "purchase order", "profit center", "cost center", "tax", "pricing", "credit management",
+    "abap", "badi", "idoc", "odata", "fiori", "s/4hana", "s4hana", "crm", "hybris", "c4c", "btp",
+}
+
+
 def brim_scope_active() -> bool:
     """True when questions outside SAP BRIM are declined (SAP_ONLY_SCOPE on and BRIM_ONLY_SCOPE on)."""
     return bool(getattr(settings, "SAP_ONLY_SCOPE", True) and getattr(settings, "BRIM_ONLY_SCOPE", True))
@@ -94,8 +114,12 @@ def mentions_brim(text: str) -> bool:
 
 
 def is_outside_brim(text: str) -> bool:
-    """Rule-based fallback: the text names a non-BRIM SAP area and nothing that ties it to BRIM."""
-    return bool(non_brim_terms_in(text)) and not mentions_brim(text)
+    """Rule-based fallback: the text names an SAP area with no BRIM link (HR payroll, PP, QM, PM, EWM, ...) and
+    nothing that ties it to BRIM. Other SAP areas (MM, SD, FI, ABAP, ...) stay in scope: they are answered from the
+    BRIM angle."""
+    if not _hits(text, NO_BRIM_LINK_SAP_TERMS):
+        return False
+    return not mentions_brim(text) and not _hits(text, BRIM_LINKED_SAP_TERMS)
 
 
 def anchor_web_query(query: str) -> str:

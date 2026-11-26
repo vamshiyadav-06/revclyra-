@@ -72,8 +72,11 @@ class QueryRewriter:
         ]
         has_sap = any(t in q for t in sap_mentions)
 
+        from backend.app.services.sap_classifier import asks_for_more, looks_like_follow_up, sap_classifier
+
         for pat in greeting_patterns:
-            if re.search(pat, q, re.IGNORECASE) and not has_sap:
+            # "ok cool, give me some examples" is a request about the topic, not a greeting.
+            if re.search(pat, q, re.IGNORECASE) and not has_sap and not asks_for_more(q):
                 return False, "sentimental_or_greeting"
 
         # 2. Unrelated non-SAP queries (Never rewrite or force SAP into these!)
@@ -89,6 +92,13 @@ class QueryRewriter:
         for pat in unrelated_patterns:
             if re.search(pat, q, re.IGNORECASE) and not has_sap:
                 return False, "unrelated_standalone"
+
+        # 2b. A short request for more about an answered topic ("hoo nice explain me breefly", "give me some
+        # examples"): the same rule the scope gate uses, so the gate and the rewrite agree.
+        # Whole-term check (has_sap above is a substring test: "some" contains "som").
+        if (looks_like_follow_up(query) and asks_for_more(query) and not sap_classifier.classify(query)[0]
+                and sap_classifier.classify_in_conversation(query, chat_history)[0]):
+            return True, "request_for_more"
 
         # 3. Short contextual query triggers
         short_followup_triggers = [

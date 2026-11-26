@@ -1,5 +1,14 @@
 # Known issues
 
+## INGEST-001 - Ingestion queue: what is not verified yet (2026-11-26)
+
+- Not checked in a browser: the folder picker (`webkitdirectory`), drag and drop of folders (`webkitGetAsEntry`) and the new panel were tested with unit tests and static rendering only.
+- The `ingest-worker` container was not built or started. The cgroup memory probe has only run on Windows (it uses the Windows probe there).
+- Every background index refresh rebuilds the whole in-memory index in the API process (about 32k chunks on the test DB). During a long run that is one rebuild per `INGESTION_INDEX_REFRESH_SECONDS` at most. Queries are not blocked, but the CPU cost on a large corpus is unmeasured.
+- `INGESTION_YIELD_TO_CHAT` and the resource thresholds are defaults, not tuned values.
+- `backend/app/ingestion/ingest.py` (the CLI / `/admin/documents/ingest` path) does not use the queue and still writes `documents` rows without `source_path`. The disk scan repairs such rows when their file sits in a subfolder.
+- A changed file uploaded under an existing name becomes a second document with a suffixed name, as before. There is no "replace this document" flow.
+
 ## BRIM-001 - BRIM classification worker is per process
 
 * Severity: P3. Added 2026-11-24 (BRIM knowledge folders, checkpoint 2 review L3b).

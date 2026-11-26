@@ -37,6 +37,7 @@ from backend.app.api.organisations import router as organisations_router
 from backend.app.api.admin_organisations import router as admin_organisations_router
 
 from backend.app.logging_config import setup_logging
+from backend.app.ingestion.worker import ensure_embedded_worker, stop_embedded_worker
 
 setup_logging()
 logger = logging.getLogger("server")
@@ -67,9 +68,17 @@ async def lifespan(app: FastAPI):
         raise
     if settings.RETRIEVAL_CACHE_WARMUP:
         retrieval_service.schedule_warm_up(delay=0.0)
+    if settings.INGESTION_WORKER_MODE == "embedded":
+        # Resumes any queued or interrupted ingestion from its checkpoints (the queue is in the database).
+        try:
+            ensure_embedded_worker()
+        except Exception as exc:
+            logger.error("[INGESTION] Embedded ingestion worker not started (%s)", type(exc).__name__)
     logger.info("[SERVER] SAP BRIM AI backend ready to accept requests.")
     yield
     logger.info("[SERVER] Shutting down SAP BRIM AI backend.")
+    # Running ingestion tasks stop at their next page segment and return to the queue with their checkpoint.
+    await asyncio.to_thread(stop_embedded_worker, 10.0)
     # Let answers that are still generating finish and be saved before the process exits.
     still_running = await asyncio.to_thread(answer_bulkhead.drain, settings.SHUTDOWN_DRAIN_SECONDS)
     if still_running:

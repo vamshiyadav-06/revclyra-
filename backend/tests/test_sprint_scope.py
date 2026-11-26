@@ -55,4 +55,5 @@ def test_the_sprint_prompt_refuses_other_subjects_even_in_an_sap_conversation():
 
 
 def test_the_intent_analysis_treats_a_new_subject_as_not_sap():
-    assert "starts a new subject is NOT about SAP" in ia._SYSTEM and "When unsure" in ia._SYSTEM
+    assert "starts a new subject with no connection to SAP BRIM is NOT about SAP BRIM" in ia._SYSTEM
+    assert "When unsure" in ia._SYSTEM

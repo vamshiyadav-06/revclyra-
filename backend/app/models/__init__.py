@@ -25,6 +25,7 @@ from backend.app.models.organization import (
     OrgAnswerComment,
 )
 from backend.app.models.document_category import DocumentCategory, DocumentModuleMapping, DocumentTopicEvidence
+from backend.app.models.ingestion import IngestionJob, IngestionTask, IngestionStagedChunk, IngestionWorkerHeartbeat
 
 __all__ = [
     "User",
@@ -54,4 +55,8 @@ __all__ = [
     "DocumentCategory",
     "DocumentModuleMapping",
     "DocumentTopicEvidence",
+    "IngestionJob",
+    "IngestionTask",
+    "IngestionStagedChunk",
+    "IngestionWorkerHeartbeat",
 ]
