@@ -5,6 +5,53 @@
 > - Before schema work, ask the owner to stop that backend, or to set `AUTO_MIGRATE=false`.
 > - This happened with BRIM migration 0020 on 2026-11-24.
 
+## Ingestion queue for unlimited folder uploads (2026-11-26) - uncommitted, on `fix/restore-env-example`
+
+* **Owner request.** Upload any number of folders and documents. "Process all" runs a managed, balanced, resumable, fault-tolerant queue that survives restarts, the chatbot stays available, and there is a Pause / Resume button. The owner asked for a production-grade architecture and left the design to Claude. Design: DECISIONS 2026-11-26; files: CHANGELOG 2026-11-26.
+* **Schema:** migration `0021_ingestion_queue` (additive: 4 tables plus `documents.source_path`).
+  * Applied only to the throwaway `sap_brim_ci2_test`.
+  * The owner's :8000 backend was **not running** this session. It will apply 0021 to `sap_brim_dev` on its next start (`AUTO_MIGRATE` defaults to True). Tell the owner before they start it, or have them set `AUTO_MIGRATE=false` first.
+* **Goes live:**
+  * The backend in dev runs the worker inside the API (`INGESTION_WORKER_MODE=embedded`, the default). Production compose runs the new `ingest-worker` service; deploy it with `docker compose up -d --build`.
+  * The frontend needs a Vite reload or a rebuild.
+* **Verified:** see the changelog. Full backend suite: 1997 passed, 29 failed, 3 skipped, 7 deselected on `sap_brim_ci2_test` (final code, after the review fixes). None of the 29 is caused by this change. 28 fail identically with the original `retrieval_service.py` swapped back in: `test_identifier_lookup` 15, `test_rag_hot_path_loops` 3, `test_audit_auth` 3, `test_org_activation` 2, `test_rag_thin_evidence_policy` 2, and one each in `test_rag_pipeline_v2` (test_11), `test_grounded_contract_and_packing` and `test_sap_brim_quality_v2_dataset`. The 29th is `test_audit_migrations`, the known local permission problem. Most come from the dev `.env` (bge_m3 profile, rate limits) and the test DB contents.
+* **Code review:** an independent review found 7 defects (orphaned running tasks, job/enqueue races, writes without a lease check, and others); all are fixed with regression tests (changelog).
+* **Unverified / blockers:** no browser check (folder picker, drag and drop of folders, the new panel); containers not built or run; no load test; index rebuild CPU on a large corpus unmeasured; the resource-guard thresholds are untuned defaults (KNOWN_ISSUES INGEST-001).
+* **Test environment:** `sap_brim_dev_test` does not exist. Tests ran with `TEST_DATABASE_URL` pointing at `sap_brim_ci2_test`, built from `.env` by a scratch wrapper that prints no credentials. One leftover queued job created there by the old concurrency test was cancelled. There, `ingestion_staged_chunks.embedding` was altered to `vector(384)` and the UNIQUE (task_id, chunk_index) constraint was added by hand, because both were added to migration 0021 after it had been applied.
+* **Next steps:**
+  * check the admin page in a browser with a real nested folder (Chrome and Edge);
+  * build the production images and run `ingest-worker` on staging;
+  * measure index-refresh cost and tune `INGESTION_INDEX_REFRESH_SECONDS` / `INGESTION_MAX_CONCURRENCY`;
+  * consider moving `ingest.py` (CLI) onto the queue.
+
+## Follow-up suggestions removed (2026-11-25) - uncommitted, on `fix/restore-env-example`
+
+* Chat UI box removed; backend `FOLLOWUP_QUESTION_COUNT` defaults to 0 (no generation, no LLM call); the in-answer "targeted follow-up questions" prompt lines are removed. See the changelog.
+* Goes live on the :8000 backend's next start or reload. The frontend needs the Vite dev server to reload, or a rebuild for production.
+* Not checked in a browser.
+
+## Question scope: every SAP BRIM connection checked before declining (2026-11-25) - uncommitted, on `fix/restore-env-example`
+
+* **Owner request.** Answer every question connected to SAP BRIM, check every way a question could be BRIM, answer BRIM follow-ups in the chat, and reject only what has no connection.
+  * Owner's choice: standalone MM/SD/FI/ABAP questions are **answered from the BRIM angle**.
+  * See DECISIONS 2026-11-25 and the changelog.
+* **Files changed:**
+  * `intent_analyzer.py` (prompt and `parse_analysis`), `llm_service.py` (`BRIM_SCOPE_RULE`, also added to Sprint);
+  * `brim_scope.py` (`NO_BRIM_LINK_SAP_TERMS`, `BRIM_LINKED_SAP_TERMS`), `sap_classifier.py`;
+  * 3 test files; `.env.example` comment.
+* `.env`: `BRIM_ONLY_SCOPE` changed from False to True. With False, every SAP question was accepted and the answer prompts had no BRIM rule.
+* **Verified:**
+  * Scope-related test files: 157 passed. The 2 failures there need a database and failed the same way without it.
+  * Live intent model: 21/22, then 17/17 and 2/2 on edge cases.
+* **Full backend suite.** Run against throwaway `sap_brim_ci2_test` via `TEST_DATABASE_URL`, because `sap_brim_dev_test` does not exist: 1873 passed, 85 failed, 22 errors, 3 skipped.
+  * Rerun of the 107 failing tests with this change stashed and `BRIM_ONLY_SCOPE=False`: 106 fail the same way.
+  * The 107th, `test_conversation_memory::test_10_no_fabrication...`, passes alone but fails in a full-file run. The cause is an earlier test poisoning the shared session ("expected 384 dimensions, not 1024" on `messages.embedding`). It is order-dependent and does not touch any changed module.
+  * The pre-existing failures are environment/data issues, not this change: `sap_brim_ci2_test` is in a different state than in this morning's 1949-pass CI reproduction (embedding dimension, knowledge-classification, identifier lookup, and similar).
+* **Not verified.** The answers themselves were not checked in the browser or with the full answer pipeline; only the scope decision was checked live.
+* **Goes live** on the :8000 backend's next start or reload. No migration.
+* Test-run leftover `knowledge_base/documents/deletion_test_doc.txt` was removed.
+* Unresolved: the suite hangs in `test_capacity_and_resilience.py::test_a_hung_dependency...` when the `_test` database does not exist. `pytest-timeout` is not installed.
+
 ## Chat failed-answer box removed; `.env.example` restored for CI (2026-11-25) - branch `fix/restore-env-example` (pushed to `target`; PR to `main`)
 
 * Branch `fix/restore-env-example` was created from `target/main` (`c8efa17`, which includes merged PR #1). The owner approved the commit, push and PR.
@@ -70,7 +117,7 @@ So the only uncommitted code is this fix. The older `redesign.patch` and `brim-k
 **Owner's dev backend:** the `rag_inspect.py` change goes live on :8000's next start or reload. There is no migration.
 
 **Knowledge-base PDFs.** The owner deleted them on purpose (confirmed 2026-11-25).
-- `knowledge_base/documents/` is empty on disk, but the 61 PDFs are still tracked in git.
+- `knowledge_base/documents/` is no longer tracked in git (2026-11-26, owner decision): only `.gitkeep` is committed and `.gitignore` ignores everything else in it. The 61 PDFs remain in the git history.
 - The deletions were left out of the PR commit. Whether to remove them from the repository is the owner's call.
 
 ## BRIM knowledge folders, Phase 1 (2026-11-24) — committed by the owner in `ff06325` (2026-11-25)

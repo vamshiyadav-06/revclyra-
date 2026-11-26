@@ -22,11 +22,11 @@ frontend/playwright-report/
 *.db.bak
 backend/sap_assistant.db
 
-# Knowledge base documents
-# The 61 PDFs already tracked stay tracked until the owner approves moving them to private storage
-# (SECURITY_DEPLOYMENT_CHECKLIST.md, "Knowledge-base documents"). New PDFs are NOT committed by accident;
-# use `git add -f` only for documents you are licensed to redistribute.
-knowledge_base/documents/*.pdf
+# Knowledge base documents are never committed (owner decision 2026-11-26): only the empty folder is kept
+# (.gitkeep). Everything uploaded through the admin portal, including nested folders and every file type,
+# stays on the server's knowledge_base volume.
+knowledge_base/documents/*
+!knowledge_base/documents/.gitkeep
 
 # Cloned GitHub repository snapshots (>500MB)
 backend/data/github_snapshots/

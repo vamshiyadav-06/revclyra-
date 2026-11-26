@@ -1,15 +1,19 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Integer, DateTime, Boolean, Text, text
+from sqlalchemy import Column, String, Integer, DateTime, Boolean, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import relationship
 from backend.app.database import Base
 
 class Document(Base):
     __tablename__ = "documents"
+    __table_args__ = (UniqueConstraint("source_path", name="uq_documents_source_path"),)
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     filename = Column(String(255), unique=True, index=True, nullable=False)
+    # Path of the source file relative to DOCUMENTS_DIR (POSIX separators; keeps uploaded folder structure).
+    # NULL for documents registered before migration 0021: their file is DOCUMENTS_DIR/filename.
+    source_path = Column(String(1024), nullable=True)
     title = Column(String(255), nullable=False)
     file_hash = Column(String(64), index=True, nullable=False)
     version = Column(String(50), default="1.0", nullable=False)

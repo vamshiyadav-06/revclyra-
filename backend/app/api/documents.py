@@ -3,7 +3,7 @@ import logging
 import asyncio
 from typing import List, Optional, Dict, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Query, Header, Body
+from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Form, Query, Header, Body
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -17,8 +17,9 @@ from backend.app.security.access import normalize_groups
 from backend.app.security.auth import oauth2_scheme, get_optional_current_user, admin_key_matches
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.document_processing_service import document_processing_service
-from backend.app.services.document_processing_service import validate_upload_signature
+from backend.app.services.document_processing_service import validate_upload_signature, allowed_upload_extensions
 from backend.app.security.uploads import UploadLimitError, spool_limited_upload
+from backend.app.ingestion.paths import folder_of
 from backend.app.services import audit_log
 
 logger = logging.getLogger(__name__)
@@ -118,6 +119,8 @@ async def stream_processing_progress(
         # lock-taking calls off the event loop, including disconnect cleanup.
         loop = asyncio.get_running_loop()
         q = await asyncio.to_thread(document_processing_service.subscribe, loop)
+        # Progress comes from the queue tables (the worker may be another process); one poller feeds all streams.
+        await asyncio.to_thread(document_processing_service.ensure_progress_stream)
         try:
             # Send immediate state on connect
             init_state = await asyncio.to_thread(document_processing_service.get_progress_status)
@@ -146,22 +149,40 @@ async def stream_processing_progress(
 
 
 
-@router.post("/upload", summary="Upload multiple documents through file picker", status_code=status.HTTP_201_CREATED)
+@router.get("/upload-config", summary="Limits the browser uses to split large folder uploads into batches")
+def get_upload_config(auth: Any = Depends(authenticate_document_operator)):
+    return {
+        "max_file_bytes": settings.MAX_UPLOAD_BYTES,
+        "max_request_bytes": settings.MAX_TOTAL_UPLOAD_BYTES,
+        "max_files_per_request": settings.UPLOAD_MAX_FILES_PER_REQUEST,
+        "allowed_extensions": sorted(allowed_upload_extensions()),
+        "worker_mode": settings.INGESTION_WORKER_MODE,
+    }
+
+
+@router.post("/upload", summary="Upload documents and folders (one batch of a larger upload)", status_code=status.HTTP_201_CREATED)
 async def upload_documents(
     request: Request,
     files: List[UploadFile] = File(...),
+    relative_paths: Optional[List[str]] = Form(None, description="Folder path of each file, in the same order"),
     db: Session = Depends(get_db),
     auth: Any = Depends(authenticate_document_operator),
 ):
     if not files:
         raise HTTPException(status_code=400, detail="No files provided.")
+    if len(files) > settings.UPLOAD_MAX_FILES_PER_REQUEST:
+        raise HTTPException(status_code=413, detail="UPLOAD_TOO_MANY_FILES")
 
     registered = []
+    duplicates = []
     errors = []
     total_uploaded_bytes = 0
 
-    for file in files:
+    for index, file in enumerate(files):
         spool = None
+        relative_path = None
+        if relative_paths and index < len(relative_paths):
+            relative_path = relative_paths[index] or None
         try:
             spool, file_size, signature_prefix = await spool_limited_upload(
                 file,
@@ -175,10 +196,19 @@ async def upload_documents(
                 filename=file.filename,
                 file_bytes=spool,
                 db=db,
+                relative_path=relative_path,
             )
+            if doc_info.get("result") in ("duplicate", "requeued"):
+                duplicates.append({"filename": file.filename, "relative_path": relative_path,
+                                   "existing_id": doc_info.get("id"), "existing_filename": doc_info.get("filename"),
+                                   "requeued": doc_info.get("result") == "requeued"})
+                audit_log.record("document_upload", "duplicate", request=request, principal=auth,
+                                 target=doc_info.get("id"), details={"size_bytes": file_size})
+                continue
             registered.append(doc_info)
             audit_log.record("document_upload", request=request, principal=auth, target=doc_info.get("id"),
-                             details={"filename": doc_info.get("filename"), "size_bytes": file_size})
+                             details={"filename": doc_info.get("filename"), "folder": doc_info.get("folder"),
+                                      "size_bytes": file_size})
         except (UploadLimitError, ValueError) as e:
             logger.warning("Document upload rejected (%s)", type(e).__name__)
             errors.append({"filename": file.filename, "error": "UPLOAD_REJECTED"})
@@ -195,9 +225,11 @@ async def upload_documents(
             await file.close()
 
     return {
-        "status": "success" if registered else "error",
+        "status": "success" if registered or duplicates else "error",
         "registered_count": len(registered),
+        "duplicate_count": len(duplicates),
         "documents": registered,
+        "duplicates": duplicates,
         "errors": errors,
     }
 
@@ -210,10 +242,47 @@ def process_all_documents(
 ):
     force = req.force if req else False
     doc_ids = req.document_ids if req else None
-    result = document_processing_service.start_processing(document_ids=doc_ids, force=force)
+    try:
+        result = document_processing_service.start_processing(document_ids=doc_ids, force=force, created_by=auth)
+    except Exception as e:
+        logger.error("Could not queue document processing (%s)", type(e).__name__, exc_info=True)
+        raise HTTPException(status_code=500, detail="DOCUMENT_PROCESSING_FAILED")
     audit_log.record("document_process", request=request, principal=auth, target="all",
-                     details={"force": force, "document_ids": doc_ids, "status": result.get("status")})
+                     details={"force": force, "document_ids": doc_ids, "status": result.get("status"),
+                              "job_id": result.get("job_id"), "queued": result.get("queued")})
     return result
+
+
+def _queue_control(action: str, request: Request, auth: Any) -> Dict[str, Any]:
+    operations = {
+        "pause": document_processing_service.pause_processing,
+        "resume": document_processing_service.resume_processing,
+        "cancel": document_processing_service.cancel_processing,
+    }
+    try:
+        result = operations[action]()
+    except Exception as e:
+        logger.error("Ingestion %s failed (%s)", action, type(e).__name__, exc_info=True)
+        raise HTTPException(status_code=500, detail="DOCUMENT_PROCESSING_CONTROL_FAILED")
+    audit_log.record(f"document_process_{action}", request=request, principal=auth,
+                     target=(result.get("progress") or {}).get("job_id") or "none",
+                     details={"status": result.get("status")})
+    return result
+
+
+@router.post("/processing/pause", summary="Pause the ingestion queue; running documents stop at a checkpoint")
+def pause_processing(request: Request, auth: Any = Depends(authenticate_document_operator)):
+    return _queue_control("pause", request, auth)
+
+
+@router.post("/processing/resume", summary="Resume a paused ingestion queue from its checkpoints")
+def resume_processing(request: Request, auth: Any = Depends(authenticate_document_operator)):
+    return _queue_control("resume", request, auth)
+
+
+@router.post("/processing/cancel", summary="Cancel the ingestion job; unfinished documents keep their previous state")
+def cancel_processing(request: Request, auth: Any = Depends(authenticate_document_operator)):
+    return _queue_control("cancel", request, auth)
 
 
 @router.post("/{document_id}/process", summary="Process or retry an individual document")
@@ -229,7 +298,7 @@ def process_individual_document(
         raise HTTPException(status_code=404, detail=f"Document '{document_id}' not found.")
 
     force = req.force if req else True
-    result = document_processing_service.start_processing(document_ids=[document_id], force=force)
+    result = document_processing_service.start_processing(document_ids=[document_id], force=force, created_by=auth)
     audit_log.record("document_process", request=request, principal=auth, target=document_id,
                      details={"force": force, "status": result.get("status")})
     return result
@@ -269,6 +338,7 @@ def get_document_details(
         "id": str(doc.id),
         "filename": doc.filename,
         "title": doc.title,
+        "folder": folder_of(doc),
         "file_type": doc.file_type,
         "file_size_bytes": doc.file_size_bytes,
         "file_hash": doc.file_hash,

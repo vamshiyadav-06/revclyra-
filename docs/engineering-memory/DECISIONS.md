@@ -1,5 +1,67 @@
 # Engineering decisions
 
+## 2026-11-26 — Document ingestion runs through a persistent PostgreSQL queue
+
+Context: the owner asked for Super Admin uploads of any number of folders and documents, with "Process all documents" running a managed queue. It needs workload balancing, page segmentation of large documents, controlled concurrency, retries, live progress, checkpoint resume, duplicate detection, fault isolation and a queue that survives restarts. The chatbot must stay available throughout, and the owner asked for Pause/Resume. They asked for a "production-grade, scalable architecture" and left the how to Claude.
+
+Decision:
+- **Queue in PostgreSQL, not Redis or Celery.** Migration `0021_ingestion_queue` adds `ingestion_jobs`, `ingestion_tasks`, `ingestion_staged_chunks`, `ingestion_workers` and `documents.source_path` (additive only).
+  - Workers claim tasks with `FOR UPDATE SKIP LOCKED` and hold a renewable lease (`INGESTION_LEASE_SECONDS`). An expired lease is taken over, and after `max_attempts` takeovers the task fails with `WORKER_LOST`.
+  - A partial unique index allows one open task per document.
+  - Reason: the queue state lives next to the data it changes, so there is no new service, no dual-write problem, and multiple workers scale horizontally. Redis exists in production but holds only rate limits.
+- **Ownership.** Every executor write commits only after `lock_owned` (row lock, owner check and lease extension in the same transaction). A background lease keeper renews the lease during long steps. Job-level operations lock the job row. Shutdown returns held tasks without using an attempt, and tasks orphaned in cancelled or paused jobs are reaped when the next task is claimed.
+- **Worker placement.** `INGESTION_WORKER_MODE`:
+  - `embedded` (the development default; started in the API lifespan);
+  - `external` (production: the `ingest-worker` compose service, `python -m backend.app.ingestion.worker`; the API only enqueues);
+  - `off` (tests).
+- **Segments and checkpoints.** PDFs are read `INGESTION_SEGMENT_PAGES` pages at a time from the file (`extract_pdf_pages`), and each segment's chunks are committed together with the task checkpoint. Other formats are one segment. Chunking, metadata, embeddings and the count verification are unchanged from the old pipeline.
+- **Staging and atomic promotion.** Chunks go to `ingestion_staged_chunks`, which retrieval never reads. In one transaction, promotion deletes the document's old chunks, inserts the staged ones (`INSERT ... SELECT`), adds candidate-profile vectors (computed beforehand) and verifies the count. Effect: no half-indexed document is ever searchable, and a re-processed document stays answerable in its old version until the new one is ready.
+- **Final failure keeps the old semantics:** the document's chunks are removed, `status=failed`, `error_message=DOCUMENT_PROCESSING_FAILED`. `ingestion_tasks.error_code` holds a generic code (`NO_READABLE_TEXT`, `FILE_MISSING`, `EXTRACTION_FAILED`, `PAGE_LIMIT_EXCEEDED`, `PROCESSING_ERROR`, `OUT_OF_MEMORY`, `WORKER_LOST`, `DOCUMENT_DELETED`). Permanent errors fail at once; others are retried with exponential backoff (`INGESTION_RETRY_BASE_SECONDS` x 2^n).
+- **Balancing.** There are `INGESTION_MAX_CONCURRENCY` slots per worker. One heavy slot runs the oldest task whose estimated cost (size, pages, OCR) is at least `INGESTION_HEAVY_TASK_COST`; the other slots run light tasks cheapest first. Embedding calls are serialised per process.
+  - Resource guard: below `INGESTION_MIN_FREE_MEMORY_MB` (cgroup, `/proc/meminfo` or Windows) or above `INGESTION_MAX_CPU_LOAD` per core, only slot 0 continues, so progress never stops.
+  - In embedded mode, segments wait up to `INGESTION_YIELD_MAX_SECONDS` while chat answers are running.
+- **Chat availability.** The retrieval cache rebuilds without blocking queries:
+  - the index is built outside `_cache_lock` behind a single-flight `_build_lock`;
+  - the corpus signature is (chunk count, max `insertion_order`), so out-of-process replacements are detected;
+  - a signature change serves the current index and schedules a background rebuild (`schedule_index_refresh`, at most every `INGESTION_INDEX_REFRESH_SECONDS`);
+  - `invalidate_cache()` (deletion, access groups, tier) still drops the index at once, and a rebuild that started before an invalidation is not installed (generation counter).
+- **Pause / Resume / Cancel** are job states. Pause stops new claims, and running tasks stop at their next segment boundary and return to the queue with their checkpoint, without using an attempt. Cancel discards staged chunks, and each document returns to its pre-run status.
+- **Uploads.** The browser walks folders, keeps relative paths and sends batches of up to `UPLOAD_MAX_FILES_PER_REQUEST` files / `MAX_TOTAL_UPLOAD_BYTES` (from `GET /documents/upload-config`).
+  - The server sanitises the folder (`safe_relative_folder`), writes via a `.part` file and `os.replace`, and stores `source_path`.
+  - Exact-content duplicates (SHA-256) are reported and not stored. A failed duplicate is set back to pending.
+  - The disk scan registers nested files with their relative path, skips content duplicates, and repairs pre-0021 rows whose file sits in a subfolder.
+
+Consequences:
+- `start_processing` returns `started` / `extended` / `resumed` / `already_running`, with `job_id` and `queued`. Process All while a job is running adds new documents to it.
+- `_execute_pipeline` (scripts and tests) now runs the same queue inline in a dedicated job.
+- The in-memory `_process_worker` is gone.
+- New documents appear in chat up to the refresh interval plus rebuild time after they complete (in external mode, after the 30 s cache validation interval).
+- Rollback: revert the code; the migration's downgrade drops the new tables and the column. Documents registered in subfolders would then be unreadable by the old pipeline.
+
+## 2026-11-25 — Question scope: SAP BRIM, checked every way before declining
+
+Context: the owner asked that every question connected to SAP BRIM be answered, that every way a question could be BRIM be checked first, and that only a question with no SAP BRIM connection be rejected. A question that continues the chat's BRIM topic must also be answered. Asked about standalone SAP questions (MM, SD, FI, ABAP), the owner chose **answer them from the BRIM angle**.
+
+Decision:
+- The intent analysis (`intent_analyzer._SYSTEM`) runs four checks before judging scope:
+  1. BRIM itself, including generic billing, invoicing, charging, dunning and subscription questions without the word SAP;
+  2. a continuation of the chat's BRIM topic;
+  3. a connected SAP area (MM, SD, FI/CO, GL, Business Partner, ABAP, Basis, Fiori, BTP, "what is SAP"), which becomes `brim_integration`;
+  4. the BRIM profession (learning, certification, careers, projects).
+- Ambiguous BRIM-or-other-SAP wording takes the BRIM reading; the model does not ask.
+- `other_sap` (declined) means an SAP area with no BRIM link: HR payroll, SuccessFactors recruiting, PP, QM, PM, EWM.
+- `parse_analysis`: scope `brim` or `brim_integration` sets `about_sap` true even when the model chose category `general`. In the live baseline the model filed MM/SD questions under `general`. Small talk still wins.
+- Answer prompts (`BRIM_SCOPE_RULE`, now also appended to `SPRINT_SYSTEM_PROMPT`):
+  - answer a connected SAP area briefly, then explain how it connects to BRIM;
+  - decline only areas with no BRIM link.
+- Rule-based fallback (model unavailable):
+  - `brim_scope.is_outside_brim` declines only `NO_BRIM_LINK_SAP_TERMS`, and only when the question has no BRIM term and no `BRIM_LINKED_SAP_TERMS` term;
+  - `sap_classifier` accepts strong BRIM terms and "dunning" without the word SAP.
+- `NON_BRIM_SAP_TERMS` is unchanged; the knowledge-base audit still uses it.
+- `.env`: `BRIM_ONLY_SCOPE` False → True. With False, every SAP question was accepted and the answer prompts had no BRIM rule.
+
+Consequence: more questions are answered (and billed). MM/SD/FI/ABAP answers are framed for BRIM. Rollback: set `BRIM_ONLY_SCOPE=False` (SAP-wide), or revert the prompt and fallback changes.
+
 ## 2026-11-24 — BRIM knowledge folders: filing is content-first, asynchronous and never in the request path
 
 Context: the owner asked for eight BRIM folders that fill themselves from uploaded documents, with stored data and coverage per folder. The owner's Phase 1 conditions (spec §10):

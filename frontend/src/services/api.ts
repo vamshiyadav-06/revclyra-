@@ -772,15 +772,35 @@ export const apiGetDocumentDetails = async (documentId: string): Promise<any> =>
   return resp.json();
 };
 
-export const apiUploadDocuments = async (files: File[]): Promise<{
+export interface UploadBatchResult {
   status: string;
   registered_count: number;
+  duplicate_count?: number;
   documents: any[];
+  duplicates?: { filename: string; relative_path?: string | null; existing_id: string; existing_filename: string; requeued: boolean }[];
   errors: any[];
-}> => {
+}
+
+export interface UploadConfig {
+  max_file_bytes: number;
+  max_request_bytes: number;
+  max_files_per_request: number;
+  allowed_extensions: string[];
+  worker_mode: string;
+}
+
+export const apiGetUploadConfig = async (): Promise<UploadConfig> => {
+  const resp = await authFetch(`${API_BASE_URL}/documents/upload-config`, { headers: { ...authHeaders() } });
+  if (!resp.ok) throw new Error('Failed to load upload limits');
+  return resp.json();
+};
+
+/** One upload request. relativePaths[i] is the folder path of files[i] (e.g. "Billing/SOM/guide.pdf"). */
+export const apiUploadDocuments = async (files: File[], relativePaths?: string[]): Promise<UploadBatchResult> => {
   const formData = new FormData();
-  files.forEach((file) => {
+  files.forEach((file, index) => {
     formData.append('files', file);
+    if (relativePaths) formData.append('relative_paths', relativePaths[index] || '');
   });
 
   const resp = await authFetch(`${API_BASE_URL}/documents/upload`, {
@@ -812,6 +832,22 @@ export const apiProcessAllDocuments = async (force: boolean = false): Promise<{
   }
   return resp.json();
 };
+
+const queueControl = async (action: 'pause' | 'resume' | 'cancel'): Promise<{ status: string; progress: ProcessingProgress }> => {
+  const resp = await authFetch(`${API_BASE_URL}/documents/processing/${action}`, {
+    method: 'POST',
+    headers: { ...authHeaders() },
+  });
+  if (!resp.ok) {
+    const errorData = await resp.json().catch(() => ({}));
+    throw new Error(errorData.detail || `Failed to ${action} document processing`);
+  }
+  return resp.json();
+};
+
+export const apiPauseProcessing = () => queueControl('pause');
+export const apiResumeProcessing = () => queueControl('resume');
+export const apiCancelProcessing = () => queueControl('cancel');
 
 export const apiProcessIndividualDocument = async (
   documentId: string,

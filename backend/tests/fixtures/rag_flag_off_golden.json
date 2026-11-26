@@ -3,11 +3,7 @@
     "answer": "Convergent Invoicing transfers invoicing documents to FI-CA. The posting area defines the account determination used when invoicing documents are posted. Configure the posting area in Customizing before running invoicing for the first time.",
     "citation_chunk_ids": [],
     "external_search_used": false,
-    "follow_up_questions": [
-      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
-      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
-      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
-    ],
+    "follow_up_questions": [],
     "grounding_score": 0.0,
     "route": "COMPLEX_SAP",
     "source_type": "insufficient",
@@ -20,11 +16,7 @@
       "chunk-off-2"
     ],
     "external_search_used": false,
-    "follow_up_questions": [
-      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
-      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
-      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
-    ],
+    "follow_up_questions": [],
     "grounding_score": 0.2,
     "route": "COMPLEX_SAP",
     "source_type": "knowledge_base",
@@ -37,11 +29,7 @@
       "chunk-ci-2"
     ],
     "external_search_used": false,
-    "follow_up_questions": [
-      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
-      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
-      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
-    ],
+    "follow_up_questions": [],
     "grounding_score": 0.94,
     "route": "SIMPLE_SAP",
     "source_type": "knowledge_base",
@@ -51,11 +39,7 @@
     "answer": "FI-CA stands for Contract Accounts Receivable and Payable. In SAP BRIM, it supports high-volume receivables and payables processing, including payments, clearing, and dunning.",
     "citation_chunk_ids": [],
     "external_search_used": false,
-    "follow_up_questions": [
-      "Can you explain the end-to-end SAP BRIM billing and invoicing process flow?",
-      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
-      "What is the difference between online charging and offline rating in SAP CC?"
-    ],
+    "follow_up_questions": [],
     "grounding_score": null,
     "route": "SIMPLE_SAP",
     "source_type": "direct_llm",
@@ -68,11 +52,7 @@
       "chunk-ci-2"
     ],
     "external_search_used": false,
-    "follow_up_questions": [
-      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
-      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
-      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
-    ],
+    "follow_up_questions": [],
     "grounding_score": 0.94,
     "route": "COMPLEX_SAP",
     "source_type": "knowledge_base",
@@ -85,11 +65,7 @@
       "chunk-ci-2"
     ],
     "external_search_used": false,
-    "follow_up_questions": [
-      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
-      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
-      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
-    ],
+    "follow_up_questions": [],
     "grounding_score": 0.94,
     "route": "COMPLEX_SAP",
     "source_type": "knowledge_base",
@@ -102,11 +78,7 @@
       "chunk-ci-2"
     ],
     "external_search_used": false,
-    "follow_up_questions": [
-      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
-      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
-      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
-    ],
+    "follow_up_questions": [],
     "grounding_score": 0.94,
     "route": "COMPLEX_SAP",
     "source_type": "knowledge_base",
@@ -119,11 +91,7 @@
       "chunk-ci-2"
     ],
     "external_search_used": false,
-    "follow_up_questions": [
-      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
-      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
-      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
-    ],
+    "follow_up_questions": [],
     "grounding_score": 0.36,
     "route": "COMPLEX_SAP",
     "source_type": "knowledge_base",
@@ -136,11 +104,7 @@
       "chunk-ci-2"
     ],
     "external_search_used": false,
-    "follow_up_questions": [
-      "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",
-      "How does Convergent Invoicing post billing and invoice documents to FI-CA?",
-      "Which standard monitor or transaction is used to investigate failed billing orders in CI?"
-    ],
+    "follow_up_questions": [],
     "grounding_score": 0.94,
     "route": "COMPLEX_SAP",
     "source_type": "knowledge_base",

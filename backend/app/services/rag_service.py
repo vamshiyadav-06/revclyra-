@@ -175,8 +175,8 @@ class RAGService:
        - If verification fails, re-prompts LLM to strip unverified technical instructions.
        - Re-verifies revised answer.
        - If still failing, returns a supported partial answer or explicit abstention.
-    9. Recommended Follow-Up Questions (FOLLOWUP_QUESTION_COUNT = 3):
-       - Generates exactly 3 relevant, clickable follow-up questions.
+    9. Recommended Follow-Up Questions (FOLLOWUP_QUESTION_COUNT, default 0 = off since 2026-11-25):
+       - When switched on, generates that many relevant follow-up questions; the chat UI no longer shows them.
     10. Progressive Streaming & Safe Delivery:
        - Yields real progress stages.
        - Buffers candidate output until verification passes before delivering tokens.
@@ -1955,6 +1955,10 @@ class RAGService:
         if not has_attachments and (analysis is None or declined_by_analysis):
             # With an analysis the LLM already judged the topic: a non-SAP question is declined, anything else passes.
             is_sap, refusal_msg = (False, self._decline_message(analysis)) if declined_by_analysis else sap_classifier.classify(target_check_query)
+            if not is_sap and not declined_by_analysis:
+                # Rule-based fallback (no analysis): a follow-up inherits the topic of the chat's questions and of
+                # the last answer actually given ("what are t-codes?" -> "nice, explain me briefly").
+                is_sap, refusal_msg = sap_classifier.classify_in_conversation(query.strip(), chat_history)
             if not is_sap:
                 logger.info("Query rejected by SAP classifier (route=%s)", selected_route.value)
                 return {

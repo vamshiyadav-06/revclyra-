@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  User, Copy, Check, Eye, Sparkles, ArrowRight, FileText, Share, Pencil,
+  User, Copy, Check, Eye, FileText, Share, Pencil,
   ThumbsUp, ThumbsDown, Volume2, Square, RefreshCw, Building2, CheckCircle2, Loader2, Info,
 } from 'lucide-react';
 import type { Message, MessageFeedback } from '../../types';
@@ -22,7 +22,6 @@ interface ChatMessageProps {
   message: Message;
   isStreaming?: boolean;
   streamingStage?: string | null;
-  onSelectFollowUp?: (question: string) => void;
   /** Present only for prompts that can be rewritten; called with the new prompt text. */
   onEdit?: (newText: string) => void;
   /** True while an answer is streaming, so a second request cannot start. */
@@ -82,7 +81,6 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   message,
   isStreaming = false,
   streamingStage = null,
-  onSelectFollowUp,
   onEdit,
   editDisabled = false,
   onRegenerate,
@@ -563,27 +561,6 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               </div>
             )}
 
-            {/* Recommended Follow-up Questions (Exactly 3) */}
-            {!isStreaming && !isDeclinedAnswer(message.source_type) && message.follow_up_questions && message.follow_up_questions.length > 0 && (
-              <div className="mt-5 pt-3.5 border-t border-slate-200 dark:border-[#181824]">
-                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-orange-500 dark:text-orange-400" />
-                  <span>Recommended follow-up questions</span>
-                </div>
-                <div className="flex flex-col sm:flex-row flex-wrap gap-2">
-                  {message.follow_up_questions.map((fq, idx) => (
-                    <button
-                      key={idx}
-                      onClick={() => onSelectFollowUp?.(fq)}
-                      className="text-left text-xs px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-[#0b0b12] hover:bg-orange-50/70 dark:hover:bg-[#141420] text-slate-800 dark:text-slate-200 hover:text-orange-600 dark:hover:text-orange-400 border border-slate-200 dark:border-[#1e1e2c] hover:border-orange-300 dark:hover:border-orange-500/40 transition-all cursor-pointer shadow-xs group flex items-center justify-between gap-2.5"
-                    >
-                      <span>{fq}</span>
-                      <ArrowRight className="w-3 h-3 text-slate-400 dark:text-slate-500 group-hover:text-orange-500 dark:group-hover:text-orange-400 group-hover:translate-x-0.5 transition-all shrink-0" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
           </div>
         </div>

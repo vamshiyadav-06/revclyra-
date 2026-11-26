@@ -1,29 +1,34 @@
 import io
 import os
 import re
-import json
 import uuid
+import hashlib
 import logging
 import threading
 import asyncio
+import time
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Optional, Set
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, desc
+from sqlalchemy import or_, desc, func
 
 from backend.app.config import settings
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.database import SessionLocal
 from backend.app.models.document import Document
 from backend.app.models.chunk import DocumentChunk
-from backend.app.services.embedding_storage import build_active_profile_rows
+from backend.app.models.ingestion import IngestionTask, TASK_OPEN_STATES
 from backend.app.services.document_service import document_service
 from backend.app.services.corpus_service import corpus_service
-from backend.app.services.embedding_service import embedding_service
+from backend.app.services.embedding_service import embedding_service  # noqa: F401  (tests patch it here)
 from backend.app.services.retrieval_service import retrieval_service
-from backend.app.services.document_extractor import extract_document
+from backend.app.ingestion import task_queue
+from backend.app.ingestion.paths import (
+    document_file_path, documents_root, folder_of, resolve_inside_root, safe_relative_folder,
+)
 
 logger = logging.getLogger("document_processing")
 
@@ -32,6 +37,13 @@ SUPPORTED_EXTENSIONS = {
     ".txt", ".md", ".markdown", ".csv", ".log", ".tsv"
 }
 EXTENDED_UPLOAD_EXTENSIONS = {".json", ".xml", ".sql", ".yaml", ".yml"}
+
+# The admin page polls the listing every few seconds while processing; walking a large knowledge-base folder
+# that often is wasted work, so the listing syncs the disk at most this often (Process all always syncs).
+DISK_SYNC_MIN_INTERVAL_SECONDS = 30.0
+LISTING_SYNC_LIMIT = 200
+SNAPSHOT_TTL_SECONDS = 1.0
+STREAM_POLL_SECONDS = 1.0
 
 
 def allowed_upload_extensions() -> Set[str]:
@@ -79,15 +91,36 @@ def queue_brim_classification(document_id: str) -> None:
         logger.warning("document_ref=%s BRIM classification not queued (%s)", str(document_id)[:8], type(err).__name__)
 
 
+def _principal_label(principal: Any) -> Optional[str]:
+    if principal is None:
+        return None
+    if isinstance(principal, str):
+        return principal[:64]
+    return str(getattr(principal, "id", "") or "")[:64] or None
+
+
 class DocumentProcessingService:
+    """Admin document management: registration, listing, deletion and the ingestion queue's front door.
+
+    Processing itself runs in the persistent queue (backend/app/ingestion): this service enqueues work, starts the
+    embedded worker when configured, and turns the queue's database state into the live progress snapshot that the
+    admin page reads over GET /processing-status and the SSE stream.
+    """
+
     def __init__(self):
         self._lock = threading.Lock()
-        self._is_processing = False
         self._listeners: Dict[asyncio.Queue, asyncio.AbstractEventLoop] = {}
+        self._snapshot_at = 0.0
+        self._snapshot_lock = threading.Lock()
+        self._poller: Optional[threading.Thread] = None
+        self._last_disk_sync = 0.0
+        self._skipped_duplicate_paths: Set[str] = set()
 
-        # Live Progress State
+        # Live Progress State (last snapshot; also the fallback when the database cannot be read)
         self._progress_state: Dict[str, Any] = {
             "is_processing": False,
+            "is_paused": False,
+            "job_status": "idle",
             "total_selected": 0,
             "completed_count": 0,
             "processing_count": 0,
@@ -104,6 +137,8 @@ class DocumentProcessingService:
             "per_document_status": {},
             "recent_logs": [],
         }
+
+    # ------------------------------------------------------------------ live progress fan-out
 
     def subscribe(self, loop: Optional[asyncio.AbstractEventLoop] = None) -> asyncio.Queue:
         loop = loop or asyncio.get_running_loop()
@@ -149,75 +184,151 @@ class DocumentProcessingService:
                 # The client loop has closed; remove that stale listener.
                 self.unsubscribe(q)
 
+    def ensure_progress_stream(self) -> None:
+        """One thread per process turns queue state into SSE events while anyone is listening.
+        The queue may be worked by another process, so the database is the only source of progress."""
+        with self._lock:
+            if self._poller is not None and self._poller.is_alive():
+                return
+            self._poller = threading.Thread(target=self._poll_progress, daemon=True, name="IngestionProgressPoller")
+            self._poller.start()
+
+    def _poll_progress(self) -> None:
+        last_sent = None
+        while True:
+            with self._lock:
+                if not self._listeners:
+                    self._poller = None
+                    return
+            snapshot = self._load_snapshot()
+            if snapshot is not None:
+                comparable = {k: v for k, v in snapshot.items() if k not in ("timestamp", "eta_seconds")}
+                if comparable != last_sent:
+                    last_sent = comparable
+                    with self._snapshot_lock:
+                        self._snapshot_at = time.monotonic()
+                    self._broadcast(snapshot)
+            time.sleep(STREAM_POLL_SECONDS)
+
+    def _load_snapshot(self) -> Optional[Dict[str, Any]]:
+        try:
+            with SessionLocal() as db:
+                return task_queue.progress_snapshot(db)
+        except Exception as err:
+            logger.warning("Ingestion progress could not be read (%s)", type(err).__name__)
+            return None
+
     def get_progress_status(self) -> Dict[str, Any]:
+        with self._snapshot_lock:
+            fresh = time.monotonic() - self._snapshot_at < SNAPSHOT_TTL_SECONDS
+        if not fresh:
+            snapshot = self._load_snapshot()
+            if snapshot is not None:
+                with self._lock:
+                    self._progress_state.update(snapshot)
+                with self._snapshot_lock:
+                    self._snapshot_at = time.monotonic()
         with self._lock:
             return dict(self._progress_state)
 
+    def _invalidate_snapshot(self) -> None:
+        with self._snapshot_lock:
+            self._snapshot_at = 0.0
+
     def _log_event(self, message: str):
         logger.info(message)
-        with self._lock:
-            logs = self._progress_state.get("recent_logs", [])
-            logs.append(f"[{datetime.now(timezone.utc).strftime('%H:%M:%S')}] {message}")
-            if len(logs) > 50:
-                logs.pop(0)
-            self._progress_state["recent_logs"] = logs
 
-    def sync_disk_documents_with_db(self, db: Session) -> int:
+    # ------------------------------------------------------------------ disk discovery
+
+    def sync_disk_documents_with_db(self, db: Session, limit: Optional[int] = None) -> int:
         """
-        Discovers files in settings.DOCUMENTS_DIR. If any are not yet in documents table,
-        registers them with status='pending'.
+        Discovers files anywhere under settings.DOCUMENTS_DIR (nested folders included) that are not yet in the
+        documents table and registers them as pending with their relative path. A file whose content is already
+        registered is skipped as a duplicate; a pre-0021 row whose file moved into a subfolder gets its path back.
         """
-        source_dir = settings.DOCUMENTS_DIR
+        source_dir = documents_root()
         if not source_dir.exists():
             try:
                 source_dir.mkdir(parents=True, exist_ok=True)
             except Exception as e:
-                logger.warning(f"Could not create DOCUMENTS_DIR {source_dir}: {e}")
+                logger.warning("Could not create DOCUMENTS_DIR (%s)", type(e).__name__)
                 return 0
 
+        rows = db.query(Document.id, Document.filename, Document.source_path, Document.file_hash).all()
+        known_paths = {r.source_path or r.filename for r in rows}
+        known_names = {r.filename for r in rows}
+        by_hash: Optional[Dict[str, Any]] = None
+        allowed = allowed_upload_extensions()
         synced_count = 0
-        existing_filenames = {d.filename for d in db.query(Document.filename).all()}
 
         for path in source_dir.rglob("*"):
-            if not path.is_file():
+            if not path.is_file() or path.suffix.lower() not in allowed:
                 continue
-            suffix = path.suffix.lower()
-            if suffix not in allowed_upload_extensions():
+            relative = path.relative_to(source_dir).as_posix()
+            if relative in known_paths or relative in self._skipped_duplicate_paths:
                 continue
+            try:
+                file_hash = document_service.compute_file_hash(path)
+                if by_hash is None:
+                    by_hash = {r.file_hash: r for r in rows}
+                existing = by_hash.get(file_hash)
+                if existing is not None:
+                    if (not existing.source_path and existing.filename == path.name
+                            and not (source_dir / existing.filename).exists()):
+                        # Registered before folders were supported, with only its bare name: point it at the file.
+                        db.query(Document).filter(Document.id == existing.id).update(
+                            {"source_path": relative}, synchronize_session=False)
+                        known_paths.add(relative)
+                        synced_count += 1
+                    else:
+                        self._skipped_duplicate_paths.add(relative)
+                        logger.info("Skipped duplicate file on disk document_ref=%s", privacy_fingerprint(relative))
+                    continue
 
-            filename = path.name
-            if filename not in existing_filenames:
+                suffix = path.suffix.lower()
+                filename = path.name
+                if filename in known_names or len(filename) > 255:
+                    stem = re.sub(r"[^\w\s\-\.]", "_", path.stem).strip()[:200] or "document"
+                    filename = f"{stem}_{uuid.uuid4().hex[:6]}{suffix}"
+                doc_info = document_service.get_document_info(filename)
+                new_doc = Document(
+                    id=str(uuid.uuid4()),
+                    filename=filename,
+                    source_path=relative,
+                    title=doc_info["title"][:255],
+                    file_hash=file_hash,
+                    file_type=suffix.lstrip("."),
+                    file_size_bytes=path.stat().st_size,
+                    version="1.0",
+                    page_count=0,
+                    status="pending",
+                    stage="Discovered on disk (Pending processing)",
+                    vector_indexed=False,
+                    source_tier=corpus_service.initial_source_tier(filename),
+                )
                 try:
-                    file_size = path.stat().st_size
-                    file_hash = document_service.compute_file_hash(path)
-                    doc_info = document_service.get_document_info(filename)
-                    doc_type = suffix.lstrip(".")
-
-                    new_doc = Document(
-                        id=str(uuid.uuid4()),
-                        filename=filename,
-                        title=doc_info["title"],
-                        file_hash=file_hash,
-                        file_type=doc_type,
-                        file_size_bytes=file_size,
-                        version="1.0",
-                        page_count=0,
-                        status="pending",
-                        stage="Discovered on disk (Pending processing)",
-                        vector_indexed=False,
-                        source_tier=corpus_service.initial_source_tier(filename),
-                    )
-                    db.add(new_doc)
-                    existing_filenames.add(filename)
-                    synced_count += 1
-                except Exception as e:
-                    logger.error("Could not register discovered document_ref=%s (%s)", privacy_fingerprint(filename), type(e).__name__)
+                    with db.begin_nested():
+                        db.add(new_doc)
+                except IntegrityError:
+                    # An upload registered this file while the folder was being scanned.
+                    known_paths.add(relative)
+                    continue
+                known_names.add(filename)
+                known_paths.add(relative)
+                by_hash[file_hash] = new_doc
+                synced_count += 1
+            except Exception as e:
+                logger.error("Could not register discovered document_ref=%s (%s)", privacy_fingerprint(relative), type(e).__name__)
+            if limit is not None and synced_count >= limit:
+                break
 
         if synced_count > 0:
             db.commit()
-            logger.info(f"Synchronized {synced_count} new files from knowledge base disk directory.")
-
+            logger.info("Synchronized %d new files from the knowledge base folder.", synced_count)
+        self._last_disk_sync = time.monotonic()
         return synced_count
+
+    # ------------------------------------------------------------------ listing
 
     def get_documents(
         self,
@@ -228,7 +339,8 @@ class DocumentProcessingService:
         page_size: int = 50
     ) -> Dict[str, Any]:
         """Returns paginated documents with status filters, search, and aggregate metrics."""
-        self.sync_disk_documents_with_db(db)
+        if time.monotonic() - self._last_disk_sync >= DISK_SYNC_MIN_INTERVAL_SECONDS:
+            self.sync_disk_documents_with_db(db, limit=LISTING_SYNC_LIMIT)
 
         query = db.query(Document)
 
@@ -237,7 +349,8 @@ class DocumentProcessingService:
 
         if search:
             s = f"%{search.strip().lower()}%"
-            query = query.filter(or_(Document.filename.ilike(s), Document.title.ilike(s)))
+            query = query.filter(or_(Document.filename.ilike(s), Document.title.ilike(s),
+                                     Document.source_path.ilike(s)))
 
         total_matching = query.count()
         documents = (
@@ -247,25 +360,30 @@ class DocumentProcessingService:
             .all()
         )
 
-        # Preload chunk counts for each document in query
         doc_ids = [d.id for d in documents]
-        chunk_count_map = {}
+        chunk_count_map: Dict[str, int] = {}
+        open_tasks: Dict[str, IngestionTask] = {}
         if doc_ids:
-            chunk_counts = (
-                db.query(DocumentChunk.document_id, DocumentChunk.id)
+            chunk_count_map = dict(
+                db.query(DocumentChunk.document_id, func.count(DocumentChunk.id))
                 .filter(DocumentChunk.document_id.in_(doc_ids))
+                .group_by(DocumentChunk.document_id)
                 .all()
             )
-            for d_id, _ in chunk_counts:
-                chunk_count_map[d_id] = chunk_count_map.get(d_id, 0) + 1
+            open_tasks = {
+                t.document_id: t for t in db.query(IngestionTask).filter(
+                    IngestionTask.document_id.in_(doc_ids), IngestionTask.status.in_(TASK_OPEN_STATES))
+            }
 
         docs_data = []
         for doc in documents:
             c_count = chunk_count_map.get(doc.id, 0)
+            task = open_tasks.get(doc.id)
             docs_data.append({
                 "id": str(doc.id),
                 "filename": doc.filename,
                 "title": doc.title,
+                "folder": folder_of(doc),
                 "file_type": doc.file_type or Path(doc.filename).suffix.lstrip(".").lower() or "pdf",
                 "file_size_bytes": doc.file_size_bytes or 0,
                 "file_size_formatted": self._format_size(doc.file_size_bytes or 0),
@@ -277,20 +395,29 @@ class DocumentProcessingService:
                 "vector_indexed": bool(doc.vector_indexed and c_count > 0),
                 "allowed_groups": list(doc.allowed_groups or []),
                 "source_tier": doc.source_tier,
+                "queue": None if task is None else {
+                    "status": task.status,
+                    "stage": task.stage,
+                    "attempts": task.attempts,
+                    "max_attempts": task.max_attempts,
+                    "progress_pct": task_queue._pct(task),
+                },
                 "created_at": doc.created_at.isoformat() if doc.created_at else None,
                 "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
             })
 
-        # Global aggregate stats
-        all_docs = db.query(Document).all()
-        total_chunks = db.query(DocumentChunk).count()
+        status_counts = {
+            (status or "").lower(): count
+            for status, count in db.query(Document.status, func.count(Document.id)).group_by(Document.status).all()
+        }
+        total_chunks = db.query(func.count(DocumentChunk.id)).scalar() or 0
 
         counts = {
-            "all": len(all_docs),
-            "pending": sum(1 for d in all_docs if (d.status or "").lower() == "pending"),
-            "processing": sum(1 for d in all_docs if (d.status or "").lower() == "processing"),
-            "completed": sum(1 for d in all_docs if (d.status or "").lower() == "completed"),
-            "failed": sum(1 for d in all_docs if (d.status or "").lower() == "failed"),
+            "all": sum(status_counts.values()),
+            "pending": status_counts.get("pending", 0),
+            "processing": status_counts.get("processing", 0),
+            "completed": status_counts.get("completed", 0),
+            "failed": status_counts.get("failed", 0),
             "total_chunks": total_chunks,
         }
 
@@ -310,16 +437,20 @@ class DocumentProcessingService:
         else:
             return f"{size_bytes / (1024 * 1024):.2f} MB"
 
+    # ------------------------------------------------------------------ registration
+
     def register_uploaded_file(
         self,
         filename: str,
         file_bytes: Any,
-        db: Session
+        db: Session,
+        relative_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Saves uploaded file into settings.DOCUMENTS_DIR safely and registers Document record.
-        Prevents unintentional overwrites by generating a safe unique name if a different file
-        with the same name already exists.
+        Saves an uploaded file under settings.DOCUMENTS_DIR (inside its uploaded folder, when one is given) and
+        registers a pending Document. A file whose content is already registered is not stored again: the result
+        has "result": "duplicate" and names the existing document (a failed one is queued again instead). A
+        different file with an existing name gets a unique name; nothing is ever overwritten.
         """
         suffix = Path(filename).suffix.lower()
         allowed_extensions = allowed_upload_extensions()
@@ -334,7 +465,6 @@ class DocumentProcessingService:
         source.seek(0)
         validate_upload_signature(filename, prefix)
 
-        import hashlib
         hasher = hashlib.sha256()
         file_size = 0
         while True:
@@ -350,141 +480,206 @@ class DocumentProcessingService:
         file_hash = hasher.hexdigest()
         source.seek(0)
 
-        source_dir = settings.DOCUMENTS_DIR
-        source_dir.mkdir(parents=True, exist_ok=True)
-
-        # Clean base name
+        folder = safe_relative_folder(relative_path)
         stem = Path(filename).stem
-        sanitized_stem = re.sub(r"[^\w\s\-\.]", "_", stem).strip()
+        sanitized_stem = re.sub(r"[^\w\s\-\.]", "_", stem).strip()[:200]
         if not sanitized_stem:
             sanitized_stem = "uploaded_doc"
-
         target_filename = f"{sanitized_stem}{suffix}"
-        target_path = source_dir / target_filename
 
-        # If a file already exists:
-        existing_doc = db.query(Document).filter(Document.filename == target_filename).first()
-        if existing_doc or target_path.exists():
-            # If the file hash matches, we can keep the file and reset status to pending for reprocessing
-            if existing_doc and existing_doc.file_hash == file_hash:
-                target_filename = existing_doc.filename
+        same_content = db.query(Document).filter(Document.file_hash == file_hash).first()
+        if same_content is not None:
+            if (same_content.status or "").lower() == "failed":
+                self._restore_missing_file(same_content, source)
+                same_content.status = "pending"
+                same_content.stage = "Ready for processing"
+                same_content.error_message = None
+                same_content.updated_at = datetime.now(timezone.utc)
+                db.commit()
+                result = "requeued"
             else:
-                # Different file with same name: create safe unique name
-                unique_suffix = uuid.uuid4().hex[:6]
-                target_filename = f"{sanitized_stem}_{unique_suffix}{suffix}"
-                target_path = source_dir / target_filename
-                existing_doc = None
+                result = "duplicate"
+            self._log_event(f"Upload matches existing document_ref={privacy_fingerprint(same_content.filename)} ({result})")
+            return {
+                "result": result,
+                "id": str(same_content.id),
+                "filename": same_content.filename,
+                "title": same_content.title,
+                "folder": folder_of(same_content),
+                "file_type": same_content.file_type,
+                "file_size_bytes": same_content.file_size_bytes,
+                "status": same_content.status,
+                "stage": same_content.stage,
+            }
 
-        # Write to disk
-        with open(target_path, "wb") as f:
-            while True:
-                block = source.read(1024 * 1024)
-                if not block:
-                    break
-                f.write(block)
+        def relative_for(name: str) -> str:
+            return f"{folder}/{name}" if folder else name
+
+        name_taken = db.query(Document.id).filter(Document.filename == target_filename).first() is not None
+        target_path = resolve_inside_root(relative_for(target_filename))
+        if name_taken or target_path.exists():
+            # Different file with the same name: create a safe unique name.
+            unique_suffix = uuid.uuid4().hex[:6]
+            target_filename = f"{sanitized_stem}_{unique_suffix}{suffix}"
+            target_path = resolve_inside_root(relative_for(target_filename))
+
+        # Write to a temporary name first: the disk scan ignores it, and a crash never leaves half a document.
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        partial_path = target_path.with_name(target_path.name + f".{uuid.uuid4().hex[:8]}.part")
+        try:
+            with open(partial_path, "wb") as f:
+                while True:
+                    block = source.read(1024 * 1024)
+                    if not block:
+                        break
+                    f.write(block)
+            os.replace(partial_path, target_path)
+        finally:
+            if partial_path.exists():
+                partial_path.unlink()
         source.seek(0)
 
         doc_info = document_service.get_document_info(target_filename)
-        doc_type = suffix.lstrip(".")
-
-        if existing_doc:
-            existing_doc.file_hash = file_hash
-            existing_doc.file_size_bytes = file_size
-            existing_doc.status = "pending"
-            existing_doc.stage = "Ready for processing"
-            existing_doc.vector_indexed = False
-            existing_doc.error_message = None
-            existing_doc.updated_at = datetime.now(timezone.utc)
+        doc_record = Document(
+            id=str(uuid.uuid4()),
+            filename=target_filename,
+            source_path=relative_for(target_filename),
+            title=doc_info["title"][:255],
+            file_hash=file_hash,
+            file_type=suffix.lstrip("."),
+            file_size_bytes=file_size,
+            version="1.0",
+            page_count=0,
+            status="pending",
+            stage="Ready for processing",
+            vector_indexed=False,
+            source_tier=corpus_service.initial_source_tier(target_filename),
+        )
+        db.add(doc_record)
+        try:
             db.commit()
-            db.refresh(existing_doc)
-            doc_record = existing_doc
-        else:
-            doc_record = Document(
-                id=str(uuid.uuid4()),
-                filename=target_filename,
-                title=doc_info["title"],
-                file_hash=file_hash,
-                file_type=doc_type,
-                file_size_bytes=file_size,
-                version="1.0",
-                page_count=0,
-                status="pending",
-                stage="Ready for processing",
-                vector_indexed=False,
-                source_tier=corpus_service.initial_source_tier(target_filename),
-            )
-            db.add(doc_record)
-            db.commit()
-            db.refresh(doc_record)
+        except IntegrityError:
+            db.rollback()
+            # The disk scan may have registered the file between os.replace and this commit: keep that row and
+            # its file instead of deleting the file it points at.
+            scanned = db.query(Document).filter(Document.source_path == relative_for(target_filename)).first()
+            if scanned is None:
+                target_path.unlink(missing_ok=True)
+                raise
+            doc_record = scanned
+        except Exception:
+            db.rollback()
+            target_path.unlink(missing_ok=True)
+            raise
+        db.refresh(doc_record)
 
         self._log_event(f"Registered uploaded document_ref={privacy_fingerprint(target_filename)} (ID: {doc_record.id}, Size: {self._format_size(file_size)})")
 
         return {
+            "result": "registered",
             "id": str(doc_record.id),
             "filename": doc_record.filename,
             "title": doc_record.title,
+            "folder": folder,
             "file_type": doc_record.file_type,
             "file_size_bytes": doc_record.file_size_bytes,
             "status": doc_record.status,
             "stage": doc_record.stage,
         }
 
+    @staticmethod
+    def _restore_missing_file(document: Document, source: Any) -> None:
+        """A failed document whose source file is gone (FILE_MISSING) is repaired by uploading the same file."""
+        try:
+            path = document_file_path(document)
+        except ValueError:
+            return
+        if path.exists():
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial = path.with_name(path.name + f".{uuid.uuid4().hex[:8]}.part")
+        try:
+            source.seek(0)
+            with open(partial, "wb") as f:
+                while True:
+                    block = source.read(1024 * 1024)
+                    if not block:
+                        break
+                    f.write(block)
+            os.replace(partial, path)
+        finally:
+            if partial.exists():
+                partial.unlink()
+            source.seek(0)
+
+    # ------------------------------------------------------------------ queue control
+
     def start_processing(
         self,
         document_ids: Optional[List[str]] = None,
-        force: bool = False
+        force: bool = False,
+        created_by: Any = None,
     ) -> Dict[str, Any]:
-        """
-        Triggers background ingestion pipeline for selected or all pending/failed documents.
-        """
-        with self._lock:
-            if self._is_processing:
-                return {
-                    "status": "already_running",
-                    "message": "A document processing job is already in progress.",
-                    # We already hold _lock here. Re-entering get_progress_status() would
-                    # deadlock because _lock is intentionally a non-reentrant Lock.
-                    "progress": dict(self._progress_state),
-                }
-            self._is_processing = True
+        """Queues the selected (or all pending/failed) documents and makes sure a worker consumes the queue.
 
-        # Launch worker in background thread
-        thread = threading.Thread(
-            target=self._process_worker,
-            args=(document_ids, force),
-            daemon=True,
-            name="DocumentProcessingWorker"
-        )
-        try:
-            thread.start()
-        except Exception:
-            with self._lock:
-                self._is_processing = False
-                self._progress_state["is_processing"] = False
-            raise
-
+        Never holds the progress lock while it works, so status reads can't deadlock against it.
+        """
+        with SessionLocal() as db:
+            if not document_ids:
+                self.sync_disk_documents_with_db(db)
+            job, added, outcome = task_queue.enqueue(
+                db, document_ids=document_ids, force=force, created_by=_principal_label(created_by))
+            job_id = job.id
+        self._wake_worker()
+        self._invalidate_snapshot()
+        messages = {
+            "started": f"Queued {added} document(s) for processing.",
+            "extended": f"Added {added} document(s) to the running ingestion job.",
+            "resumed": f"Resumed the paused ingestion job and added {added} document(s).",
+            "already_running": "A document processing job is already in progress.",
+        }
+        if outcome == "started" and added == 0:
+            message = "No pending or failed documents found for processing."
+        else:
+            message = messages.get(outcome, "Document processing queued.")
+        self._log_event(message)
         return {
-            "status": "started",
-            "message": "Document processing pipeline started successfully.",
+            "status": outcome,
+            "job_id": job_id,
+            "queued": added,
+            "message": message,
+            "progress": self.get_progress_status(),
         }
 
-    def _process_worker(self, document_ids: Optional[List[str]], force: bool):
-        db = SessionLocal()
+    def pause_processing(self) -> Dict[str, Any]:
+        with SessionLocal() as db:
+            job = task_queue.pause_job(db)
+            status = job.status if job is not None else "idle"
+        self._invalidate_snapshot()
+        return {"status": status, "progress": self.get_progress_status()}
+
+    def resume_processing(self) -> Dict[str, Any]:
+        with SessionLocal() as db:
+            job = task_queue.resume_job(db)
+            status = job.status if job is not None else "idle"
+        self._wake_worker()
+        self._invalidate_snapshot()
+        return {"status": status, "progress": self.get_progress_status()}
+
+    def cancel_processing(self) -> Dict[str, Any]:
+        with SessionLocal() as db:
+            job = task_queue.cancel_job(db)
+            status = job.status if job is not None else "idle"
+        self._invalidate_snapshot()
+        return {"status": status, "progress": self.get_progress_status()}
+
+    @staticmethod
+    def _wake_worker() -> None:
         try:
-            self._execute_pipeline(db, document_ids, force)
-        except Exception as e:
-            logger.error(f"Fatal error in document processing worker: {e}", exc_info=True)
-            self._log_event(f"Fatal processing failure ({type(e).__name__})")
-            self._broadcast({
-                "is_processing": False,
-                "current_stage": "DOCUMENT_PROCESSING_FAILED",
-                "verification_status": "Failed",
-            })
-        finally:
-            with self._lock:
-                self._is_processing = False
-                self._progress_state["is_processing"] = False
-            db.close()
+            from backend.app.ingestion.worker import ensure_embedded_worker
+            ensure_embedded_worker()
+        except Exception as err:
+            logger.error("Embedded ingestion worker could not start (%s)", type(err).__name__, exc_info=True)
 
     def _execute_pipeline(
         self,
@@ -492,296 +687,24 @@ class DocumentProcessingService:
         document_ids: Optional[List[str]],
         force: bool
     ):
+        """Synchronous processing of the selected documents in the calling thread (scripts and tests).
+
+        Uses the same queue, executor and checkpoints as the background worker, in a job of its own, retrying
+        transient failures immediately. The retrieval index is invalidated at the end, as before.
+        """
         self.sync_disk_documents_with_db(db)
-
-        # Select target documents
-        query = db.query(Document)
-        if document_ids:
-            query = query.filter(Document.id.in_(document_ids))
-        elif not force:
-            query = query.filter(Document.status.in_(["pending", "failed", "processing"]))
-
-        target_docs = query.all()
-        total_docs = len(target_docs)
-
-        if total_docs == 0:
-            self._log_event("No pending or failed documents found for processing.")
-            self._broadcast({
-                "is_processing": False,
-                "total_selected": 0,
-                "overall_progress_pct": 100,
-                "current_stage": "No pending documents to process.",
-                "verification_status": "Successful",
-                "summary": {
-                    "documents_processed": 0,
-                    "chunks_generated": 0,
-                    "embeddings_stored": 0,
-                    "failed_documents": 0,
-                    "vector_database_verification": "Successful",
-                }
-            })
-            return
-
-        self._log_event(f"Starting processing for {total_docs} document(s)...")
-
-        # Initialize progress state
-        completed_count = 0
-        failed_count = 0
-        total_chunks = 0
-        total_embeddings = 0
-
-        self._broadcast({
-            "is_processing": True,
-            "total_selected": total_docs,
-            "completed_count": 0,
-            "processing_count": 0,
-            "pending_count": total_docs,
-            "failed_count": 0,
-            "total_chunks_generated": 0,
-            "total_embeddings_stored": 0,
-            "overall_progress_pct": 0,
-            "current_stage": "Initializing document pipeline...",
-            "verification_status": "Pending",
-            "summary": None,
-        })
-
-        BATCH_EMBED_SIZE = 64
-
-        for idx, doc in enumerate(target_docs, start=1):
-            doc_id = str(doc.id)
-            filename = doc.filename
-            file_path = settings.DOCUMENTS_DIR / filename
-
-            file_ref = privacy_fingerprint(filename)
-            self._log_event(f"[{idx}/{total_docs}] Starting processing document_ref={file_ref}")
-
-            # Update state to Processing
-            doc.status = "processing"
-            doc.stage = "Extracting document content..."
-            doc.error_message = None
-            db.commit()
-
-            self._broadcast({
-                "current_document_id": doc_id,
-                "current_document_name": filename,
-                "current_stage": "Extracting document content...",
-                "processing_count": 1,
-                "pending_count": total_docs - (completed_count + failed_count + 1),
-                "overall_progress_pct": int(((completed_count + failed_count) / total_docs) * 100),
-            })
-
-            try:
-                # Step 1: Validate file existence and readability
-                if not file_path.exists() or file_path.stat().st_size == 0:
-                    raise ValueError(f"File '{filename}' does not exist on disk or is 0 bytes.")
-
-                # Step 2 & 3: Extract text, pages, and run OCR on images
-                with open(file_path, "rb") as f:
-                    file_bytes = f.read()
-
-                extracted = extract_document(filename, file_bytes)
-                extracted_pages = extracted.get("pages", [])
-                page_count = extracted.get("page_count", len(extracted_pages) or 1)
-                full_text = extracted.get("text", "")
-
-                if not full_text or len(full_text.strip()) < 10:
-                    raise ValueError("No readable text could be extracted from this document.")
-
-                doc.page_count = page_count
-                doc.file_size_bytes = len(file_bytes)
-                doc.stage = "Generating chunks..."
-                db.commit()
-
-                self._broadcast({
-                    "current_stage": "Generating chunks...",
-                })
-
-                # Step 4: Split into structure-aware chunks
-                all_chunks = []
-                if extracted_pages and len(extracted_pages) > 0:
-                    for p in extracted_pages:
-                        p_num = p.get("page", 1)
-                        p_text = p.get("text", "")
-                        if not p_text or len(p_text.strip()) < 10:
-                            continue
-                        chunks = document_service.chunk_page_text(
-                            text=p_text,
-                            page_number=p_num,
-                            document_name=filename,
-                            active_section=f"Page {p_num}",
-                        )
-                        all_chunks.extend(chunks)
-                else:
-                    # Single text segment
-                    all_chunks = document_service.chunk_page_text(
-                        text=full_text,
-                        page_number=1,
-                        document_name=filename,
-                        active_section="Overview",
-                    )
-
-                if not all_chunks:
-                    raise ValueError("Extracted text was insufficient to generate document chunks.")
-
-                num_chunks = len(all_chunks)
-                total_chunks += num_chunks
-                self._log_event(f"document_ref={file_ref}: Generated {num_chunks} chunks. Creating embeddings...")
-
-                doc.stage = "Creating embeddings..."
-                db.commit()
-
-                self._broadcast({
-                    "current_stage": "Creating embeddings...",
-                    "total_chunks_generated": total_chunks,
-                })
-
-                # Step 5: Generate embeddings in batches
-                # Purge any existing chunks for idempotency / clean retry
-                db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).delete()
-                db.commit()
-
-                doc.stage = "Storing vectors..."
-                db.commit()
-
-                self._broadcast({
-                    "current_stage": "Storing vectors...",
-                })
-
-                inserted_chunks = 0
-                for i in range(0, num_chunks, BATCH_EMBED_SIZE):
-                    batch = all_chunks[i : i + BATCH_EMBED_SIZE]
-                    texts_to_embed = [c["chunk_text"] for c in batch]
-                    embeddings = embedding_service.embed_batch(texts_to_embed)
-                    inserted_batch = []
-
-                    for j, chunk_data in enumerate(batch):
-                        meta = dict(chunk_data.get("metadata", {}))
-                        meta["document_id"] = doc.id
-                        meta["filename"] = filename
-                        meta["file_type"] = doc.file_type
-
-                        chunk_record = DocumentChunk(
-                            id=str(uuid.uuid4()),
-                            document_id=doc.id,
-                            document_name=filename,
-                            chunk_index=i + j,
-                            page_number=chunk_data.get("page_number", 1),
-                            section=chunk_data.get("section", "Section"),
-                            chunk_text=chunk_data["chunk_text"],
-                            metadata_json=json.dumps(meta),
-                            embedding=embeddings[j],
-                            embedding_model=embedding_service.embedding_model,
-                            embedding_version=embedding_service.embedding_version,
-                        )
-                        db.add(chunk_record)
-                        inserted_batch.append(chunk_record)
-                        inserted_chunks += 1
-
-                    if settings.RAG_DENSE_EMBEDDING_PROFILE != "minilm":
-                        db.add_all(build_active_profile_rows(inserted_batch))
-                    db.commit()
-
-                total_embeddings += inserted_chunks
-
-                # Step 6 & 7: Verify vector storage
-                doc.stage = "Verifying vector storage..."
-                db.commit()
-
-                self._broadcast({
-                    "current_stage": "Verifying vector storage...",
-                    "total_embeddings_stored": total_embeddings,
-                })
-
-                verified_chunk_count = (
-                    db.query(DocumentChunk)
-                    .filter(DocumentChunk.document_id == doc.id)
-                    .count()
-                )
-                if verified_chunk_count != num_chunks:
-                    raise ValueError(
-                        f"Vector database verification failed: expected {num_chunks} chunks, found {verified_chunk_count}."
-                    )
-
-                # Step 8: Complete successfully
-                doc.status = "completed"
-                doc.stage = "Indexed"
-                doc.vector_indexed = True
-                doc.error_message = None
-                doc.updated_at = datetime.now(timezone.utc)
-                db.commit()
-                queue_brim_classification(doc_id)
-
-                completed_count += 1
-                self._log_event(f"document_ref={file_ref} processed successfully ({num_chunks} chunks, {inserted_chunks} vectors verified).")
-
-                self._broadcast({
-                    "current_stage": "Processing completed successfully!",
-                    "completed_count": completed_count,
-                    "processing_count": 0,
-                    "overall_progress_pct": int(((completed_count + failed_count) / total_docs) * 100),
-                })
-
-            except Exception as doc_err:
-                logger.error("Error processing document_ref=%s (%s)", file_ref, type(doc_err).__name__, exc_info=True)
-                db.rollback()
-
-                # Clean up any partial chunks so no orphaned vectors remain
-                try:
-                    db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).delete()
-                    db.commit()
-                except Exception:
-                    pass
-
-                doc.status = "failed"
-                doc.stage = "Failed"
-                doc.error_message = "DOCUMENT_PROCESSING_FAILED"
-                doc.vector_indexed = False
-                doc.updated_at = datetime.now(timezone.utc)
-                db.commit()
-                queue_brim_classification(doc_id)
-
-                failed_count += 1
-                self._log_event(f"document_ref={file_ref} failed: {type(doc_err).__name__}")
-
-                self._broadcast({
-                    "failed_count": failed_count,
-                    "processing_count": 0,
-                    "current_stage": "DOCUMENT_PROCESSING_FAILED",
-                    "overall_progress_pct": int(((completed_count + failed_count) / total_docs) * 100),
-                })
-
-        # Invalidate retrieval cache so newly indexed vectors are live
+        job, added, _ = task_queue.enqueue(db, document_ids=document_ids, force=force, dedicated=True)
+        if added:
+            from backend.app.ingestion.worker import drain_job_inline
+            drain_job_inline(job.id)
         try:
             retrieval_service.invalidate_cache()
-            self._log_event("Retrieval service vector cache invalidated. All new documents are live in RAG queries.")
         except Exception as e:
-            logger.warning(f"Could not invalidate retrieval cache: {e}")
+            logger.warning("Could not invalidate retrieval cache (%s)", type(e).__name__)
+        self._invalidate_snapshot()
+        db.expire_all()
 
-        # Final Summary
-        summary = {
-            "documents_processed": total_docs,
-            "completed_documents": completed_count,
-            "chunks_generated": total_chunks,
-            "embeddings_stored": total_embeddings,
-            "failed_documents": failed_count,
-            "vector_database_verification": "Successful" if failed_count == 0 else "Completed with errors",
-        }
-
-        self._broadcast({
-            "is_processing": False,
-            "overall_progress_pct": 100,
-            "completed_count": completed_count,
-            "failed_count": failed_count,
-            "processing_count": 0,
-            "pending_count": 0,
-            "current_document_id": None,
-            "current_document_name": None,
-            "current_stage": "Document Processing Completed Successfully!" if failed_count == 0 else "Processing Completed with some issues.",
-            "verification_status": "Successful" if failed_count == 0 else "Partial",
-            "summary": summary,
-        })
-
-        self._log_event(f"Pipeline finished: {summary}")
+    # ------------------------------------------------------------------ deletion
 
     def delete_document(self, document_id: str, db: Session) -> Dict[str, Any]:
         """
@@ -793,9 +716,12 @@ class DocumentProcessingService:
             raise ValueError(f"Document with ID '{document_id}' not found.")
 
         filename = doc.filename
-        file_path = settings.DOCUMENTS_DIR / filename
+        try:
+            file_path: Optional[Path] = document_file_path(doc)
+        except ValueError:
+            file_path = None
 
-        # 1. Database transaction: delete chunks and document
+        # 1. Database transaction: delete chunks and document (queue tasks and staged chunks cascade)
         chunk_count = db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).count()
         db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).delete()
         db.delete(doc)
@@ -809,7 +735,7 @@ class DocumentProcessingService:
         # 3. Remove physical file from disk
         file_deleted_from_disk = False
         try:
-            if file_path.exists() and file_path.is_file():
+            if file_path is not None and file_path.exists() and file_path.is_file():
                 file_path.unlink()
                 file_deleted_from_disk = True
         except Exception as e:
@@ -823,6 +749,7 @@ class DocumentProcessingService:
             logger.warning(f"Could not invalidate retrieval cache: {e}")
 
         self._log_event(f"Permanently deleted document_ref={privacy_fingerprint(filename)} (purged {chunk_count} vectors).")
+        self._invalidate_snapshot()
 
         return {
             "success": True,

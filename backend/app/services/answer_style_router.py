@@ -482,7 +482,7 @@ _LAYOUTS = {
         "7. Duplicate Prevention and Financial Integrity: Verify status before retry, distinguish missing vs delayed vs failed vs duplicate.\n"
         "8. Validation and Reconciliation: Confirm resolution with counts, totals, and financial reconciliation.\n"
         "9. Risks and Limitations: Unresolved questions, operational risks, and documentation gaps.\n"
-        "10. Final Recommendations: Immediate prioritized next steps and targeted follow-up questions.\n"
+        "10. Final Recommendations: Immediate prioritized next steps.\n"
         "Aim for approximately 1,200–2,000 words when the scenario and evidence justify that level of detail."
     ),
 }

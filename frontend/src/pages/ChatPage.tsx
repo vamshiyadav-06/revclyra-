@@ -600,7 +600,6 @@ export const ChatPage: React.FC = () => {
                   orgSharedIds={orgSharedIds}
                   tokenWallet={isLast && msg.role === 'assistant' ? tokenBalance : null}
                   onOrgShared={markOrgShared}
-                  onSelectFollowUp={(q) => handleSendMessage(q)}
                   onEdit={
                     msg.role === 'user' && isStoredMessage(msg)
                       ? (text) => handleEditMessage(msg.id, text)

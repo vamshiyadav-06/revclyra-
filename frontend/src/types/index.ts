@@ -171,6 +171,16 @@ export interface KBDocument {
   stage: string;
   error_message?: string | null;
   vector_indexed: boolean;
+  /** Folder relative to the knowledge base ("" at the top level). */
+  folder?: string;
+  /** Set while the document has an open ingestion-queue task. */
+  queue?: {
+    status: 'queued' | 'running' | 'retry_wait';
+    stage: string;
+    attempts: number;
+    max_attempts: number;
+    progress_pct: number;
+  } | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -208,6 +218,35 @@ export interface ProcessingProgress {
   } | null;
   recent_logs?: string[];
   timestamp?: string;
+  /** Ingestion queue (2026-11-26): the job behind this progress, and its controls. */
+  job_id?: string | null;
+  job_status?: 'idle' | 'running' | 'paused' | 'cancelled' | 'completed';
+  is_paused?: boolean;
+  retrying_count?: number;
+  cancelled_count?: number;
+  pages_total?: number;
+  pages_done?: number;
+  eta_seconds?: number | null;
+  active_documents?: ActiveIngestionDocument[];
+  workers?: {
+    mode: string;
+    online_workers: number;
+    total_slots: number;
+    active_tasks: number;
+    throttled: string[];
+  };
+}
+
+export interface ActiveIngestionDocument {
+  document_id: string;
+  filename: string;
+  stage: string;
+  progress_pct: number;
+  pages_done: number;
+  pages_total: number;
+  chunks: number;
+  attempt: number;
+  max_attempts: number;
 }
 
 export interface DocumentListResponse {

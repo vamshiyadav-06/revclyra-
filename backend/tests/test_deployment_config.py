@@ -131,11 +131,30 @@ def _compose():
 def test_only_the_web_container_is_published():
     services = _compose()["services"]
     # redis holds the shared rate-limit/lockout counters; like postgres and the backend it is internal only.
-    assert set(services) == {"postgres", "redis", "backend", "web"}
+    assert set(services) == {"postgres", "redis", "backend", "ingest-worker", "web"}
     assert "ports" not in services["postgres"]
     assert "ports" not in services["redis"]
     assert "ports" not in services["backend"]
+    assert "ports" not in services["ingest-worker"]
     assert services["web"]["ports"]
+
+
+def test_ingestion_runs_in_its_own_worker_container_after_migrations():
+    services = _compose()["services"]
+    worker, backend = services["ingest-worker"], services["backend"]
+    assert worker["image"] == backend["image"]
+    assert worker["command"] == ["python", "-m", "backend.app.ingestion.worker"]
+    assert worker["environment"]["INGESTION_WORKER_MODE"] == "external"
+    assert backend["environment"]["INGESTION_WORKER_MODE"] == "external"  # the API only enqueues
+    assert worker["environment"]["AUTO_MIGRATE"] == "False"
+    assert worker["depends_on"]["backend"]["condition"] == "service_healthy"
+    for key in ("POSTGRES_PASSWORD", "SAP_BRIM_DB_PASSWORD", "STAGING_BASIC_AUTH_HASH"):
+        assert worker["environment"][key] == ""
+    assert "no-new-privileges:true" in worker["security_opt"] and worker["cap_drop"] == ["ALL"]
+    assert worker["networks"] == ["internal"]  # needs the database, not Redis or the public network
+    assert "./knowledge_base:/app/knowledge_base" in worker["volumes"]
+    limits = worker["deploy"]["resources"]["limits"]
+    assert limits["cpus"] and limits["memory"] and "healthcheck" in worker
 
 
 def test_backend_trusts_only_the_single_caddy_address_and_does_not_auto_migrate_in_process():

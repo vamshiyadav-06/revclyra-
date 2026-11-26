@@ -102,7 +102,6 @@ class AnswerPlanner:
                     "- Clearly state when the available documentation does not establish a specific procedure or parameter.\n\n"
                     "### 10. Final Recommendations\n"
                     "- Summarize the immediate next steps in prioritized order.\n"
-                    "- Provide useful, targeted follow-up questions to clarify any remaining implementation details.\n"
                     "CRITICAL: Ground all technical statements strictly in retrieved evidence. Never fabricate SAP transaction codes, tables, or procedures."
                 )
             }

@@ -106,6 +106,55 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
     }
 
 
+def pdf_page_count(path: Path) -> int:
+    """Number of pages, read from the file without loading page content (PyMuPDF, then pypdf)."""
+    try:
+        import fitz
+        with fitz.open(str(path)) as doc:
+            count = len(doc)
+    except Exception as e_fitz:
+        logger.warning("PyMuPDF could not open document_ref=%s (%s); trying pypdf.",
+                       privacy_fingerprint(path.name), type(e_fitz).__name__)
+        try:
+            import pypdf
+            count = len(pypdf.PdfReader(str(path)).pages)
+        except Exception as e_pypdf:
+            raise ValueError(f"Failed to open PDF ({type(e_pypdf).__name__})") from e_pypdf
+    if count > settings.MAX_PDF_PAGES:
+        raise PDFPageLimitError(f"PDF exceeds the configured {settings.MAX_PDF_PAGES}-page limit.")
+    return count
+
+
+def extract_pdf_pages(path: Path, first_page: int, last_page: int) -> List[Dict[str, Any]]:
+    """Cleaned text of pages first_page..last_page (1-based, inclusive), the same per-page result as
+    extract_from_pdf. Only that range is read, so memory stays bounded for very large documents."""
+    pages: List[Dict[str, Any]] = []
+    try:
+        import fitz
+        with fitz.open(str(path)) as doc:
+            last = min(last_page, len(doc))
+            for page_num in range(first_page, last + 1):
+                cleaned = clean_extracted_text(doc[page_num - 1].get_text("text") or "")
+                pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
+        return pages
+    except Exception as e_fitz:
+        logger.warning("PyMuPDF page-range extraction failed for document_ref=%s (%s); falling back to pypdf.",
+                       privacy_fingerprint(path.name), type(e_fitz).__name__)
+    try:
+        import pypdf
+        reader = pypdf.PdfReader(str(path))
+        last = min(last_page, len(reader.pages))
+        pages = []
+        for page_num in range(first_page, last + 1):
+            cleaned = clean_extracted_text(reader.pages[page_num - 1].extract_text() or "")
+            pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
+        return pages
+    except Exception as e_pypdf:
+        logger.error("pypdf page-range extraction also failed for document_ref=%s (%s)",
+                     privacy_fingerprint(path.name), type(e_pypdf).__name__)
+        raise ValueError(f"Failed to extract text from PDF ({type(e_pypdf).__name__})") from e_pypdf
+
+
 def extract_from_docx(filename: str, file_bytes: bytes) -> Dict[str, Any]:
     """Extracts text from Word DOCX bytes including paragraphs, headings, and tables."""
     try:

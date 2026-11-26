@@ -21,6 +21,12 @@ class FollowupService:
     def __init__(self):
         self.question_count = settings.FOLLOWUP_QUESTION_COUNT
 
+    @property
+    def enabled(self) -> bool:
+        """Suggestions are off when FOLLOWUP_QUESTION_COUNT is 0 (the default since 2026-11-25, owner request):
+        every method returns no questions and no LLM call is made."""
+        return self.question_count > 0
+
     @staticmethod
     def _clean_question(q: str) -> str:
         """Cleans bullet markers, quotes, and whitespace from a candidate follow-up question."""
@@ -40,6 +46,8 @@ class FollowupService:
         Generates robust, technically accurate follow-up questions tailored to SAP BRIM topics
         when LLM is offline or generates malformed output.
         """
+        if not self.enabled:
+            return []
         q_lower = query.lower()
         ans_lower = answer.lower()
 
@@ -109,6 +117,8 @@ class FollowupService:
         Generates exactly three distinct, relevant follow-up questions.
         Uses LLM prompt if available, with immediate validation and deterministic fallback.
         """
+        if not self.enabled:
+            return []
         # If no LLM generator or offline mode, use deterministic generator
         if not llm_generate_fn:
             return self.generate_deterministic_followups(query, answer, selected_evidence)[:self.question_count]
@@ -154,6 +164,8 @@ class FollowupService:
         """
         Generates 3 starter follow-up questions tailored to SAP BRIM for conversational replies.
         """
+        if not self.enabled:
+            return []
         return [
             "Can you explain the end-to-end SAP BRIM billing and invoicing process flow?",
             "How does Convergent Invoicing process and aggregate raw billable items (BITs)?",

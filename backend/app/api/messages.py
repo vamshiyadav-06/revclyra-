@@ -40,7 +40,7 @@ from backend.app.services.sap_identifier_validator import extract_identifiers, s
 from backend.app.services.web_search_service import web_search_service
 from backend.app.services.intelligent_query_router import intelligent_query_router
 from backend.app.services.company_info import COMPANY_ANSWER, is_company_question
-from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, sap_classifier
+from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, looks_like_follow_up, sap_classifier
 from backend.app.services.evidence_markers import strip_markers, StreamingMarkerStripper
 from backend.app.services.conversation_memory_service import MemoryIntent, conversation_memory_service
 from backend.app.services.public_payload import public_done_event
@@ -460,31 +460,15 @@ def _sprint_memory(
     return memory
 
 
-_FOLLOW_UP_WORDS = re.compile(
-    r"\b(it|its|this|that|these|those|them|they|above|previous|earlier|same|again|further|more|"
-    r"elaborate|continue|detail|details|example|examples|simpler|shorter|steps?)\b|^\s*(and|also|so|then|ok|okay)\b",
-    re.I,
-)
-
-
-def _looks_like_follow_up(query: str) -> bool:
-    """A short message that leans on the conversation ("explain it in more detail", "and the steps?"). Only such
-    a message inherits the SAP topic of earlier questions: a new subject ("tell me a joke", "weather in Paris")
-    does not become SAP just because the chat so far was about SAP."""
-    text = (query or "").strip()
-    if not text or len(text.split()) > 12:
-        return False
-    return _FOLLOW_UP_WORDS.search(text) is not None
+_looks_like_follow_up = looks_like_follow_up  # kept for callers of the old name; the rule lives in sap_classifier
 
 
 def _sprint_allowed(query: str, chat_history, attachments) -> bool:
     attachment_text = "\n".join(str(item.get("text") or "") for item in (attachments or []))
     allowed, _ = sap_classifier.classify(f"{query}\n{attachment_text}")
-    if not allowed and chat_history and _looks_like_follow_up(query):
-        prior_user_questions = [
-            item.get("content", "") for item in chat_history if item.get("role") == "user"
-        ][-3:]
-        allowed, _ = sap_classifier.classify("\n".join([*prior_user_questions, query]))
+    if not allowed:
+        # A follow-up inherits the topic of the chat's questions and of the last answer actually given.
+        allowed, _ = sap_classifier.classify_in_conversation(query, chat_history)
     return allowed
 
 

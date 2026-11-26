@@ -22,9 +22,9 @@ def test_sap_classifier_acceptance():
         assert is_sap is True, f"Query '{q}' should be accepted as SAP BRIM-related"
 
 
-def test_standalone_other_sap_areas_are_declined_by_the_brim_scope():
-    """The former SAP-wide acceptance list: on their own these are outside the SAP BRIM scope."""
-    declined_queries = [
+def test_connected_sap_areas_are_answered_from_the_brim_angle():
+    """Other SAP areas that can take part in a BRIM process stay in scope; the answer is framed for BRIM."""
+    for q in [
         "What is SAP MM?",
         "Explain the 3-way match in purchasing",
         "How do I create a purchase order with ME21N?",
@@ -32,9 +32,18 @@ def test_standalone_other_sap_areas_are_declined_by_the_brim_scope():
         "Explain Universal Journal table ACDOCA in S/4HANA",
         "How does F110 automatic payment program work in SAP FI?",
         "Describe SAP Fiori launchpad architecture",
-        "What is the purpose of SAP Basis transaction SM50?",
-        "What are Infotypes in SAP HCM?",
         "Explain CDS views and RAP in modern ABAP",
+    ]:
+        assert sap_classifier.classify(q)[0] is True, f"Query '{q}' connects to SAP BRIM"
+
+
+def test_sap_areas_with_no_brim_link_are_declined_by_the_brim_scope():
+    declined_queries = [
+        "What are Infotypes in SAP HCM?",
+        "How do I run payroll in SAP HR?",
+        "How do I create a production order in SAP PP?",
+        "How is an inspection lot created in SAP QM?",
+        "How do I confirm a warehouse task in SAP EWM?",
     ]
     for q in declined_queries:
         is_sap, msg = sap_classifier.classify(q)

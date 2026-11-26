@@ -1,6 +1,8 @@
 # Production stack (step-by-step guide: DEPLOYMENT.md):
 #   postgres  PostgreSQL 16 + pgvector; not published to the host network.
 #   backend   FastAPI API (backend/Dockerfile); applies migrations on start; not published.
+#   ingest-worker  Document ingestion queue worker (same image); extraction and embedding run here, so
+#             "Process all" never competes with chat answers for the API container's CPU and memory.
 #   web       Caddy (frontend/Dockerfile): the React app, HTTPS for APP_DOMAIN, /api -> backend.
 #
 #   cp .env.example .env        # then replace every "change-me" / example.com value
@@ -111,6 +113,8 @@ services:
       POSTGRES_PASSWORD: ""
       SAP_BRIM_DB_PASSWORD: ""
       STAGING_BASIC_AUTH_HASH: ""
+      # The ingest-worker service consumes the document queue; the API only enqueues and reports progress.
+      INGESTION_WORKER_MODE: "external"
     volumes:
       # Source documents: ingestion reads them and admin uploads are saved here. Must be writable by APP_UID.
       - ./knowledge_base:/app/knowledge_base
@@ -131,6 +135,46 @@ services:
           cpus: "${BACKEND_CPUS:-2.0}"
           memory: ${BACKEND_MEMORY:-3g}
     networks: [internal, cache]
+    logging: *default-logging
+
+  ingest-worker:
+    # Same image as the backend; consumes the PostgreSQL ingestion queue (backend/app/ingestion/worker.py).
+    # Queued and interrupted documents resume from their last page-segment checkpoint after any restart.
+    image: sap-brim-backend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    env_file: ${APP_ENV_FILE:-.env}
+    command: ["python", "-m", "backend.app.ingestion.worker"]
+    environment:
+      AUTO_MIGRATE: "False"
+      ENVIRONMENT: "${ENVIRONMENT:-production}"
+      INGESTION_WORKER_MODE: "external"
+      POSTGRES_PASSWORD: ""
+      SAP_BRIM_DB_PASSWORD: ""
+      STAGING_BASIC_AUTH_HASH: ""
+    volumes:
+      - ./knowledge_base:/app/knowledge_base
+    depends_on:
+      # The backend container applies the migrations before it reports healthy.
+      backend:
+        condition: service_healthy
+    healthcheck:
+      # The worker serves no HTTP; PID 1 is the worker process itself (exec form).
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # Running documents stop at their next page segment and go back to the queue with their checkpoint.
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "${INGEST_WORKER_CPUS:-2.0}"
+          memory: ${INGEST_WORKER_MEMORY:-3g}
+    networks: [internal]
     logging: *default-logging
 
   web:

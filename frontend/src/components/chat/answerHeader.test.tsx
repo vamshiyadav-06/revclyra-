@@ -81,9 +81,11 @@ describe('answer header', () => {
         expect(html).not.toContain('What is Convergent Charging?');
         expect(html).not.toContain('Grounding:');
         expect(html).not.toContain('Sources (');
-        // Sanity: the same message shows all three once it is a normal grounded answer.
+        // Sanity: the same message shows the badge and sources once it is a normal grounded answer. Follow-up
+        // suggestions were removed at the owner's request (2026-11-25) and never show, even on old stored answers.
         const grounded = render({ ...declined, source_type: 'knowledge_base' });
-        expect(grounded).toContain('Recommended follow-up questions');
+        expect(grounded).not.toContain('Recommended follow-up questions');
+        expect(grounded).not.toContain('What is Convergent Charging?');
         expect(grounded).toContain('Grounding:');
         expect(grounded).toContain('Sources (');
       } finally {

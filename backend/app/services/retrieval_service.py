@@ -8,6 +8,7 @@ import time
 import numpy as np
 from typing import List, Dict, Any, FrozenSet, Optional, Set, Tuple
 from collections import defaultdict
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
@@ -129,6 +130,19 @@ class RetrievalService:
         self._cache_lock = threading.Lock()
         self._warm_timer: Optional[threading.Timer] = None
         self._warm_lock = threading.Lock()
+        # (chunk count, newest insertion_order) the cache was built from; catches chunks replaced by another
+        # process (the ingestion worker) even when the count is unchanged.
+        self._cache_signature: Optional[Tuple[int, Any]] = None
+        # Bumped by invalidate_cache(): a rebuild that started before an invalidation must not be installed.
+        self._cache_generation = 0
+        # Bumped by every invalidation and every newly installed index: results and profile matrices computed
+        # from an older index are not stored (a deleted or newly forbidden document must not come back).
+        self._index_version = 0
+        # One rebuild at a time; queries that already have an index never wait for it.
+        self._build_lock = threading.Lock()
+        self._refresh_timer: Optional[threading.Timer] = None
+        self._refresh_again = False
+        self._last_refresh_at = 0.0
 
     def invalidate_cache(self, rewarm_delay: float = REWARM_DELAY_SECONDS):
         with self._cache_lock:
@@ -140,11 +154,75 @@ class RetrievalService:
             self._cache_doc_lengths = None
             self._cache_idf = None
             self._cache_count = -1
+            self._cache_signature = None
+            self._cache_generation += 1
+            self._index_version += 1
             self._cache_checked_at = 0.0
             self._query_result_cache.clear()
             self._profile_caches.clear()
         if settings.RETRIEVAL_CACHE_WARMUP:
             self.schedule_warm_up(delay=rewarm_delay)
+
+    def schedule_index_refresh(self) -> None:
+        """Rebuild the index in the background after chunks were added or replaced (document ingestion).
+
+        Unlike invalidate_cache(), queries keep using the current index until the new one is ready, so a long
+        ingestion run never makes chat requests rebuild the index themselves. Rebuilds run at most every
+        INGESTION_INDEX_REFRESH_SECONDS; a request during a rebuild schedules one more afterwards. Deletions and
+        access changes must still call invalidate_cache(), which drops the old index at once.
+        """
+        with self._warm_lock:
+            if self._refresh_timer is not None and self._refresh_timer.is_alive():
+                self._refresh_again = True
+                return
+            elapsed = time.monotonic() - self._last_refresh_at
+            delay = max(0.0, settings.INGESTION_INDEX_REFRESH_SECONDS - elapsed)
+            self._refresh_again = False
+            self._refresh_timer = threading.Timer(delay, self._refresh_index_now)
+            self._refresh_timer.daemon = True
+            self._refresh_timer.start()
+
+    def _refresh_index_now(self, session_factory=None) -> None:
+        if session_factory is None:
+            from backend.app.database import SessionLocal
+            session_factory = SessionLocal
+        try:
+            with session_factory() as db:
+                self._get_cache(db, force_rebuild=True)
+                profile_key = settings.RAG_DENSE_EMBEDDING_PROFILE
+                if profile_key != "minilm":
+                    # Build the profile matrix here too, so the next chat query does not build it.
+                    self._get_profile_cache(db, profile_key, force=True)
+        except Exception as exc:
+            logger.warning("Background retrieval index refresh failed (%s); the current index stays in use.",
+                           type(exc).__name__)
+        finally:
+            with self._warm_lock:
+                self._last_refresh_at = time.monotonic()
+                self._refresh_timer = None
+                again, self._refresh_again = self._refresh_again, False
+            if again:
+                self.schedule_index_refresh()
+
+    def _cached_tuple(self):
+        return (
+            self._cache_chunks,
+            self._cache_matrix,
+            self._cache_token_index,
+            self._cache_tech_id_index,
+            self._cache_doc_lengths,
+            self._avg_doc_len,
+            self._cache_idf
+        )
+
+    @staticmethod
+    def _corpus_signature(db: Session) -> Tuple[int, Any]:
+        count = db.query(DocumentChunk).count()
+        try:
+            newest = db.query(func.max(DocumentChunk.insertion_order)).scalar()
+        except (IndexError, AttributeError, TypeError):
+            newest = None  # minimal stand-in sessions in unit tests only support counting chunks
+        return count, newest
 
     def warm_cache(self, session_factory=None) -> None:
         """Build the chunk index now, with its own session, so no user request has to wait for it."""
@@ -166,140 +244,153 @@ class RetrievalService:
             self._warm_timer.daemon = True
             self._warm_timer.start()
 
-    def _get_cache(self, db: Session):
+    def _get_cache(self, db: Session, force_rebuild: bool = False):
         with self._cache_lock:
             now = time.monotonic()
             if (
-                self._cache_chunks is not None
+                not force_rebuild
+                and self._cache_chunks is not None
                 and now - self._cache_checked_at < CACHE_VALIDATION_INTERVAL_SECONDS
             ):
-                return (
-                    self._cache_chunks,
-                    self._cache_matrix,
-                    self._cache_token_index,
-                    self._cache_tech_id_index,
-                    self._cache_doc_lengths,
-                    self._avg_doc_len,
-                    self._cache_idf
-                )
+                return self._cached_tuple()
+            generation = self._cache_generation
 
-            current_count = db.query(DocumentChunk).count()
-            if self._cache_chunks is not None and self._cache_count == current_count:
+        signature = self._corpus_signature(db)
+        current_count = signature[0]
+        with self._cache_lock:
+            if not force_rebuild and self._cache_chunks is not None:
                 self._cache_checked_at = now
-                return (
-                    self._cache_chunks,
-                    self._cache_matrix,
-                    self._cache_token_index,
-                    self._cache_tech_id_index,
-                    self._cache_doc_lengths,
-                    self._avg_doc_len,
-                    self._cache_idf
-                )
+                if self._cache_signature in (None, signature) and self._cache_count == current_count:
+                    self._cache_signature = signature
+                    return self._cached_tuple()
+                # The corpus changed outside this process (e.g. the ingestion worker indexed a document):
+                # answer from the current index and rebuild in the background.
+                stale = self._cached_tuple()
+            else:
+                stale = None
+        if stale is not None:
+            self.schedule_index_refresh()
+            return stale
 
-            # Explicit, stable order: tie-breaking in the ranking channels depends on position.
-            all_chunks = db.query(DocumentChunk).order_by(DocumentChunk.insertion_order).all()
-            # Access groups per document; changing them must call invalidate_cache() (F-01).
-            doc_groups = {
-                doc_id: frozenset(groups or ())
-                for doc_id, groups in db.query(Document.id, Document.allowed_groups).all()
-            }
-            doc_tiers = {
-                doc_id: tier or "self_authored"
-                for doc_id, tier in db.query(Document.id, Document.source_tier).all()
-            }
-            # The stored release of each document (None when unknown, never ""); internal retrieval metadata only.
-            doc_releases = {
-                doc_id: release or None
-                for doc_id, release in db.query(Document.id, Document.sap_release).all()
-            }
-            chunks_meta = []
-            vecs = []
-            dim = settings.EMBEDDING_DIM
+        with self._build_lock:
+            with self._cache_lock:
+                if (not force_rebuild and self._cache_chunks is not None
+                        and self._cache_signature == signature):
+                    return self._cached_tuple()  # another caller built it while this one waited
+            return self._build_cache(db, signature, generation)
 
-            token_to_indices = defaultdict(list)
-            tech_to_indices = defaultdict(list)
-            doc_lengths = []
+    def _build_cache(self, db: Session, signature: Tuple[int, Any], generation: int):
+        """Loads every chunk and builds the dense/lexical/identifier indexes outside the cache lock, then installs
+        them unless invalidate_cache() ran meanwhile (then the result serves only this caller)."""
+        current_count = signature[0]
+        # Explicit, stable order: tie-breaking in the ranking channels depends on position.
+        all_chunks = db.query(DocumentChunk).order_by(DocumentChunk.insertion_order).all()
+        # Access groups per document; changing them must call invalidate_cache() (F-01).
+        doc_groups = {
+            doc_id: frozenset(groups or ())
+            for doc_id, groups in db.query(Document.id, Document.allowed_groups).all()
+        }
+        doc_tiers = {
+            doc_id: tier or "self_authored"
+            for doc_id, tier in db.query(Document.id, Document.source_tier).all()
+        }
+        # The stored release of each document (None when unknown, never ""); internal retrieval metadata only.
+        doc_releases = {
+            doc_id: release or None
+            for doc_id, release in db.query(Document.id, Document.sap_release).all()
+        }
+        chunks_meta = []
+        vecs = []
+        dim = settings.EMBEDDING_DIM
 
-            for idx, c in enumerate(all_chunks):
-                emb = c.embedding
-                if emb and len(emb) == dim:
-                    v = np.array(emb, dtype=np.float32)
-                    norm = float(np.linalg.norm(v))
-                    v = v / norm if norm > 0 else np.zeros(dim, dtype=np.float32)
-                else:
-                    v = np.zeros(dim, dtype=np.float32)
-                vecs.append(v)
+        token_to_indices = defaultdict(list)
+        tech_to_indices = defaultdict(list)
+        doc_lengths = []
 
-                chunk_text = c.chunk_text or ""
-                text_lower = chunk_text.lower()
-                raw_tokens = re.findall(r"\b[a-z0-9\/\-_]+\b", text_lower)
-                tokens = [t for t in raw_tokens if t not in STOP_WORDS and len(t) > 1]
-                doc_lengths.append(len(tokens))
+        for idx, c in enumerate(all_chunks):
+            emb = c.embedding
+            if emb and len(emb) == dim:
+                v = np.array(emb, dtype=np.float32)
+                norm = float(np.linalg.norm(v))
+                v = v / norm if norm > 0 else np.zeros(dim, dtype=np.float32)
+            else:
+                v = np.zeros(dim, dtype=np.float32)
+            vecs.append(v)
 
-                unique_tokens = set(tokens)
-                for tok in unique_tokens:
-                    token_to_indices[tok].append(idx)
+            chunk_text = c.chunk_text or ""
+            text_lower = chunk_text.lower()
+            raw_tokens = re.findall(r"\b[a-z0-9\/\-_]+\b", text_lower)
+            tokens = [t for t in raw_tokens if t not in STOP_WORDS and len(t) > 1]
+            doc_lengths.append(len(tokens))
 
-                tech_ids = self.extract_technical_identifiers(chunk_text)
-                for tid in tech_ids:
-                    tech_to_indices[tid].append(idx)
+            unique_tokens = set(tokens)
+            for tok in unique_tokens:
+                token_to_indices[tok].append(idx)
 
-                chunks_meta.append({
-                    "chunk_id": c.id,
-                    "document_id": c.document_id,
-                    "document_name": c.document_name,
-                    "page_number": c.page_number,
-                    "section": c.section or f"Page {c.page_number}",
-                    "chunk_text": chunk_text,
-                    # Lowercased once here; BM25 and coverage scoring read it for every query term.
-                    "text_lower": text_lower,
-                    "tech_ids": tech_ids,
-                    "allowed_groups": doc_groups.get(c.document_id, frozenset()),
-                    "provenance_tier": doc_tiers.get(c.document_id, "self_authored"),
-                    "sap_release": doc_releases.get(c.document_id),
-                    "embedding_compatible": (
-                        c.embedding_model == embedding_service.embedding_model
-                        and c.embedding_version == embedding_service.embedding_version
-                    ),
-                })
+            tech_ids = self.extract_technical_identifiers(chunk_text)
+            for tid in tech_ids:
+                tech_to_indices[tid].append(idx)
 
-            N = len(chunks_meta)
-            doc_lengths_arr = np.array(doc_lengths, dtype=np.float32)
-            avg_len = float(np.mean(doc_lengths_arr)) if N > 0 else 100.0
+            chunks_meta.append({
+                "chunk_id": c.id,
+                "document_id": c.document_id,
+                "document_name": c.document_name,
+                "page_number": c.page_number,
+                "section": c.section or f"Page {c.page_number}",
+                "chunk_text": chunk_text,
+                # Lowercased once here; BM25 and coverage scoring read it for every query term.
+                "text_lower": text_lower,
+                "tech_ids": tech_ids,
+                "allowed_groups": doc_groups.get(c.document_id, frozenset()),
+                "provenance_tier": doc_tiers.get(c.document_id, "self_authored"),
+                "sap_release": doc_releases.get(c.document_id),
+                "embedding_compatible": (
+                    c.embedding_model == embedding_service.embedding_model
+                    and c.embedding_version == embedding_service.embedding_version
+                ),
+            })
 
-            idf_dict = {}
-            for tok, doc_list in token_to_indices.items():
-                df = len(doc_list)
-                idf_dict[tok] = max(0.1, math.log(1.0 + (N - df + 0.5) / (df + 0.5)))
+        N = len(chunks_meta)
+        doc_lengths_arr = np.array(doc_lengths, dtype=np.float32)
+        avg_len = float(np.mean(doc_lengths_arr)) if N > 0 else 100.0
 
+        idf_dict = {}
+        for tok, doc_list in token_to_indices.items():
+            df = len(doc_list)
+            idf_dict[tok] = max(0.1, math.log(1.0 + (N - df + 0.5) / (df + 0.5)))
+
+        matrix = np.array(vecs, dtype=np.float32) if vecs else np.zeros((0, dim), dtype=np.float32)
+        built = (chunks_meta, matrix, dict(token_to_indices), dict(tech_to_indices), doc_lengths_arr,
+                 avg_len, idf_dict)
+        with self._cache_lock:
+            if self._cache_generation != generation:
+                return built
             self._cache_chunks = chunks_meta
-            self._cache_matrix = np.array(vecs, dtype=np.float32) if vecs else np.zeros((0, dim), dtype=np.float32)
-            self._cache_token_index = dict(token_to_indices)
-            self._cache_tech_id_index = dict(tech_to_indices)
+            self._cache_matrix = matrix
+            self._cache_token_index = built[2]
+            self._cache_tech_id_index = built[3]
             self._cache_sorted_tokens = sorted(token_to_indices)
             self._cache_doc_lengths = doc_lengths_arr
             self._avg_doc_len = avg_len
             self._cache_idf = idf_dict
             self._cache_count = current_count
+            self._cache_signature = signature
             self._cache_checked_at = time.monotonic()
+            self._index_version += 1
+            # Cached results refer to the previous index. Profile matrices are self-consistent (they carry
+            # their own metadata), so they keep serving until the refresh rebuilds them.
+            self._query_result_cache.clear()
+            return self._cached_tuple()
 
-            return (
-                self._cache_chunks,
-                self._cache_matrix,
-                self._cache_token_index,
-                self._cache_tech_id_index,
-                self._cache_doc_lengths,
-                self._avg_doc_len,
-                self._cache_idf
-            )
-
-    def _get_profile_cache(self, db: Session, profile_key: str):
+    def _get_profile_cache(self, db: Session, profile_key: str, force: bool = False):
         """Return the baseline lexical metadata with a profile-specific dense matrix."""
+        with self._cache_lock:
+            version = self._index_version
         base = self._get_cache(db)
         now = time.monotonic()
         with self._cache_lock:
             cached = self._profile_caches.get(profile_key)
-            if cached is not None and now - cached[-1] < CACHE_VALIDATION_INTERVAL_SECONDS:
+            if not force and cached is not None and now - cached[-1] < CACHE_VALIDATION_INTERVAL_SECONDS:
                 return cached[:-1]
 
         profile_rows = db.query(
@@ -343,7 +434,8 @@ class RetrievalService:
             *base[2:], now,
         )
         with self._cache_lock:
-            self._profile_caches[profile_key] = profile_cache
+            if self._index_version == version:  # not built from an index replaced or invalidated meanwhile
+                self._profile_caches[profile_key] = profile_cache
         return profile_cache[:-1]
 
     def hybrid_search(
@@ -377,6 +469,7 @@ class RetrievalService:
         with self._cache_lock:
             if cache_key in self._query_result_cache:
                 return list(self._query_result_cache[cache_key])
+            index_version = self._index_version
 
         query_tokens = self.extract_query_tokens(processed_query)
         query_tech_ids = self.query_identifier_tokens(processed_query)
@@ -584,9 +677,10 @@ class RetrievalService:
                 break
 
         with self._cache_lock:
-            if len(self._query_result_cache) >= 512:
-                self._query_result_cache.pop(next(iter(self._query_result_cache)))
-            self._query_result_cache[cache_key] = results
+            if self._index_version == index_version:  # not computed from an index replaced meanwhile
+                if len(self._query_result_cache) >= 512:
+                    self._query_result_cache.pop(next(iter(self._query_result_cache)))
+                self._query_result_cache[cache_key] = results
         return results
 
     def documents_brim_identifier(

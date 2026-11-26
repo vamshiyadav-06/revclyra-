@@ -160,7 +160,7 @@ def test_embedding_columns_are_pgvector_384():
     # an unsized vector; ck_chunk_embedding_vector_dimensions pins each row's size instead.
     assert types == {
         **{t: f"vector({settings.EMBEDDING_DIM})"
-           for t in ("document_chunks", "github_repo_chunks", "web_doc_chunks", "messages")},
+           for t in ("document_chunks", "github_repo_chunks", "web_doc_chunks", "messages", "ingestion_staged_chunks")},
         "chunk_embeddings": "vector",
     }
     assert {"ix_document_chunks_embedding_hnsw", "ix_document_chunks_fts"} <= indexes
