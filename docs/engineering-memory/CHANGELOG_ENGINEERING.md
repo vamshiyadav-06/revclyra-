@@ -1,3 +1,30 @@
+## 2026-11-25 - CI: backend tests no longer assume a live-database clone or a developer .env
+
+* CI on `main` failed 28 tests. About 18 of them read `.env.example`, which was missing; the rest assumed the conftest's "clone of the live database" and dev settings. Fixed in the tests only; no app code changed:
+  * `test_non_admin_cannot_use_admin_login` creates its own non-admin user and deletes it afterwards.
+  * `test_embedding_columns_are_pgvector_384` expects `chunk_embeddings.embedding` to be an unsized `vector` (migration 0019, by design).
+  * `test_new_chunks_continue_insertion_order` handles `MAX(...) IS NULL` on an empty database.
+  * The API ingest test sets its own `ADMIN_API_KEY`.
+  * The nearest-neighbour and concurrency tests use `temp_document`.
+  * The reference-mode provider test allows only its stubbed `groq`.
+  * The sprint web-stream test enables `WEB_FALLBACK_ENABLED`; the search stays stubbed.
+  * The real-retriever test skips when there are no chunks, and checks tiers against `TIER_RANK_PREFERENCE` (it missed `sap_partner_or_book`).
+* Reproduced CI locally: clean worktree without `.env`, CI env vars, a new empty pgvector database (`sap_brim_ci2_test`), Python 3.12 `.venv`. Result: 1949 passed, 4 skipped. The 1 failure is `test_audit_migrations`, local only: the existing `sap_brim_ai_empty_test` is not writable by `sap_brim_dev`. CI has no such database and skips it. With `AUDIT_EMPTY_TEST_DATABASE` pointing at a database the user owns, it passes (full run: 1950 passed).
+* One loaded local run had order or timing failures in `test_projects.py` (9) and `test_production_scripts.py` (2). None of them recurred in two more full runs or in isolation. Watch for flakiness.
+
+## 2026-11-25 - Frontend dev server: first load 166 s -> 1.6 s
+
+* Cause: `frontend/.venv`, a Python 3.12 virtualenv with PyTorch created inside `frontend/` on 2026-11-23. Git ignores it, but Vite does not. The dependency scanner globbed every `*.html` under `frontend/`, walked the whole venv and took `torch/utils/model_dump/skeleton.html` as an entry. The file watcher walked it too.
+* `vite.config.ts`: `optimizeDeps.entries: ['index.html']` and `server.watch.ignored` for `.venv`, `venv` and `dist`. The production build is unchanged.
+* Measured with headless Edge on a fresh dependency cache (`vite --force`), time until the login form appears: first visit 165,957 ms before, 1,590 ms after. Reloads are about 0.4-1.2 s either way.
+* `frontend/.venv` was left in place (not deleted without owner approval). Nothing in the repo uses it.
+
+## 2026-11-25 - Chat: no "Generation interrupted. / Retry" box under failed answers; CI template restored
+
+* `ChatMessage` no longer draws the amber "Generation interrupted." box with a Retry button under `error` and `interrupted` answers. The answer text already says it could not answer, so the box repeated it. Removed with it: the `onRetry` prop and the `lastUserPromptRef` it read in `ChatPage`. The "Generation Paused" badge and Regenerate stay. New vitest `failedAnswer.test.tsx`.
+* `.env.example` is restored at the repository root. Commit `ff06325` deleted it, which broke CI's `compose` job (`sed: can't read .env.example`). `RAG_DENSE_EMBEDDING_PROFILE=minilm` is now uncommented, because `docker-compose.prod.yml` reads it (`test_template_covers_every_compose_variable` failed without it). It is the same default as Compose and `config.py`. The file holds placeholders only.
+* `chatRetry.ts` (`retryRequestFor`) was already unused by the UI and is left as is.
+
 ## 2026-11-25 - Settings: admin page sized like the chat app; question language above answer language
 
 * `/admin/settings` uses the chat Settings page's 16px base size and 760px column (`.adm-content>.settings-page`). Measured in the browser, it now equals `/app/settings`.

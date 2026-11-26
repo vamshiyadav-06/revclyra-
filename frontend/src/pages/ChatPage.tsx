@@ -81,7 +81,6 @@ export const ChatPage: React.FC = () => {
   const abortControllerRef = useRef<AbortController | null>(null);
   // Server-issued id of the running stream; required to save a stopped answer.
   const streamIdRef = useRef<string | null>(null);
-  const lastUserPromptRef = useRef<string>('');
   const justCreatedChatIdRef = useRef<string | null>(null);
   // The answer stream shown on screen. Leaving the chat detaches it (it keeps running in the background);
   // only its own callbacks while it is still this object may change what the page shows.
@@ -306,7 +305,6 @@ export const ChatPage: React.FC = () => {
     // One answer streams at a time in a chat; a second stream would share the reveal ticker and refs.
     if (isLoading || backgroundAnswer) return;
 
-    lastUserPromptRef.current = content;
     let targetChatId = conversationId;
 
     const displayContent =
@@ -357,7 +355,6 @@ export const ChatPage: React.FC = () => {
     const targetChatId = conversationId;
     if (!text || isLoading || backgroundAnswer || !targetChatId) return;
 
-    lastUserPromptRef.current = text;
     setMessages((prev) => {
       const idx = prev.findIndex((m) => m.id === messageId);
       if (idx === -1) return prev;
@@ -613,11 +610,6 @@ export const ChatPage: React.FC = () => {
                   onRegenerate={
                     canRegenerate
                       ? () => handleEditMessage(question!.id, question!.content.replace(/^\[Attached:\s*.+?\]\n\n/, ''))
-                      : undefined
-                  }
-                  onRetry={
-                    isLast && (msg.source_type === 'error' || msg.source_type === 'interrupted')
-                      ? () => handleSendMessage(lastUserPromptRef.current)
                       : undefined
                   }
                 />

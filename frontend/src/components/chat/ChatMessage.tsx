@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  User, Copy, Check, Eye, RotateCcw, Sparkles, ArrowRight, FileText, Share, Pencil,
+  User, Copy, Check, Eye, Sparkles, ArrowRight, FileText, Share, Pencil,
   ThumbsUp, ThumbsDown, Volume2, Square, RefreshCw, Building2, CheckCircle2, Loader2, Info,
 } from 'lucide-react';
 import type { Message, MessageFeedback } from '../../types';
@@ -22,7 +22,6 @@ interface ChatMessageProps {
   message: Message;
   isStreaming?: boolean;
   streamingStage?: string | null;
-  onRetry?: () => void;
   onSelectFollowUp?: (question: string) => void;
   /** Present only for prompts that can be rewritten; called with the new prompt text. */
   onEdit?: (newText: string) => void;
@@ -83,7 +82,6 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   message,
   isStreaming = false,
   streamingStage = null,
-  onRetry,
   onSelectFollowUp,
   onEdit,
   editDisabled = false,
@@ -192,8 +190,6 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
     setIsEditing(false);
     if (text !== displayContent.trim()) onEdit?.(text);
   };
-
-  const isInterrupted = message.source_type === 'interrupted' || message.source_type === 'error';
 
   const orgShare = orgShareState({
     user,
@@ -535,24 +531,6 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                   <span role="alert" className="text-rose-700 dark:text-rose-300">
                     {orgShareError}
                   </span>
-                )}
-              </div>
-            )}
-
-            {/* Interrupted / Error retry banner */}
-            {isInterrupted && (
-              <div className="mt-3 p-3 rounded-xl bg-amber-50 dark:bg-slate-900/90 border border-amber-300 dark:border-amber-500/30 text-xs text-amber-900 dark:text-slate-300 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
-                  <span>Generation interrupted.</span>
-                </div>
-                {onRetry && (
-                  <button
-                    onClick={onRetry}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-500/10 hover:bg-amber-200 dark:hover:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-500/30 transition text-xs font-medium cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Retry</span>
-                  </button>
                 )}
               </div>
             )}
