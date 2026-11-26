@@ -1,9 +1,18 @@
 import { BookOpen, Building2, LayoutDashboard, MessageSquarePlus, Search, SearchX, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import type { KnowledgeCategory, OrgMe, SharedAnswerSummary } from '../../types';
 import { ORG_ADMIN_PATH } from '../../layouts/accountRouting';
 import { KnowledgeAnswerCard } from './KnowledgeAnswerCard';
+import { KnowledgeTopics } from './KnowledgeTopics';
 import { ORG_ROLE_LABELS, initials, pluralise } from './orgFormat';
+
+export interface KnowledgeTopicSidebar {
+  target: HTMLDivElement | null;
+  topicSelected: boolean;
+  onTopicActivate: () => void;
+  onTopicSelected: () => void;
+}
 
 export interface KnowledgeHubViewProps {
   me: OrgMe | null;
@@ -13,6 +22,7 @@ export interface KnowledgeHubViewProps {
   categories: KnowledgeCategory[];
   activeCategory: string;
   onSelectCategory: (key: string) => void;
+  topicSidebar?: KnowledgeTopicSidebar;
   search: string;
   onSearchChange: (value: string) => void;
   /** null while the first page loads. */
@@ -35,6 +45,7 @@ export function KnowledgeHubView({
   categories,
   activeCategory,
   onSelectCategory,
+  topicSidebar,
   search,
   onSearchChange,
   items,
@@ -51,6 +62,18 @@ export function KnowledgeHubView({
   const allCount = categories.reduce((sum, c) => sum + (c.count ?? 0), 0);
   const filtered = Boolean(activeCategory || search.trim());
   const activeLabel = categories.find((c) => c.key === activeCategory)?.label;
+  const topics = (
+    <KnowledgeTopics
+      categories={categories}
+      allCount={allCount}
+      activeCategory={activeCategory}
+      onSelectCategory={onSelectCategory}
+      nested={Boolean(topicSidebar)}
+      topicSelected={topicSidebar?.topicSelected}
+      onTopicActivate={topicSidebar?.onTopicActivate}
+      onTopicSelected={topicSidebar?.onTopicSelected}
+    />
+  );
 
   return (
     <div className="org-app">
@@ -87,30 +110,7 @@ export function KnowledgeHubView({
       </header>
 
       <div className="org-hub">
-        <nav className="org-topic-nav" aria-label="Knowledge topics">
-          <span className="org-topic-nav-title">Topics</span>
-          <button
-            type="button"
-            className="org-topic-btn"
-            aria-current={activeCategory === '' ? 'true' : undefined}
-            onClick={() => onSelectCategory('')}
-          >
-            <span>All topics</span>
-            <span className="org-topic-count">{allCount}</span>
-          </button>
-          {categories.map((category) => (
-            <button
-              type="button"
-              key={category.key}
-              className="org-topic-btn"
-              aria-current={activeCategory === category.key ? 'true' : undefined}
-              onClick={() => onSelectCategory(category.key)}
-            >
-              <span>{category.label}</span>
-              <span className="org-topic-count">{category.count}</span>
-            </button>
-          ))}
-        </nav>
+        {topicSidebar ? topicSidebar.target && createPortal(topics, topicSidebar.target) : topics}
 
         <section className="org-hub-main" aria-labelledby="org-hub-heading">
           <h2 id="org-hub-heading" className="visually-hidden">

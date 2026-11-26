@@ -325,12 +325,7 @@
 .org-manage{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;padding:14px;border-radius:12px;border:1px solid var(--line);background:var(--surface)}
 .org-manage .org-field{flex:1;min-width:200px}
 
-/* Admin dashboard */
-.org-tabs{display:flex;gap:4px;padding:4px;margin-top:22px;border-radius:11px;background:var(--raised);border:1px solid var(--line);width:max-content;max-width:100%;overflow-x:auto}
-.org-tabs button{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 14px;border:0;border-radius:8px;background:transparent;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;white-space:nowrap}
-.org-tabs button:hover{color:var(--ink)}
-.org-tabs button[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(15,23,42,.08),inset 0 -2px 0 var(--orange)}
-.org-tabs button:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+/* Admin panels */
 .org-panel{margin-top:18px;padding:20px;border-radius:16px;border:1px solid var(--line);background:var(--surface)}
 .org-panel-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:16px}
 .org-panel-head h2{font:700 19px "Manrope",sans-serif;letter-spacing:-.02em;margin:0;color:var(--ink)}

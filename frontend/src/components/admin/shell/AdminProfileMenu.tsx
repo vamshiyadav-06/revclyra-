@@ -6,19 +6,31 @@ import { usePopover } from './usePopover';
 import { initialsFor } from './initials';
 import { ADMIN_ACCOUNT_LINKS } from './adminNav';
 
+interface AdminProfileMenuProps {
+  accountLinks?: { profile: string; settings: string };
+  signOutPath?: string;
+  fallbackName?: string;
+  avatar?: string;
+}
+
 /**
  * Account row at the bottom of the sidebar, like the chat workspace: avatar, name and email.
  * Opens upward with the same options as the chat profile menu: Your Profile, Settings & Theme
  * (the shared /app pages) and Sign out (same logout and redirect as before).
  */
-export function AdminProfileMenu() {
+export function AdminProfileMenu({
+  accountLinks = ADMIN_ACCOUNT_LINKS,
+  signOutPath = '/admin/login',
+  fallbackName = 'Super Admin',
+  avatar,
+}: AdminProfileMenuProps) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { open, toggle, close, rootRef, buttonRef } = usePopover();
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const displayName = user?.name || 'Super Admin';
-  const initials = initialsFor(user?.name || user?.email || 'Super Admin');
+  const displayName = user?.name || fallbackName;
+  const initials = initialsFor(user?.name || user?.email || fallbackName);
 
   useEffect(() => {
     if (open) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
@@ -41,7 +53,7 @@ export function AdminProfileMenu() {
   const signOut = () => {
     close();
     logout();
-    navigate('/admin/login', { replace: true });
+    navigate(signOutPath, { replace: true });
   };
 
   return (
@@ -57,11 +69,11 @@ export function AdminProfileMenu() {
         onClick={toggle}
       >
         <span className="adm-avatar" aria-hidden="true">
-          {initials}
+          {avatar ? <img src={avatar} alt="" /> : initials}
         </span>
         <span className="adm-profile-text" aria-hidden="true">
           <strong>{displayName}</strong>
-          <small>{user?.email || 'Super Admin'}</small>
+          <small>{user?.email || fallbackName}</small>
         </span>
         <ChevronUp size={14} strokeWidth={2.2} aria-hidden="true" className="adm-profile-chevron" />
         <span className="adm-tip" aria-hidden="true">
@@ -78,11 +90,11 @@ export function AdminProfileMenu() {
           aria-label="Account"
           onKeyDown={onMenuKeyDown}
         >
-          <Link to={ADMIN_ACCOUNT_LINKS.profile} role="menuitem" tabIndex={-1} className="adm-menu-item" onClick={() => close(false)}>
+          <Link to={accountLinks.profile} role="menuitem" tabIndex={-1} className="adm-menu-item" onClick={() => close(false)}>
             <UserRound size={15} strokeWidth={2} aria-hidden="true" />
             <span>Your Profile</span>
           </Link>
-          <Link to={ADMIN_ACCOUNT_LINKS.settings} role="menuitem" tabIndex={-1} className="adm-menu-item" onClick={() => close(false)}>
+          <Link to={accountLinks.settings} role="menuitem" tabIndex={-1} className="adm-menu-item" onClick={() => close(false)}>
             <Settings size={15} strokeWidth={2} aria-hidden="true" />
             <span>Settings &amp; Theme</span>
           </Link>

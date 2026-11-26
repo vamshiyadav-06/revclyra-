@@ -100,12 +100,16 @@ describe('AppLayout sidebar navigation', () => {
     expect(html).toContain('href="/app/settings"');
   });
 
-  it.each(['admin', 'owner'] as const)('gives an organisation %s the Knowledge Hub and their Admin Dashboard', (role) => {
-    const html = sidebarLinks(renderLayout({ id: role, email: `${role}@x.com`, name: role, account_type: 'organisation', org_role: role }));
-    expect(html).toMatch(/<a[^>]*href="\/app\/organisation"[^>]*>[\s\S]*?Knowledge Hub<\/span><\/a>/);
-    expect(html).toMatch(/<a[^>]*href="\/app\/organisation\/admin"[^>]*>[\s\S]*?Admin Dashboard<\/span><\/a>/);
+  it.each(['admin', 'owner'] as const)('places the organisation %s console shortcut between the guide and settings', (role) => {
+    const html = renderLayout({ id: role, email: `${role}@x.com`, name: role, account_type: 'organisation', org_role: role });
+    const bottom = sidebarLinks(html);
+    expect(bottom).toMatch(/<a[^>]*href="\/app\/organisation\/admin"[^>]*>[\s\S]*?Admin Dashboard<\/span><\/a>/);
+    expect(html.match(/href="\/app\/organisation\/admin"/g)).toHaveLength(1);
     expect(html).not.toContain('href="/admin"');
-    expect(html.indexOf('Knowledge Hub')).toBeLessThan(html.indexOf('Admin Dashboard'));
+    expect(html).not.toContain('Knowledge Hub');
+    expect(bottom.indexOf('SAP + BRIM Guide')).toBeLessThan(bottom.indexOf('Admin Dashboard'));
+    expect(bottom.indexOf('Admin Dashboard')).toBeLessThan(bottom.indexOf('href="/app/settings"'));
+    expect(bottom.indexOf('href="/app/settings"')).toBeLessThan(bottom.indexOf('chatgpt-profile-btn'));
   });
 
   it('keeps the Admin Dashboard shortcut for super admins', () => {
