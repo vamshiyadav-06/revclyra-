@@ -80,9 +80,11 @@ describe('Organisation Admin Console routes', () => {
     expect(html).toContain('id="org-console-knowledge-topics" hidden=""');
   });
 
-  it('separates the parent selection button from the expansion chevron', () => {
+  it('connects both parts of each parent row to the same submenu and expanded state', () => {
     const html = render(adminPath);
-    expect(html).toMatch(/id="org-knowledge-label"[^>]*class="org-console-parent-label" aria-pressed="false"/);
+    expect(html).toMatch(/class="org-console-parent-label" aria-pressed="false" aria-expanded="true" aria-controls="org-dashboard-links"/);
+    expect(html).toMatch(/aria-label="Collapse Admin Dashboard" aria-expanded="true" aria-controls="org-dashboard-links"/);
+    expect(html).toMatch(/id="org-knowledge-label"[^>]*class="org-console-parent-label" aria-pressed="false" aria-expanded="false" aria-controls="org-console-knowledge-links"/);
     const heading = html.match(/<button id="org-knowledge-label"[^>]*>(.*?)<\/button>/)?.[1] ?? '';
     const icon = heading.match(/<svg\b[^>]*>/)?.[0] ?? '';
     for (const attribute of ['width="16"', 'height="16"', 'stroke-width="2"', 'aria-hidden="true"', 'lucide-brain-circuit', 'adm-nav-icon']) {

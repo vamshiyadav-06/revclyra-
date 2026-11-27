@@ -1,5 +1,4 @@
-import { Link } from 'react-router-dom';
-import { Menu, MessageSquare } from 'lucide-react';
+import { Menu } from 'lucide-react';
 import { NewUserSignInToggle } from '../NewUserSignInToggle';
 import { AdminNotifications } from './AdminNotifications';
 
@@ -30,10 +29,6 @@ export function AdminHeader({ menuOpen, onMenu }: AdminHeaderProps) {
 
       <div className="adm-header-actions">
         <NewUserSignInToggle />
-        <Link to="/app" className="adm-pill-btn" title="Switch to the user chat workspace" aria-label="User Chat Workspace">
-          <MessageSquare size={15} strokeWidth={2} aria-hidden="true" className="adm-pill-icon" />
-          <span className="adm-pill-label">User workspace</span>
-        </Link>
         <AdminNotifications />
       </div>
     </header>

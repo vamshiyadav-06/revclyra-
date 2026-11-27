@@ -1,3 +1,16 @@
+## 2026-11-27 - Organisation Admin full-row disclosure
+
+* Extend the Admin Dashboard and Knowledge & AI disclosure area to the label, icon and row padding. Reuse the chevron handlers and maintain the existing selection styling. Knowledge Hub and All topics already use their full rows for disclosure.
+
+## 2026-11-27 - Chat title rollback and Super Admin sidebar navigation
+
+* Move User workspace from the Super Admin header to the sidebar above the profile divider and remove the standalone Settings row. Preserve the Settings route, profile menu, System configuration, sign-in toggle and notifications.
+* Restore first-question chat naming and manual rename behavior. Remove the draft AI summarisation code from the application and withdraw the pending integration patch. The development database was untouched by the title migration.
+
+## 2026-11-27 - Shared chatbot sidebar shortcuts
+
+* Remove the standalone Settings and SAP + BRIM Guide rows from the shared chatbot sidebar. Both Admin Dashboard links and the organisation member's Knowledge Hub link remain above the profile. Settings & Theme stays available from the profile menu.
+
 ## 2026-11-26 - Organisation Admin shortcut in the chatbot footer
 
 * Move the existing organisation console link below SAP + BRIM Guide and above Settings in the chatbot sidebar footer. The existing link styling, destination and role checks carry over.

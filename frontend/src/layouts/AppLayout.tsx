@@ -17,7 +17,6 @@ import {
   X,
   ChevronDown,
   Trash2,
-  Sparkles,
   MessageSquare,
   ShieldCheck,
   Pencil,
@@ -27,7 +26,6 @@ import {
 
 import { BrandLogo } from '../components/navbar/BrandLogo';
 import { ProjectModal } from '../components/projects/ProjectModal';
-import { AssistantGuideModal } from '../components/ui/AssistantGuideModal';
 import { useAuth } from '../context/AuthContext';
 import { OrgConsoleLayout } from '../pages/organisation/OrgConsoleLayout';
 import { ORG_ADMIN_PATH, ORG_HUB_PATH, isOrgAdmin, isOrgUser, postSignInPath, signOutPathFor } from './accountRouting';
@@ -87,7 +85,6 @@ const AccountWorkspace: React.FC = () => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
-  const [helpModalOpen, setHelpModalOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [editingChatId, setEditingChatId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -600,21 +597,8 @@ const AccountWorkspace: React.FC = () => {
           </div>
         </div>
 
-        {/* Bottom Section with Settings and User Profile Icons */}
+        {/* Sidebar shortcuts and user profile */}
         <div className="sidebar-bottom-section">
-          {/* Guide / Help item */}
-          <button
-            className="chatgpt-bottom-row-btn"
-            type="button"
-            onClick={() => setHelpModalOpen(true)}
-            title="SAP BRIM Knowledge Assistant Guide"
-          >
-            <Sparkles size={16} strokeWidth={2.2} className="text-orange-500 shrink-0" />
-            <span className="font-bold text-xs text-slate-800 dark:text-zinc-200 truncate">
-              SAP + BRIM Guide
-            </span>
-          </button>
-
           {isOrgAdmin(user) && (
             <NavLink
               to={ORG_ADMIN_PATH}
@@ -653,20 +637,6 @@ const AccountWorkspace: React.FC = () => {
               </span>
             </NavLink>
           )}
-
-          {/* Settings link */}
-          <NavLink
-            to="/app/settings"
-            className={({ isActive }) =>
-              `chatgpt-bottom-row-btn ${isActive ? 'active-bottom-btn' : ''}`
-            }
-            title="Account and Workspace Settings"
-          >
-            <Settings size={16} strokeWidth={2.2} className="text-slate-600 dark:text-zinc-400 shrink-0" />
-            <span className="font-bold text-xs text-slate-800 dark:text-zinc-200 truncate">
-              Settings
-            </span>
-          </NavLink>
 
           {/* User Profile Card */}
           <div className="relative mt-1" ref={profileMenuRef}>
@@ -809,11 +779,6 @@ const AccountWorkspace: React.FC = () => {
           onSave={handleCreateProject}
         />
       )}
-
-      <AssistantGuideModal
-        isOpen={helpModalOpen}
-        onClose={() => setHelpModalOpen(false)}
-      />
     </div>
   );
 };

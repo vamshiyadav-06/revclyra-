@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { ChevronDown, PanelLeftClose, PanelLeftOpen, Settings, X } from 'lucide-react';
+import { ChevronDown, MessageSquare, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import logoDarkText from '../../../assets/clyptusap-logo-darktext.png';
 import logoWhiteText from '../../../assets/clyptusap-logo.png';
 import iconOnly from '../../../assets/clyptusap-icon.png';
-import { ADMIN_ACCOUNT_LINKS, ADMIN_HOME, ADMIN_NAV_GROUPS, PAGES_WITH_SUBPAGES, groupForPath, type AdminNavItem } from './adminNav';
+import { ADMIN_HOME, ADMIN_NAV_GROUPS, PAGES_WITH_SUBPAGES, groupForPath, type AdminNavItem } from './adminNav';
 import { usePersistentState } from './usePersistentState';
 import { AdminProfileMenu } from './AdminProfileMenu';
 
@@ -109,16 +109,12 @@ export function AdminSidebar({ compact, onToggleCompact, mobileOpen, onClose }: 
         })}
       </nav>
 
+      <Link to="/app" className="adm-nav-link" title="Switch to the user chat workspace" onClick={onClose}>
+        <MessageSquare size={16} strokeWidth={2} aria-hidden="true" className="adm-nav-icon" />
+        <span className="adm-nav-label">User workspace</span>
+        <span className="adm-tip" aria-hidden="true">User workspace</span>
+      </Link>
       <div className="adm-sidebar-footer">
-        {/* Same as the chat sidebar: a Settings row above the account card. It opens the shared Settings page
-            inside the admin portal (/admin/settings), not the chat workspace. */}
-        <NavLink to={ADMIN_ACCOUNT_LINKS.settings} end className="adm-nav-link" title="Account and Workspace Settings" onClick={onClose}>
-          <Settings size={16} strokeWidth={2} aria-hidden="true" className="adm-nav-icon" />
-          <span className="adm-nav-label">Settings</span>
-          <span className="adm-tip" aria-hidden="true">
-            Settings
-          </span>
-        </NavLink>
         <AdminProfileMenu />
       </div>
     </aside>

@@ -46,10 +46,10 @@
 }
 
 .org-console-knowledge-heading { margin: 0; }
-.org-console-parent-row { padding: 0; }
+.org-console-parent-row { gap: 0; padding: 0; }
 .org-console-parent-label,
-.org-console-parent-toggle { display: flex; align-items: center; cursor: pointer; }
-.org-console-parent-label { flex: 1; min-width: 0; gap: inherit; padding: 7px 0 7px 10px; text-align: left; }
+.org-console-parent-toggle { display: flex; align-items: center; align-self: stretch; cursor: pointer; }
+.org-console-parent-label { flex: 1; min-width: 0; gap: 9px; padding: 7px 9px 7px 10px; text-align: left; }
 .org-console-parent-toggle { padding: 7px 10px 7px 0; }
 .org-console-parent-toggle[aria-expanded="false"] .adm-nav-chevron { transform: rotate(-90deg); }
 .org-console-parent-row[data-parent-selected="true"] .adm-nav-icon { color: var(--orange); }

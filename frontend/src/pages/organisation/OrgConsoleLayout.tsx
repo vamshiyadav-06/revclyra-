@@ -33,7 +33,18 @@ function ParentNavRow({ label, labelId, icon: Icon, selected, expanded, controls
 }) {
   return (
     <span className="adm-nav-link org-console-parent-row" data-parent-selected={selected ? 'true' : undefined}>
-      <button id={labelId} type="button" className="org-console-parent-label" aria-pressed={selected} onClick={onSelect}>
+      <button
+        id={labelId}
+        type="button"
+        className="org-console-parent-label"
+        aria-pressed={selected}
+        aria-expanded={expanded}
+        aria-controls={controls}
+        onClick={() => {
+          onSelect();
+          onToggle();
+        }}
+      >
         <Icon size={16} strokeWidth={2} aria-hidden="true" className="adm-nav-icon" />
         <span className="adm-nav-label">{label}</span>
       </button>

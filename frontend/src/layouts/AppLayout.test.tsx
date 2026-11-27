@@ -15,10 +15,10 @@ const { AppLayout } = await import('./AppLayout');
 
 afterEach(() => vi.unstubAllGlobals());
 
-const renderLayout = (user: User) => {
+const renderLayout = (user: User, path = '/app/settings') => {
   auth.user = user;
   const html = renderToStaticMarkup(
-    <MemoryRouter initialEntries={['/app/settings']}>
+    <MemoryRouter initialEntries={[path]}>
       <AppLayout />
     </MemoryRouter>,
   );
@@ -79,42 +79,44 @@ describe('AppLayout sidebar navigation', () => {
     expect(html).toContain('New chat');
   });
 
+  const sidebarFooter = (html: string) => html.slice(html.indexOf('sidebar-bottom-section'), html.indexOf('</aside>'));
+
   it.each<User>([
-    { id: 'i', email: 'i@x.com', name: 'I', account_type: 'individual' },
-    { id: 'a', email: 'a@x.com', name: 'A', is_admin: true },
-  ])('omits the organisation shortcuts for $id while keeping Guide and Settings', (user) => {
-    const html = renderLayout(user);
-    expect(html).not.toMatch(/href="\/(?:app\/)?organisation/);
-    expect(html).not.toContain('Knowledge Hub');
-    expect(html).toContain('SAP + BRIM Guide');
-    expect(html).toContain('href="/app/settings"');
+    { id: 'individual', email: 'i@x.com', name: 'I', account_type: 'individual' },
+    { id: 'member', email: 'm@x.com', name: 'M', account_type: 'organisation', org_role: 'member' },
+    { id: 'owner', email: 'o@x.com', name: 'O', account_type: 'organisation', org_role: 'owner' },
+    { id: 'org-admin', email: 'a@x.com', name: 'A', account_type: 'organisation', org_role: 'admin' },
+    { id: 'super-admin', email: 's@x.com', name: 'S', is_admin: true },
+  ])('omits the Guide and Settings sidebar shortcuts for $id', (user) => {
+    const footer = sidebarFooter(renderLayout(user, '/app'));
+    expect(footer).not.toContain('SAP + BRIM Guide');
+    expect(footer).not.toContain('href="/app/settings"');
   });
 
-  const sidebarLinks = (html: string) => html.slice(html.indexOf('sidebar-bottom-section'));
+  it('places the individual profile directly below the divider', () => {
+    const footer = sidebarFooter(renderLayout({ id: 'i', email: 'i@x.com', name: 'I', account_type: 'individual' }, '/app'));
+    expect(footer).toMatch(/^sidebar-bottom-section"><div[^>]*><button class="chatgpt-profile-btn"/);
+  });
 
   it('gives organisation members a way back to the Knowledge Hub, without the admin dashboard', () => {
-    const html = sidebarLinks(renderLayout({ id: 'm', email: 'm@x.com', name: 'M', account_type: 'organisation', org_role: 'member' }));
-    expect(html).toMatch(/<a[^>]*href="\/app\/organisation"[^>]*>[\s\S]*?Knowledge Hub<\/span><\/a>/);
+    const html = sidebarFooter(renderLayout({ id: 'm', email: 'm@x.com', name: 'M', account_type: 'organisation', org_role: 'member' }, '/app'));
+    expect(html).toMatch(/^sidebar-bottom-section"><a[^>]*href="\/app\/organisation"[^>]*>[\s\S]*?Knowledge Hub<\/span><\/a><div[^>]*><button class="chatgpt-profile-btn"/);
     expect(html).not.toContain('href="/app/organisation/admin"');
     expect(html).not.toContain('Admin Dashboard');
-    expect(html).toContain('href="/app/settings"');
   });
 
-  it.each(['admin', 'owner'] as const)('places the organisation %s console shortcut between the guide and settings', (role) => {
-    const html = renderLayout({ id: role, email: `${role}@x.com`, name: role, account_type: 'organisation', org_role: role });
-    const bottom = sidebarLinks(html);
-    expect(bottom).toMatch(/<a[^>]*href="\/app\/organisation\/admin"[^>]*>[\s\S]*?Admin Dashboard<\/span><\/a>/);
+  it.each(['admin', 'owner'] as const)('shows only the console shortcut above the organisation %s profile', (role) => {
+    const html = renderLayout({ id: role, email: `${role}@x.com`, name: role, account_type: 'organisation', org_role: role }, '/app');
+    const bottom = sidebarFooter(html);
+    expect(bottom).toMatch(/^sidebar-bottom-section"><a[^>]*href="\/app\/organisation\/admin"[^>]*>[\s\S]*?Admin Dashboard<\/span><\/a><div[^>]*><button class="chatgpt-profile-btn"/);
     expect(html.match(/href="\/app\/organisation\/admin"/g)).toHaveLength(1);
     expect(html).not.toContain('href="/admin"');
     expect(html).not.toContain('Knowledge Hub');
-    expect(bottom.indexOf('SAP + BRIM Guide')).toBeLessThan(bottom.indexOf('Admin Dashboard'));
-    expect(bottom.indexOf('Admin Dashboard')).toBeLessThan(bottom.indexOf('href="/app/settings"'));
-    expect(bottom.indexOf('href="/app/settings"')).toBeLessThan(bottom.indexOf('chatgpt-profile-btn'));
   });
 
   it('keeps the Admin Dashboard shortcut for super admins', () => {
-    const html = renderLayout({ id: 'a', email: 'a@x.com', name: 'A', is_admin: true });
-    expect(html).toContain('href="/admin"');
-    expect(html).toContain('Admin Dashboard');
+    const footer = sidebarFooter(renderLayout({ id: 'a', email: 'a@x.com', name: 'A', is_admin: true }, '/app'));
+    expect(footer).toMatch(/^sidebar-bottom-section"><a[^>]*href="\/admin"[^>]*>[\s\S]*?Admin Dashboard<\/span><\/a><div[^>]*><button class="chatgpt-profile-btn"/);
+    expect(footer).not.toContain('href="/app/organisation/admin"');
   });
 });
