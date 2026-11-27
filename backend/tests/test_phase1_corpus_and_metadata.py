@@ -9,14 +9,10 @@ Verifies:
 """
 
 import pytest
-import json
 from pathlib import Path
-from unittest.mock import patch, MagicMock
 
-from backend.app.config import settings
 from backend.app.corpus.tier_definitions import DOCUMENT_TIER_MAPPING
 from backend.app.corpus.module_tagger import tag_chunk_modules
-from backend.app.corpus.identifier_indexer import extract_chunk_identifiers
 from backend.app.services.corpus_service import corpus_service
 from backend.app.services.context_packing_service import context_packing_service
 

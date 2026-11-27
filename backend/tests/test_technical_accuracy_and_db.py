@@ -1,9 +1,4 @@
-import pytest
 import threading
-from backend.app.services.sap_entity_service import (
-    SAP_TECHNICAL_ENTITIES,
-    sap_entity_service,
-)
 from backend.app.services.grounding_service import (
     grounding_service,
     TCODE_PATTERN,

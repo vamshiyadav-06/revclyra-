@@ -12,7 +12,6 @@ from backend.app.services.search import (
     unified_search_service,
     UnifiedSearchService,
     APPROVED_SAP_DOMAINS,
-    SearchHit,
     ImageHit,
 )
 

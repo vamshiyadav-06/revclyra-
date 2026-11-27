@@ -14,8 +14,6 @@ Complies with non-negotiable architectural requirements:
 7. Keep all new retrieval features disabled behind feature flags until explicitly approved.
 """
 
-import os
-import re
 import json
 import hashlib
 import logging
@@ -25,14 +23,12 @@ import urllib.error
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, Any, List, Set, Tuple, Optional
-from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.retrieval.source_registry import (
     source_registry,
-    RegisteredSourceEntry,
-    normalize_canonical_url
+    RegisteredSourceEntry
 )
 from backend.app.models.web_doc_chunk import WebDocChunk
 

@@ -1,6 +1,4 @@
-import io
 import fitz
-import pytest
 from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.services.document_extractor import extract_document

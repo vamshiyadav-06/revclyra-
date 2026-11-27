@@ -1,13 +1,11 @@
 """AUDIT_REPORT F-25: security audit trail. Uses the *_test database."""
 
 import uuid
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.api.documents import authenticate_document_operator
 from backend.app.config import settings
 from backend.app.database import SessionLocal, init_db
 from backend.app.main import app

@@ -1,14 +1,12 @@
 import re
 import logging
 from typing import List, Dict, Any, Optional, Tuple
-from datetime import datetime, timezone
-from sqlalchemy import text, func, and_
+from datetime import datetime
 from sqlalchemy.orm import Session
 
 from backend.app.models.message import Message
 from backend.app.models.chat import Chat
 from backend.app.services.embedding_service import embedding_service
-from backend.app.config import settings
 
 logger = logging.getLogger(__name__)
 

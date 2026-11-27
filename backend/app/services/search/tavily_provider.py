@@ -1,7 +1,6 @@
 """Tavily search provider adapter."""
 
 import logging
-import re
 from typing import List, Optional, Dict, Any
 
 from backend.app.config import settings

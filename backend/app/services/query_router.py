@@ -25,8 +25,6 @@ from backend.app.services.sap_classifier import (
     SAPClassifier,
     SAP_KEYWORDS,
     SAP_CORE_MODULES,
-    SENTIMENTAL_AND_GREETING_PATTERNS,
-    GENERAL_UNRELATED_PATTERNS,
 )
 from backend.app.services.conversation_memory_service import (
     conversation_memory_service,

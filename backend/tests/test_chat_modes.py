@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from backend.app.api import messages as messages_api
+from backend.app.services.retrieval_service import retrieval_service
 from backend.app.schemas.message import MessageCreate
 
 
@@ -56,7 +57,7 @@ def test_sprint_stream_uses_direct_llm_without_rag_or_embeddings(monkeypatch):
         raise AssertionError("Sprint must bypass retrieval and embedding services")
 
     monkeypatch.setattr(messages_api.rag_service, "stream_query", forbidden)
-    monkeypatch.setattr(messages_api.retrieval_service, "retrieve", forbidden)
+    monkeypatch.setattr(retrieval_service, "retrieve", forbidden)
     monkeypatch.setattr(messages_api.conversation_memory_service, "embed_message_content", forbidden)
 
     response = messages_api.handle_sprint_streaming_response(

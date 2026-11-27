@@ -1,11 +1,10 @@
-import os
 import sys
 import json
 import time
 import random
 import logging
 from pathlib import Path
-from typing import Dict, Any, List, Tuple, Set
+from typing import Dict, Any, List, Tuple
 from collections import defaultdict
 
 # Ensure sys.path includes project root
@@ -20,8 +19,6 @@ from backend.app.database import SessionLocal, init_db
 from backend.app.services.rag_service import rag_service
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.llm_service import llm_service
-from backend.app.services.grounding_service import grounding_service
-from backend.app.services.sap_classifier import sap_classifier
 from backend.app.config import settings
 from backend.evaluation.answer_quality_evaluator import answer_quality_evaluator
 

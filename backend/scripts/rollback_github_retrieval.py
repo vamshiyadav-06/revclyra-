@@ -18,7 +18,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from backend.app.database import SessionLocal, engine
+from backend.app.database import SessionLocal
 from backend.app.config import settings
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.repo_chunk import GitHubRepoChunk

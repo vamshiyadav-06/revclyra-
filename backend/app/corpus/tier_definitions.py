@@ -4,7 +4,7 @@ Contains authority metadata for the 40 historical indexed documents. Ten records
 currently index-only; see KNOWLEDGE_BASE_RECONCILIATION.md before rebuilding.
 """
 
-from typing import Dict, Any, List
+from typing import Dict, Any
 
 # Authority tiers:
 # 1. official_sap: Official SAP course manuals, implementation guides, standard documentation, simplification lists

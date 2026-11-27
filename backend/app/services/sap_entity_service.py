@@ -1,5 +1,4 @@
-import re
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 
 # Curated reference registry of verified SAP BRIM & S/4HANA technical entities
 SAP_TECHNICAL_ENTITIES: Dict[str, Dict[str, Any]] = {

@@ -1,6 +1,6 @@
 import re
 import logging
-from typing import List, Dict, Any, Set, Tuple, Optional
+from typing import List, Dict, Any, Set, Optional
 from backend.app.config import settings
 from backend.app.retrieval.source_registry import hostname_matches
 from backend.app.schemas.grounded_generation import PackedChunk, ContextPackingResult

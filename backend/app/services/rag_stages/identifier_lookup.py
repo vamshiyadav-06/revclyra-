@@ -21,7 +21,7 @@ Rules that keep it from promoting every keyword match:
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from backend.app.services.sap_identifier_validator import extract_identifiers
 

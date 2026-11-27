@@ -17,12 +17,10 @@ Enforces non-negotiable architectural rules:
 
 from typing import Dict, Any, List, Optional
 from urllib.parse import urlparse, urlunparse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from backend.app.retrieval.repo_registry import (
-    REGISTERED_REPOSITORIES,
-    RepositoryRegistryEntry,
-    repo_registry as github_repo_registry
+    REGISTERED_REPOSITORIES
 )
 
 

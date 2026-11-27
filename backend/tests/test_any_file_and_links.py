@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.api import chats as chats_api
 from backend.app.main import app
 from backend.app.schemas.message import MAX_ATTACHMENTS, MessageCreate
 from backend.app.security.auth import get_current_user

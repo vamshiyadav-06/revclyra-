@@ -12,7 +12,7 @@ import re
 import json
 import yaml
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 
 MAX_CHUNK_CHARS = 1200
 MIN_CHUNK_CHARS = 80

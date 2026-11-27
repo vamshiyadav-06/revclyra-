@@ -3,7 +3,7 @@
 import logging
 import re
 import urllib.parse
-from typing import List, Optional, Dict
+from typing import List, Optional
 
 from backend.app.services.brim_scope import anchor_web_query, brim_scope_active
 from backend.app.services.search.base import SearchHit, ImageHit

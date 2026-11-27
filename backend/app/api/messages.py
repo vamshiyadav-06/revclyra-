@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 from backend.app.database import get_db, SessionLocal
 from backend.app.models.user import User
-from backend.app.models.chat import Chat
 from backend.app.models.message import Message
 from backend.app.models.citation import Citation
 from backend.app.models.web_source import WebSource
@@ -33,14 +32,12 @@ from backend.app.services.llm_service import (
 from backend.app.services.query_router import QueryRoute, query_router
 from backend.app.services.intent_analyzer import intent_analyzer
 from backend.app.services import document_generator
-from backend.app.services.retrieval_service import retrieval_service
-from backend.app.services.reranking_service import reranking_service
 from backend.app.services.grounding_service import grounding_service
 from backend.app.services.sap_identifier_validator import extract_identifiers, sap_identifier_validator
 from backend.app.services.web_search_service import web_search_service
 from backend.app.services.intelligent_query_router import intelligent_query_router
 from backend.app.services.company_info import COMPANY_ANSWER, is_company_question
-from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, looks_like_follow_up, sap_classifier
+from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, sap_classifier
 from backend.app.services.evidence_markers import strip_markers, StreamingMarkerStripper
 from backend.app.services.conversation_memory_service import MemoryIntent, conversation_memory_service
 from backend.app.services.public_payload import public_done_event

@@ -4,7 +4,6 @@ Verifies archetype planning, diagnostic reasoning requirements, data model integ
 safeguards, and technical classification rules.
 """
 
-import pytest
 from backend.app.services.answer_planner import answer_planner
 from backend.app.services.llm_service import SYSTEM_PROMPT
 from backend.app.services.grounding_service import grounding_service, VERIFIED_STANDARD_SAP_OBJECTS

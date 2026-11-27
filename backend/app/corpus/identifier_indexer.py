@@ -9,7 +9,7 @@ Builds an exact-string identifier index from chunks:
 """
 
 import re
-from typing import Dict, Any, List, Set, Tuple
+from typing import List, Set, Tuple
 
 # Patterns for extracting candidate identifiers (exact case preserved)
 TCODE_CANDIDATE_REGEX = re.compile(r"\b([A-Z][A-Z0-9_]{2,19})\b")

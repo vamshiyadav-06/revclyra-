@@ -11,20 +11,13 @@ Provides:
 import json
 import logging
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Set, Tuple
+from typing import Dict, Any, Optional
 
 from sqlalchemy import text
 
-from backend.app.config import settings
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.database import engine
 from backend.app.corpus.tier_definitions import DOCUMENT_TIER_MAPPING
-from backend.app.corpus.module_tagger import tag_chunk_modules
-from backend.app.corpus.identifier_indexer import (
-    extract_chunk_identifiers,
-    classify_identifier_type,
-    assign_identifier_module
-)
 
 logger = logging.getLogger(__name__)
 

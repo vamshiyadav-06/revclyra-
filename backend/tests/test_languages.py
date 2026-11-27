@@ -99,7 +99,6 @@ def test_question_language_of_prefers_the_explicit_choice():
 
 # ---- the language follows the message, not only Settings ----------------------------------------------------
 
-import json
 from types import SimpleNamespace
 
 from backend.app.api import messages as messages_api

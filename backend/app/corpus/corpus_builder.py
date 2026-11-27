@@ -10,12 +10,11 @@ Processes the live document and chunk inventory in the PostgreSQL database:
 - Validates on 50 hand-checked chunks and reports accuracy with 95% bootstrap CI
 """
 
-import os
 import re
 import json
 import random
 import numpy as np
-from typing import Dict, Any, List, Set, Tuple
+from typing import Dict, Any, List
 from pathlib import Path
 
 from sqlalchemy import text
@@ -26,7 +25,6 @@ from backend.app.corpus.tier_definitions import DOCUMENT_TIER_MAPPING
 from backend.app.corpus.module_tagger import tag_chunk_modules
 from backend.app.corpus.identifier_indexer import (
     extract_chunk_identifiers,
-    classify_identifier_type,
     assign_identifier_module,
     TIER_AUTHORITY_RANK
 )

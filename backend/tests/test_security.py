@@ -1,7 +1,6 @@
 import secrets
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.config import Settings, settings, security_settings_errors

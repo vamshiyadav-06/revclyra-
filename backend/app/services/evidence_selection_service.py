@@ -1,6 +1,6 @@
 import re
 import logging
-from typing import List, Dict, Any, Tuple, Optional
+from typing import List, Dict, Any, Optional
 from backend.app.config import settings
 
 logger = logging.getLogger(__name__)

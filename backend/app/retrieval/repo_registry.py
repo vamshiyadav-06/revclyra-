@@ -5,7 +5,7 @@ and tracks keep/drop statistics, license audit status, and sync times.
 """
 
 from typing import Dict, Any, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class RepositoryRegistryEntry(BaseModel):

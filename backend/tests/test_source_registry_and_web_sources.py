@@ -5,19 +5,14 @@ and Extended Official SAP & Community Sources.
 
 import json
 
-import pytest
-from unittest.mock import MagicMock, patch
 
-from backend.app.config import settings
 from backend.app.retrieval.source_registry import (
     source_registry,
-    normalize_canonical_url,
-    RegisteredSourceEntry
+    normalize_canonical_url
 )
 from backend.app.retrieval.repo_registry import repo_registry, REGISTERED_REPOSITORIES
 from backend.app.retrieval.sap_web_doc_ingest import (
-    sap_web_doc_ingest_service,
-    StructuredTextHTMLParser
+    sap_web_doc_ingest_service
 )
 from backend.app.retrieval.multi_source_compare import multi_source_comparator
 from backend.app.services.confidence_scoring import passage_authority, WEB_AUTHORITY

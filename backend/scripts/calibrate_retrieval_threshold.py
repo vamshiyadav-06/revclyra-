@@ -6,7 +6,6 @@ from typing import Dict, Any, List
 
 from backend.app.database import SessionLocal, init_db
 from backend.app.services.retrieval_service import retrieval_service
-from backend.app.services.reranking_service import reranking_service
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)

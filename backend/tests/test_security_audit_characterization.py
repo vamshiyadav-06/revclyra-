@@ -11,7 +11,6 @@ from backend.app.main import app
 from backend.app.database import get_db
 from backend.app.api import auth as auth_api, chats as chats_api, rag as rag_api
 from backend.app.security.auth import get_current_user, create_access_token
-from backend.app.models.user import User
 from backend.app.schemas.auth import UserRegister
 
 

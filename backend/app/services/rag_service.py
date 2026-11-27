@@ -3,7 +3,7 @@ import logging
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Dict, Any, List, Generator, Optional, Set
 from sqlalchemy.orm import Session
 
@@ -18,7 +18,6 @@ from backend.app.services.web_search_service import web_search_service
 from backend.app.services import token_meter
 from backend.app.services.search import APPROVED_SAP_DOMAINS
 from backend.app.services.evidence_selection_service import evidence_selection_service
-from backend.app.services.answer_planner import answer_planner
 from backend.app.services.answer_style_router import (
     answer_style_router,
     is_cross_component_handoff,

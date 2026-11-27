@@ -11,7 +11,6 @@ Non-negotiable governance constraints:
 - Compares win rates, grounding scores, source authority, latency, and per-module regressions.
 """
 
-import os
 import sys
 import json
 import time
@@ -29,7 +28,6 @@ from backend.app.config import settings
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.reranking_service import reranking_service
 from backend.app.retrieval.multi_source_compare import multi_source_comparator
-from backend.app.retrieval.repo_store import repo_store
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("shadow_eval")
