@@ -9,7 +9,6 @@ Enforces strict pre-embedding filtering:
 5. Emits machine-readable rejection reasons and tracks low-yield thresholds.
 """
 
-import os
 import re
 import json
 import hashlib

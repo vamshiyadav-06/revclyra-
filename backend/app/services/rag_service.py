@@ -3,7 +3,7 @@ import logging
 import re
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Dict, Any, List, Generator, Optional, Set
 from sqlalchemy.orm import Session
 
@@ -18,7 +18,6 @@ from backend.app.services.web_search_service import web_search_service
 from backend.app.services import token_meter
 from backend.app.services.search import APPROVED_SAP_DOMAINS
 from backend.app.services.evidence_selection_service import evidence_selection_service
-from backend.app.services.answer_planner import answer_planner
 from backend.app.services.answer_style_router import (
     answer_style_router,
     is_cross_component_handoff,
@@ -1311,16 +1310,13 @@ class RAGService:
         return PolicyOutcome.PARTIAL, published, trimmed_verification
 
     def query(self, query: str, db: Optional[Session] = None) -> Dict[str, Any]:
-        """Synchronous query convenience entrypoint."""
-        if db is None:
-            from backend.app.database import get_db
-            try:
-                db_gen = get_db()
-                db = next(db_gen)
-            except Exception:
-                from unittest.mock import MagicMock
-                db = MagicMock()
-        return self.process_query(db=db, query=query)
+        """Synchronous query convenience entrypoint (scripts, tests). Without a session it opens one and always
+        closes it; a database problem is raised, never hidden behind a mock session (audit AI-26)."""
+        if db is not None:
+            return self.process_query(db=db, query=query)
+        from backend.app.database import SessionLocal
+        with SessionLocal() as session:
+            return self.process_query(db=session, query=query)
 
     def process_query(
         self,
@@ -1769,11 +1765,7 @@ class RAGService:
     @staticmethod
     def _documents_message(content: str, formats: List[str], owner_id, request: str) -> str:
         """The chat message for a document request: the files are created and linked; if that fails, the content itself."""
-        try:
-            return document_generator.create_documents(owner_id, content, formats, request_title=request)[0]
-        except Exception as exc:
-            logger.warning("Document creation failed (%s)", type(exc).__name__)
-            return content
+        return document_generator.documents_message(owner_id, content, formats, request)
 
     @staticmethod
     def _direct_payload(answer: str, route: QueryRoute, summary: str, source_type: str = "direct_llm") -> Dict[str, Any]:
@@ -2524,9 +2516,7 @@ class RAGService:
                 "stage": "thinking",
                 "message": "Retrieving from conversation memory..."
             }
-            words = ans_text.split(" ")
-            for i, w in enumerate(words):
-                yield {"type": "token", "content": w + (" " if i < len(words) - 1 else "")}
+            yield from self._verified_token_events(ans_text)
 
             follow_ups = followup_service.generate_starter_followups()
             yield {
@@ -2568,9 +2558,7 @@ class RAGService:
                 "stage": "thinking",
                 "message": "Retrieving from conversation memory..."
             }
-            words = ans_text.split(" ")
-            for i, w in enumerate(words):
-                yield {"type": "token", "content": w + (" " if i < len(words) - 1 else "")}
+            yield from self._verified_token_events(ans_text)
 
             follow_ups = followup_service.generate_starter_followups()
             yield {
@@ -2603,9 +2591,7 @@ class RAGService:
             if not hist_msgs:
                 ans_text = "I searched your other conversations, but could not find any earlier discussion matching your query."
                 yield {"type": "status", "stage": "thinking", "message": "Searching conversation history..."}
-                words = ans_text.split(" ")
-                for i, w in enumerate(words):
-                    yield {"type": "token", "content": w + (" " if i < len(words) - 1 else "")}
+                yield from self._verified_token_events(ans_text)
                 yield {
                     "type": "done",
                     "answer": ans_text,
@@ -2667,9 +2653,7 @@ class RAGService:
             if not hist_msgs and not chat_history:
                 ans_text = "I reviewed our conversation history, but could not find any previous mention of that in our messages."
                 yield {"type": "status", "stage": "thinking", "message": "Searching conversation history..."}
-                words = ans_text.split(" ")
-                for i, w in enumerate(words):
-                    yield {"type": "token", "content": w + (" " if i < len(words) - 1 else "")}
+                yield from self._verified_token_events(ans_text)
                 yield {
                     "type": "done",
                     "answer": ans_text,

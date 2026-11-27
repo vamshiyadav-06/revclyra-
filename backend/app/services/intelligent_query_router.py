@@ -26,7 +26,7 @@ class IntelligentQueryRouter:
     """Cheap routing rules; ambiguous intent falls back to the already-run intent analyzer."""
 
     def route(self, original_query: str, rewritten_query: str = "", analysis=None, *, mode: str = "scholar") -> IntelligentRoutingDecision:
-        if not getattr(settings, "INTELLIGENT_ROUTER_ENABLED", True):
+        if not settings.INTELLIGENT_ROUTER_ENABLED:
             return IntelligentRoutingDecision(
                 primary_intent=QueryIntent.GENERAL_SAP_KNOWLEDGE,
                 confidence=1.0,

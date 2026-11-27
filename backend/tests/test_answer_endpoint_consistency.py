@@ -1,0 +1,238 @@
+"""Every answer endpoint applies the same wallet, ownership and rate-limit rules (audit API-01, API-02, API-03).
+
+Before the cleanup, /api/rag/query and /api/rag/query/stream never checked or charged the token wallet, the
+non-streaming POST /chats/{id}/messages checked the balance but never charged, and /api/chats/extract-url
+had no rate-limit budget. These tests pin the shared behaviour."""
+
+import json
+
+import pytest
+from fastapi.responses import JSONResponse
+from fastapi.testclient import TestClient
+from starlette.requests import Request
+
+from backend.app import main
+from backend.app.api import messages as messages_api
+from backend.app.api import rag as rag_api
+from backend.app.database import SessionLocal
+from backend.app.main import app
+from backend.app.models.chat import Chat
+from backend.app.models.message import Message
+from backend.app.models.user import User
+from backend.app.services import token_meter, token_wallet
+from backend.app.services.conversation_memory_service import conversation_memory_service
+from backend.tests.org_helpers import OrgFixtures, headers_for
+
+client = TestClient(app)
+
+ANSWER = "Convergent Invoicing transfers invoicing documents to FI-CA for posting."
+# 6000 estimated LLM tokens (prompt plus reply) cost exactly one full token.
+FULL_TOKEN_CHARS = token_wallet.FULL_COST_LLM_TOKENS * token_meter.CHARS_PER_TOKEN
+
+
+def _result(source_type="knowledge_base"):
+    return {
+        "answer": ANSWER, "source_type": source_type, "grounding_score": 0.9, "citations": [], "web_sources": [],
+        "images": [], "follow_up_questions": [], "verification_status": "verified",
+    }
+
+
+def _metered_answer(source_type="knowledge_base"):
+    """Stands in for the pipeline: one metered provider call worth a full token, then the answer."""
+    def run(*args, **kwargs):
+        token_meter.stage_prompt("p" * (FULL_TOKEN_CHARS - len(ANSWER)))
+        token_meter.record_reply(ANSWER)
+        return _result(source_type)
+    return run
+
+
+def _metered_stream(source_type="knowledge_base"):
+    def run(*args, **kwargs):
+        token_meter.stage_prompt("p" * (FULL_TOKEN_CHARS - len(ANSWER)))
+        token_meter.record_reply(ANSWER)
+        yield {"type": "token", "content": ANSWER}
+        yield {"type": "done", **_result(source_type)}
+    return run
+
+
+@pytest.fixture
+def fx(monkeypatch):
+    monkeypatch.setattr(conversation_memory_service, "embed_message_content", lambda *a, **k: None)
+    fixtures = OrgFixtures()
+    yield fixtures
+    fixtures.cleanup()
+
+
+def _balance_milli(user_id):
+    with SessionLocal() as db:
+        return db.get(User, user_id).token_balance_milli
+
+
+def _empty_wallet(user_id):
+    with SessionLocal() as db:
+        db.query(User).filter(User.id == user_id).update({"token_balance_milli": 0})
+        db.commit()
+
+
+def _sse_events(response):
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+
+
+# --- API-01: /api/rag/query and /api/rag/query/stream ---------------------------------------------------------
+
+@pytest.mark.parametrize("path", ["/api/rag/query", "/api/rag/query/stream"])
+def test_direct_rag_endpoints_refuse_an_empty_wallet(fx, monkeypatch, path):
+    called = []
+    monkeypatch.setattr(rag_api.rag_service, "process_query", lambda *a, **k: called.append(1) or _result())
+    monkeypatch.setattr(rag_api.rag_service, "stream_query", lambda *a, **k: called.append(1) or iter([]))
+    user = fx.user()
+    _empty_wallet(user.id)
+
+    response = client.post(path, headers=headers_for(user.id), json={"query": "What is FI-CA?"})
+
+    assert response.status_code == 402
+    assert response.json()["detail"] == messages_api.OUT_OF_TOKENS
+    assert not called, "no answer is generated for an empty wallet"
+
+
+def test_direct_rag_query_charges_the_wallet_and_saves_usage(fx, monkeypatch):
+    monkeypatch.setattr(rag_api.rag_service, "process_query", _metered_answer())
+    user = fx.user()
+    chat = client.post("/api/chats", headers=headers_for(user.id), json={"title": "t"}).json()
+    before = _balance_milli(user.id)
+
+    response = client.post("/api/rag/query", headers=headers_for(user.id),
+                           json={"query": "What is FI-CA?", "chat_id": chat["id"]})
+
+    assert response.status_code == 200, response.text
+    assert before - _balance_milli(user.id) == token_wallet.MILLI  # one full token, like the chat endpoints
+    with SessionLocal() as db:
+        saved = db.query(Message).filter(Message.id == response.json()["message_id"]).one()
+        assert saved.tokens_used == token_wallet.FULL_COST_LLM_TOKENS and saved.tokens_baseline
+
+
+def test_direct_rag_stream_charges_the_wallet_and_reports_the_balance(fx, monkeypatch):
+    monkeypatch.setattr(rag_api.rag_service, "stream_query", _metered_stream())
+    user = fx.user()
+    before = _balance_milli(user.id)
+
+    response = client.post("/api/rag/query/stream", headers=headers_for(user.id), json={"query": "What is FI-CA?"})
+
+    done = _sse_events(response)[-1]
+    assert done["type"] == "done"
+    assert before - _balance_milli(user.id) == token_wallet.MILLI
+    assert done["token_balance"] == round((before - token_wallet.MILLI) / token_wallet.MILLI, 2)
+    assert done["token_usage"]["used"] == token_wallet.FULL_COST_LLM_TOKENS
+
+
+@pytest.mark.parametrize("path", ["/api/rag/query", "/api/rag/query/stream"])
+def test_a_declined_direct_rag_question_is_free(fx, monkeypatch, path):
+    monkeypatch.setattr(rag_api.rag_service, "process_query", _metered_answer("refusal"))
+    monkeypatch.setattr(rag_api.rag_service, "stream_query", _metered_stream("refusal"))
+    user = fx.user()
+    before = _balance_milli(user.id)
+
+    response = client.post(path, headers=headers_for(user.id), json={"query": "What is the weather?"})
+
+    assert response.status_code == 200
+    assert _balance_milli(user.id) == before
+
+
+def test_direct_rag_answers_for_admins_are_not_metered(fx, monkeypatch):
+    monkeypatch.setattr(rag_api.rag_service, "process_query", _metered_answer())
+    admin = fx.user(is_admin=True)
+    before = _balance_milli(admin.id)
+
+    assert client.post("/api/rag/query", headers=headers_for(admin.id), json={"query": "What is FI-CA?"}).status_code == 200
+    assert _balance_milli(admin.id) == before
+
+
+def test_direct_rag_query_keeps_the_shared_chat_ownership_check(fx, monkeypatch):
+    monkeypatch.setattr(rag_api.rag_service, "process_query", _metered_answer())
+    owner, other = fx.user(), fx.user()
+    chat = client.post("/api/chats", headers=headers_for(owner.id), json={"title": "t"}).json()
+
+    for path in ("/api/rag/query", "/api/rag/query/stream"):
+        response = client.post(path, headers=headers_for(other.id), json={"query": "q", "chat_id": chat["id"]})
+        assert response.status_code == 404 and response.json()["detail"] == "Chat not found"
+
+
+# --- API-02: non-streaming POST /chats/{id}/messages ----------------------------------------------------------
+
+def test_non_streaming_chat_answer_is_charged_like_the_streaming_one(fx, monkeypatch):
+    monkeypatch.setattr(messages_api, "_invoke_rag_process", _metered_answer())
+    user = fx.user()
+    chat = client.post("/api/chats", headers=headers_for(user.id), json={"title": "t"}).json()
+    before = _balance_milli(user.id)
+
+    response = client.post(f"/api/chats/{chat['id']}/messages", headers=headers_for(user.id),
+                           json={"content": "What is FI-CA?"})
+
+    assert response.status_code == 200, response.text
+    assert before - _balance_milli(user.id) == token_wallet.MILLI
+    with SessionLocal() as db:
+        saved = db.query(Message).filter(Message.id == response.json()["id"]).one()
+        assert saved.tokens_used == token_wallet.FULL_COST_LLM_TOKENS
+
+
+def test_a_declined_non_streaming_chat_question_is_free(fx, monkeypatch):
+    monkeypatch.setattr(messages_api, "_invoke_rag_process", _metered_answer("refusal"))
+    user = fx.user()
+    chat = client.post("/api/chats", headers=headers_for(user.id), json={"title": "t"}).json()
+    before = _balance_milli(user.id)
+
+    response = client.post(f"/api/chats/{chat['id']}/messages", headers=headers_for(user.id),
+                           json={"content": "What is the weather?"})
+
+    assert response.status_code == 200
+    assert _balance_milli(user.id) == before
+
+
+# --- API-03: extraction rate limit ----------------------------------------------------------------------------
+
+def _scope(path, method="POST"):
+    return main._rate_limit_scope(Request({"type": "http", "method": method, "path": path, "headers": []}))
+
+
+@pytest.mark.parametrize("path", ["/api/chats/extract-document", "/api/chats/extract-url"])
+def test_both_chat_extraction_endpoints_share_the_extract_budget(path):
+    assert _scope(path)[0] == "extract"
+
+
+def test_extract_url_is_rate_limited(fx, monkeypatch):
+    monkeypatch.setattr(main.settings, "EXTRACT_RATE_LIMIT_PER_MINUTE", 1)
+    user = fx.user()
+    first = client.post("/api/chats/extract-url", headers=headers_for(user.id), json={"url": "not a url"})
+    second = client.post("/api/chats/extract-url", headers=headers_for(user.id), json={"url": "not a url"})
+    assert first.status_code != 429
+    assert second.status_code == 429
+
+@pytest.mark.parametrize("suffix", ["?stream=true", "/stream"])
+@pytest.mark.parametrize("mode", ["sprint", "scholar"])
+def test_stream_entry_points_persist_one_turn_and_dispatch_the_same_history(fx, monkeypatch, suffix, mode):
+    user = fx.user()
+    headers = headers_for(user.id)
+    chat = client.post("/api/chats", headers=headers, json={"title": "New SAP Chat"}).json()
+    content = "How does Convergent Invoicing post to FI-CA?"
+    handler = "handle_sprint_streaming_response" if mode == "sprint" else "handle_streaming_response"
+    dispatched = []
+
+    def capture(chat_id, question, **kwargs):
+        kwargs["user_id"] = kwargs.pop("current_user").id
+        dispatched.append((chat_id, question, kwargs))
+        return JSONResponse({"dispatched": True})
+
+    monkeypatch.setattr(messages_api, handler, capture)
+    response = client.post(f"/api/chats/{chat['id']}/messages{suffix}", headers=headers,
+                           json={"content": content, "mode": mode})
+    assert response.status_code == 200 and response.json() == {"dispatched": True}
+    assert len(dispatched) == 1
+    chat_id, question, args = dispatched[0]
+    assert (chat_id, question) == (chat["id"], content)
+    assert args["chat_history"] == [] and not args["attachments"]
+    assert args["user_id"] == user.id
+    assert args["regeneration_index"] == 0 and not args["is_regeneration"]
+    with SessionLocal() as db:
+        message = db.query(Message).filter_by(chat_id=chat_id).one()
+        assert (message.id, message.role, message.content) == (args["user_message_id"], "user", content)
+        assert db.get(Chat, chat_id).title == "How does Convergent Invoicing post to..."

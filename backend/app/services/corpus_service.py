@@ -11,20 +11,13 @@ Provides:
 import json
 import logging
 from pathlib import Path
-from typing import Dict, Any, List, Optional, Set, Tuple
+from typing import Dict, Any, Optional
 
 from sqlalchemy import text
 
-from backend.app.config import settings
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.database import engine
 from backend.app.corpus.tier_definitions import DOCUMENT_TIER_MAPPING
-from backend.app.corpus.module_tagger import tag_chunk_modules
-from backend.app.corpus.identifier_indexer import (
-    extract_chunk_identifiers,
-    classify_identifier_type,
-    assign_identifier_module
-)
 
 logger = logging.getLogger(__name__)
 
@@ -42,16 +35,6 @@ class CorpusService:
 
     def __init__(self):
         self._identifier_cache: Optional[Dict[str, Dict[str, Any]]] = None
-
-    def get_document_tier(self, filename: str) -> str:
-        """Returns authority tier for a document."""
-        if filename in DOCUMENT_TIER_MAPPING:
-            return DOCUMENT_TIER_MAPPING[filename]["tier"]
-        # Case-insensitive fallback
-        for name, meta in DOCUMENT_TIER_MAPPING.items():
-            if name.lower() == filename.lower():
-                return meta["tier"]
-        return "self_authored"
 
     def initial_source_tier(self, filename: str) -> str:
         """Tier a newly ingested document starts with.
@@ -129,23 +112,6 @@ class CorpusService:
         """Retrieves metadata for an exact-string identifier."""
         index = self.get_identifier_index()
         return index.get(identifier)
-
-    def filter_chunks_by_domain(self, chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        Filters out chunks from off-domain documents when EXCLUDE_OFF_DOMAIN_DOCS is True.
-        When EXCLUDE_OFF_DOMAIN_DOCS is False (default), returns all chunks untouched.
-        """
-        if not getattr(settings, "EXCLUDE_OFF_DOMAIN_DOCS", False):
-            return chunks
-
-        filtered = []
-        for ch in chunks:
-            doc_name = ch.get("document_name") or ch.get("source") or ch.get("document") or ""
-            if not self.is_document_off_domain(doc_name):
-                filtered.append(ch)
-            else:
-                logger.debug(f"Excluding off-domain chunk from {doc_name}")
-        return filtered
 
     def ingest_official_document(
         self,

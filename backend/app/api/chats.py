@@ -22,6 +22,15 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chats", tags=["Chats"])
 
+
+def verify_chat_ownership(chat_id: str, user_id: str, db: Session) -> Chat:
+    """The signed-in user's chat, or 404 "Chat not found" (never 403, so other accounts' chat ids are not
+    confirmed). The single ownership check for every chat-scoped route (chats, messages, rag)."""
+    chat = db.query(Chat).filter(Chat.id == chat_id, Chat.user_id == user_id).first()
+    if not chat:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found")
+    return chat
+
 @router.post("", response_model=ChatResponse, status_code=status.HTTP_201_CREATED)
 def create_chat(
     chat_in: ChatCreate,
@@ -95,17 +104,8 @@ def get_chat(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    # Strictly query by both chat_id and authenticated user_id to prevent enumeration or cross-user leaks
-    chat = db.query(Chat).filter(
-        Chat.id == chat_id,
-        Chat.user_id == current_user.id
-    ).first()
-
-    if not chat:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Chat not found"
-        )
+    # Strictly by both chat_id and the signed-in user: no enumeration or cross-user leaks.
+    chat = verify_chat_ownership(chat_id, current_user.id, db)
 
     return ChatResponse.model_validate(chat)
 
@@ -116,16 +116,7 @@ def update_chat(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    chat = db.query(Chat).filter(
-        Chat.id == chat_id,
-        Chat.user_id == current_user.id
-    ).first()
-
-    if not chat:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Chat not found"
-        )
+    chat = verify_chat_ownership(chat_id, current_user.id, db)
 
     chat.title = chat_in.title.strip()
     chat.updated_at = datetime.now(timezone.utc)
@@ -139,16 +130,7 @@ def delete_chat(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    chat = db.query(Chat).filter(
-        Chat.id == chat_id,
-        Chat.user_id == current_user.id
-    ).first()
-
-    if not chat:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Chat not found"
-        )
+    chat = verify_chat_ownership(chat_id, current_user.id, db)
 
     db.delete(chat)
     db.commit()

@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from importlib import import_module
 from types import SimpleNamespace
 
@@ -164,16 +164,13 @@ def test_identifier_object_type_must_be_established_by_the_same_evidence():
     assert type_check.status == "object_type_unverified" and type_check.critical is True
 
 
-def test_external_sap_search_redacts_credentials_and_contact_data():
-    service = WebSearchService.__new__(WebSearchService)
-    service._cache = {}
-    service._cache_ttl = 3600
-    service.client = MagicMock()
-    service.client.search.return_value = {"results": []}
+def test_external_sap_search_redacts_credentials_and_contact_data(tavily_client):
+    service = WebSearchService()
+    tavily_client.search.return_value = {"results": []}
     query = "SAP BRIM help user alice@example.com API_KEY=super_secret_value 123-456-7890"
     with patch.object(settings, "WEB_FALLBACK_ENABLED", True):
         service.search_sap_authoritative(query)
-    sent = service.client.search.call_args_list[0].kwargs["query"]
+    sent = tavily_client.search.call_args_list[0].kwargs["query"]
     assert "alice@example.com" not in sent
     assert "super_secret_value" not in sent
     assert "123-456-7890" not in sent

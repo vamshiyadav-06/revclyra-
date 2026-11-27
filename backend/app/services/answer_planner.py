@@ -1,5 +1,5 @@
 import re
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any
 
 # Whole words only: substrings misroute "issued", "prefix", "unfixed" to troubleshooting.
 TROUBLESHOOTING_PATTERN = re.compile(

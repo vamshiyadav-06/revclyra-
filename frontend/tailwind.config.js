@@ -24,13 +24,10 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: '#0f172a',
-        brand: brandOrange,
         orange: brandOrange,
         sap: brandOrange,
         slate: {
           700: '#252e42',
-          750: '#1e2638',
           800: '#161d2d',
           850: '#101624',
           900: '#0b101c',
@@ -39,13 +36,8 @@ export default {
       },
       fontFamily: {
         sans: ['"DM Sans"', 'Inter', 'system-ui', 'sans-serif'],
-        display: ['Manrope', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
-      boxShadow: {
-        'brand': '0 10px 30px -10px rgba(255, 102, 0, 0.35)',
-        'brand-glow': '0 0 25px rgba(255, 102, 0, 0.45)',
-      }
     },
   },
   plugins: [],

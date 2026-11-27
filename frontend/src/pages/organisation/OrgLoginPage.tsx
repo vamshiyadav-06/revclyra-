@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { AlertCircle, ArrowRight, Building2, ChevronRight, Eye, EyeOff, Info, KeyRound, Lock, Mail, UserRound } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { AlertCircle, ArrowRight, Building2, ChevronRight, Info, KeyRound, Lock, Mail, UserRound } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { PageMeta } from '../../components/ui/PageMeta';
+import { RevealButton } from '../../components/ui/PasswordReveal';
+import { useSignInForm } from '../../components/auth/useSignInForm';
 import { OrgAuthLayout } from '../../components/organisation/OrgAuthLayout';
 import { useAuth } from '../../context/AuthContext';
 import { ORG_ACTIVATE_PATH, isOrgUser, orgSignInDecision, postSignInPath } from '../../layouts/accountRouting';
@@ -13,15 +15,8 @@ export const OrgLoginPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [unlockKey, setUnlockKey] = useState('');
-  const [unlockRequired, setUnlockRequired] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(() =>
-    searchParams.get('expired') ? 'Your session has expired. Please sign in again.' : null,
-  );
+  const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,
+    setUnlockRequired, loading, setLoading, error, setError, reveal } = useSignInForm(searchParams);
 
   // A signed-in organisation account goes to its workspace. A signed-in individual stays here: they came
   // to sign in to their organisation, and signing in below switches the session.
@@ -102,7 +97,7 @@ export const OrgLoginPage: React.FC = () => {
               <Lock aria-hidden="true" />
               <input
                 id="org-login-password"
-                type={showPassword ? 'text' : 'password'}
+                type={reveal.type}
                 required
                 maxLength={72}
                 autoComplete="current-password"
@@ -111,15 +106,7 @@ export const OrgLoginPage: React.FC = () => {
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Your password"
               />
-              <button
-                type="button"
-                className="auth-reveal"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                aria-pressed={showPassword}
-              >
-                {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-              </button>
+              <RevealButton visible={reveal.visible} onToggle={reveal.toggle} />
             </div>
             <small id="org-login-password-hint" className="auth-hint">
               <strong>First sign-in?</strong> Use the temporary password from your administrator. You&apos;ll choose

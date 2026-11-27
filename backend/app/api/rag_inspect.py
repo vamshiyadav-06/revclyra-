@@ -7,27 +7,25 @@ Provides full transparency into the RAG pipeline:
 - Real-time evidence source winner
 """
 import logging
-from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.database import get_db
 from backend.app.models.document import Document
 from backend.app.models.chunk import DocumentChunk
-from backend.app.security.auth import get_current_user, get_current_admin_user
+from backend.app.security.auth import get_current_admin_user
 from backend.app.models.user import User
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.reranking_service import reranking_service
-from backend.app.services.embedding_service import embedding_service
 from backend.app.services.embedding_profiles import get_profile
 from backend.app.services.llm_service import llm_service, _model_pool_scope, _model_pools
 from backend.app.services.evidence_selection_service import evidence_selection_service
 from backend.app.services.web_search_service import web_search_service
-from backend.app.services.grounding_service import grounding_service
 from backend.app.ingestion.ingest import discover_knowledge_base_files
 
 logger = logging.getLogger(__name__)
@@ -101,15 +99,18 @@ def get_document_status(
     discovered_names = {f.name for f in discovered_files}
 
     indexed_docs = db.query(Document).all()
+    # Chunk and embedding counts for every document in one grouped query, not two COUNTs per document (API-12).
+    counts = {
+        document_id: (total, embedded)
+        for document_id, total, embedded in db.query(
+            DocumentChunk.document_id,
+            func.count(DocumentChunk.id),
+            func.count(DocumentChunk.embedding),
+        ).group_by(DocumentChunk.document_id)
+    }
     indexed_map: Dict[str, Dict] = {}
     for doc in indexed_docs:
-        chunk_count = db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).count()
-        embedded_count = (
-            db.query(DocumentChunk)
-            .filter(DocumentChunk.document_id == doc.id)
-            .filter(DocumentChunk.embedding != None)
-            .count()
-        )
+        chunk_count, embedded_count = counts.get(doc.id, (0, 0))
         indexed_map[doc.filename] = {
             "document_id": str(doc.id),
             "title": doc.title,

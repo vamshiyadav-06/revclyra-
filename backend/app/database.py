@@ -169,7 +169,7 @@ def schema_revision_status():
 
 
 def init_db():
-    from backend.app.models import user, chat, message, document, chunk, citation, web_source, web_image, uploaded_attachment, repo_chunk, web_doc_chunk, shared_prompt, audit_event, organization  # noqa: F401
+    import backend.app.models  # noqa: F401  (registers every table; models/__init__ imports all model modules)
     check_database_connection()
 
     if settings.AUTO_MIGRATE:

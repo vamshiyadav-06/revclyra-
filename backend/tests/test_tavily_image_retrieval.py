@@ -1,4 +1,3 @@
-from unittest.mock import MagicMock
 from unittest.mock import patch
 
 import pytest
@@ -16,10 +15,9 @@ def _image_search_enabled(monkeypatch):
     monkeypatch.setattr(settings, "TAVILY_MAX_IMAGES", 4)
 
 
-def _service_with_response(response):
+def _service_with_response(client, response):
     service = WebSearchService()
-    service.client = MagicMock()
-    service.client.search.return_value = response
+    client.search.return_value = response
     return service
 
 
@@ -29,8 +27,8 @@ def test_visual_intent_is_explicit_and_does_not_match_normal_questions():
     assert not WebSearchService.wants_visuals("What is SAP Convergent Invoicing?")
 
 
-def test_tavily_images_are_normalized_deduplicated_and_sanitized():
-    service = _service_with_response({
+def test_tavily_images_are_normalized_deduplicated_and_sanitized(tavily_client):
+    service = _service_with_response(tavily_client, {
         "images": [
             {
                 "url": "https://cdn.example.com/brim-flow.png",
@@ -57,24 +55,24 @@ def test_tavily_images_are_normalized_deduplicated_and_sanitized():
     assert images[0]["source_title"] == "SAP Help flow"
     assert images[0]["relevance_score"] is None
     assert all(image["url"].startswith("https://") for image in images)
-    assert service.client.search.call_args.kwargs["include_images"] is True
-    assert service.client.search.call_args.kwargs["include_image_descriptions"] is True
+    assert tavily_client.search.call_args.kwargs["include_images"] is True
+    assert tavily_client.search.call_args.kwargs["include_image_descriptions"] is True
 
 
-def test_no_images_or_tavily_failure_degrades_to_empty_images():
-    service = _service_with_response({"results": []})
+def test_no_images_or_tavily_failure_degrades_to_empty_images(tavily_client):
+    service = _service_with_response(tavily_client, {"results": []})
     assert service.search_sap_images("Show SAP BRIM architecture diagram") == []
 
-    service = _service_with_response({})
-    service.client.search.side_effect = TimeoutError("timed out")
+    service = _service_with_response(tavily_client, {})
+    tavily_client.search.side_effect = TimeoutError("timed out")
     assert service.search_sap_images("Show SAP BRIM architecture diagram") == []
 
 
-def test_image_search_is_off_when_the_web_fallback_is_disabled(monkeypatch):
+def test_image_search_is_off_when_the_web_fallback_is_disabled(monkeypatch, tavily_client):
     monkeypatch.setattr(settings, "WEB_FALLBACK_ENABLED", False)
-    service = _service_with_response({"images": [{"url": "https://cdn.example.com/brim-flow.png"}]})
+    service = _service_with_response(tavily_client, {"images": [{"url": "https://cdn.example.com/brim-flow.png"}]})
     assert service.search_sap_images("Show SAP BRIM process flow diagram") == []
-    service.client.search.assert_not_called()
+    tavily_client.search.assert_not_called()
 
 
 def test_normal_image_search_uses_tavily_and_filters_unsafe_image_urls():

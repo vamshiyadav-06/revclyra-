@@ -11,7 +11,7 @@ Tags chunks with one or more SAP BRIM modules:
 """
 
 import re
-from typing import List, Dict, Any, Tuple, Set
+from typing import List, Dict, Tuple
 
 # Compiled module recognition rules with weighted patterns
 MODULE_RULES = {

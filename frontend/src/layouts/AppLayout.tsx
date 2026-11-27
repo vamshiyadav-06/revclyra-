@@ -27,9 +27,11 @@ import {
 import { BrandLogo } from '../components/navbar/BrandLogo';
 import { ProjectModal } from '../components/projects/ProjectModal';
 import { useAuth } from '../context/AuthContext';
+import { useAppearance } from '../hooks/useAppearance';
 import { OrgConsoleLayout } from '../pages/organisation/OrgConsoleLayout';
 import { ORG_ADMIN_PATH, ORG_HUB_PATH, isOrgAdmin, isOrgUser, postSignInPath, signOutPathFor } from './accountRouting';
 import { apiGetChats, apiCreateChat, apiDeleteChat, apiUpdateChat } from '../services/api';
+import { createChatListLoader } from './chatListLoader';
 import { PROJECTS_CHANGED, projectService } from '../services/projectService';
 import { userStorageKey } from '../services/userStorage';
 import type { Chat, Project } from '../types';
@@ -134,37 +136,27 @@ const AccountWorkspace: React.FC = () => {
     };
   }, [user?.id]);
 
-  // Refresh chats list for the signed-in account.
-  const refreshChats = async () => {
-    try {
-      const data = await apiGetChats();
-      setChats(data);
-    } catch {
-      setChats([]);
-    } finally {
-      setChatsLoading(false);
-    }
-  };
+  // Refresh the chat list for the signed-in account on navigation (new chats appear in the sidebar this way).
+  // Only the newest response is applied, and a failed refresh keeps the list already shown instead of
+  // emptying the sidebar.
+  const refreshChats = useMemo(
+    () =>
+      createChatListLoader(() => apiGetChats(), {
+        onLoaded: (data) => {
+          setChats(data);
+          setChatsLoading(false);
+        },
+        onFailed: () => setChatsLoading(false),
+      }),
+    [],
+  );
 
   useEffect(() => {
-    refreshChats();
-  }, [location.pathname]);
+    void refreshChats();
+  }, [location.pathname, refreshChats]);
 
-  useEffect(() => {
-    const applyTheme = () => {
-      const pref = localStorage.getItem('clyptus-appearance');
-      const media = window.matchMedia('(prefers-color-scheme: dark)');
-      const isDark = pref === 'dark' || (pref === 'system' && media.matches);
-      document.documentElement.classList.toggle('dark', isDark);
-    };
-    applyTheme();
-    window.addEventListener('storage', applyTheme);
-    window.addEventListener('theme-change', applyTheme);
-    return () => {
-      window.removeEventListener('storage', applyTheme);
-      window.removeEventListener('theme-change', applyTheme);
-    };
-  }, []);
+  // Light/dark follows Settings, other tabs and (for System) the OS setting; shared with the admin consoles.
+  useAppearance();
 
   useEffect(() => {
     const handleResize = () => {

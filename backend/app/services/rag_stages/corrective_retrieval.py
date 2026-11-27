@@ -26,7 +26,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from backend.app.config import settings
 from backend.app.services.context_packing_service import context_packing_service
 from backend.app.services.rag_stages import deadline
-from backend.app.services.rag_stages.evidence_quality import EvidenceAssessment, MissingItem
+from backend.app.services.rag_stages.evidence_quality import EvidenceAssessment, MissingItem, _rank_score
 from backend.app.services.rag_stages.trace import StageTrace
 from backend.app.services.retrieval_service import RetrievalService
 
@@ -44,13 +44,6 @@ _FILLER = {
     "our", "we", "not", "also", "any", "all", "such", "per", "via", "using", "use", "used", "through", "was",
     "were", "done", "sap",
 }
-
-
-def _rank_score(passage: Dict[str, Any]) -> float:
-    try:
-        return float(passage.get("rerank_score", passage.get("score", 0.0)) or 0.0)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _chunk_key(passage: Dict[str, Any]) -> str:

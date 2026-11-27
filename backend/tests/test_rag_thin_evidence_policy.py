@@ -33,6 +33,7 @@ from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE
 from backend.tests.offline_rag import RAG_QUESTION, offline_rag
 
 # Routes SIMPLE_SAP offline (rule-based router; same question as test_rag_adaptive_router.py).
+OUTSIDE_QUESTION = "How do I grow tomatoes in a greenhouse?"
 SIMPLE_QUESTION = "What is Convergent Invoicing?"
 from backend.tests.test_chat_modes import FakeSession, _sse_events
 
@@ -227,9 +228,9 @@ def test_abstain_when_no_usable_evidence(rag_stages_on):
 def test_abstain_payload_has_the_shape_of_the_other_early_returns(rag_stages_on):
     with offline_rag(rows=[]), _confidence(WEAK), patch.object(settings, "RAG_STAGE_TRACE_ENABLED", False):
         abstain = rag_service.process_query(db=MagicMock(), query=RAG_QUESTION)
-    with offline_rag(), patch("backend.app.services.rag_service.sap_classifier.classify",
-                              return_value=(False, NON_SAP_REFUSAL_RESPONSE)):
-        refusal = rag_service.process_query(db=MagicMock(), query=RAG_QUESTION)
+    with offline_rag() as calls:
+        refusal = rag_service.process_query(db=MagicMock(), query=OUTSIDE_QUESTION)
+        assert calls["generate"] == calls["retrieve"] == 0
     assert refusal["source_type"] == "refusal"
     assert set(refusal) | {"route"} == set(abstain)
     assert abstain["grounding_score"] is None and abstain["is_in_rag_pipeline"] is False
@@ -499,7 +500,7 @@ class _ScholarSession(FakeSession):
         self.added.extend(rows)
 
 
-def _scholar_stream(monkeypatch):
+def _scholar_stream(monkeypatch, question=RAG_QUESTION):
     """Run the real Scholar stream handler for a regular user; (events, stored assistant rows, charges)."""
     session = _ScholarSession()
     charged = []
@@ -510,7 +511,7 @@ def _scholar_stream(monkeypatch):
     monkeypatch.setattr(conversation_memory_service, "embed_message_content", lambda *_a, **_k: None)
     monkeypatch.setattr(conversation_memory_service, "update_rolling_summary", lambda *_a, **_k: None)
     response = messages_api.handle_streaming_response(
-        "chat-id", RAG_QUESTION, chat_history=[], current_user=SimpleNamespace(id="user-id", is_admin=False),
+        "chat-id", question, chat_history=[], current_user=SimpleNamespace(id="user-id", is_admin=False),
         user_message_id="user-message-id", conversation_chars=40000,
     )
     events = _sse_events(response)
@@ -524,9 +525,10 @@ def test_scholar_stream_charges_nothing_for_abstain_and_refusal(rag_stages_on, m
         context, expected_type, expected_answer = offline_rag(rows=[]), INSUFFICIENT_SOURCE_TYPE, INSUFFICIENT_EVIDENCE_RESPONSE
     else:
         context, expected_type, expected_answer = offline_rag(), "refusal", NON_SAP_REFUSAL_RESPONSE
-    with context, _confidence(WEAK), patch("backend.app.services.rag_service.sap_classifier.classify",
-                                           return_value=(outcome != "refusal", NON_SAP_REFUSAL_RESPONSE)):
-        events, stored, charged = _scholar_stream(monkeypatch)
+    with context as calls, _confidence(WEAK):
+        question = OUTSIDE_QUESTION if outcome == "refusal" else RAG_QUESTION
+        events, stored, charged = _scholar_stream(monkeypatch, question)
+        assert calls["generate"] == calls["stream"] == 0
     done = events[-1]
     assert done["type"] == "done" and done["answer"] == expected_answer, events
     assert "token_usage" not in done and "token_balance" not in done  # no popup, no wallet change

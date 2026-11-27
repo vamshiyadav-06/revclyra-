@@ -1,4 +1,4 @@
-from typing import List, Dict, Any
+from typing import Dict, Any
 
 class CitationEvaluator:
     """Evaluates Citation Correctness: document validity, non-empty snippets, and factual grounding."""

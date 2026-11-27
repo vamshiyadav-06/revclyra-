@@ -7,16 +7,9 @@ from fastapi.testclient import TestClient
 from backend.app.database import SessionLocal
 from backend.app.main import app
 from backend.app.models import Message
-from backend.tests.org_helpers import OrgFixtures, headers_for
+from backend.tests.org_helpers import headers_for
 
 client = TestClient(app)
-
-
-@pytest.fixture
-def fx():
-    fixtures = OrgFixtures()
-    yield fixtures
-    fixtures.cleanup()
 
 
 @pytest.fixture

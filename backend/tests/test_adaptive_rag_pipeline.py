@@ -9,13 +9,12 @@ Tests A through F:
 - Test F: Existing Behavior (domain restrictions, citation contract, API stability)
 """
 
-import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 from backend.app.services.answer_planner import answer_planner
-from backend.app.services.answer_style_router import answer_style_router, AnswerType
+from backend.app.services.answer_style_router import answer_style_router
 from backend.app.services.rag_service import RAGService, rag_service
 from backend.app.services.evidence_selection_service import evidence_selection_service
-from backend.app.services.llm_service import llm_service, SYSTEM_PROMPT, EVIDENCE_AWARE_ANSWER_INSTRUCTIONS
+from backend.app.services.llm_service import llm_service
 from backend.app.services.sap_identifier_validator import sap_identifier_validator
 
 
@@ -198,7 +197,6 @@ def test_d_multi_turn_context_retention():
         {"role": "assistant", "content": turn_2_reply},
     ]
     
-    plan_3 = answer_planner.plan_answer(turn_3_query, is_follow_up=True)
     prompt_3 = llm_service._build_answer_prompt(
         turn_3_query,
         SAMPLE_KB[:4],

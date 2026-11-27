@@ -103,7 +103,7 @@ No file in `knowledge_base/` was deleted by this remediation.
   `documents.allowed_groups` (default `{all}`) and the `audit_events` table (`0002`, `0003`). All are additive.
 - Production: set `AUTO_MIGRATE=false` and run `py -3.12 -m alembic -c backend/alembic.ini upgrade head` as a deploy step.
 - Existing access tokens lack the new `iss`/`aud` claims (F-40): every user signs in once more.
-- Production with several API workers: set `REDIS_URL` and `pip install "limits[redis]"` so rate limits and lockout
+- Production with several API workers: set `REDIS_URL` (the Redis client ships with `backend/requirements.txt`) so rate limits and lockout
   are shared (otherwise they are per process; startup logs a warning). Not verified here: no Redis was available.
 - Behind a reverse proxy: set `TRUSTED_PROXIES` to the proxy's IP(s), so client IPs and `https` are taken from its headers.
 - A scratch database `sap_brim_ai_empty_test` (pgvector only, no tables) was created on the local Docker
@@ -149,7 +149,7 @@ F-54 also identifies ten off-domain orphan index records. This remediation did n
 
 Code can't do these; the repo now has scripts and checks for everything else (`DEPLOYMENT.md`, `scripts/production/`).
 
-- [ ] Rotate the Groq, Gemini, OpenRouter and Tavily keys, `JWT_SECRET`, `ADMIN_API_KEY` and admin passwords (item 1 above), then run `python scripts/security/check_rotation.py`.
+- [ ] Rotate the Groq, Gemini, OpenRouter and Tavily keys, `JWT_SECRET`, `ADMIN_API_KEY` and admin passwords (item 1 above), then confirm each old value is rejected (the `scripts/security/check_rotation.py` helper named here before is not in this repository).
 - [ ] Move the project out of OneDrive (or exclude `.env*` from sync) and remove old copies of `.env` from other places. The two `.env.bak` files were deleted on 2026-11-11.
 - [ ] Run the history rewrite in item 2 (the old admin password text is still in earlier commits and on the public `target` remote).
 - [ ] On the server set `BACKUP_UPLOAD_CMD` so backups leave the machine, run `scripts/production/install-backup-cron.sh`, and run `scripts/production/restore-check.sh` once.

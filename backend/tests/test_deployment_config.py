@@ -318,6 +318,31 @@ def test_backend_image_installs_the_hashed_lock_without_unused_vulnerable_packag
     assert {normalise(n) for n in wanted} <= {normalise(n) for n in pinned}
 
 
+def test_pytest_installs_only_with_the_test_dependencies():
+    runtime = LOCK.read_text(encoding="utf-8")
+    test_lock = LOCK.with_name("requirements-test.lock").read_text(encoding="utf-8")
+    for name in ("pytest", "iniconfig", "pluggy"):
+        assert not re.search("^" + name + "==", runtime, re.MULTILINE)
+        assert re.search("^" + name + "==", test_lock, re.MULTILINE)
+    assert "backend/requirements-test.lock" in (ROOT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "requirements-test.lock" not in BACKEND_DOCKERFILE.read_text(encoding="utf-8")
+
+
+def test_windows_dev_launcher_allows_a_disposable_database_override():
+    launcher = (ROOT_DIR / "scripts" / "dev" / "start-backend.ps1").read_text(encoding="utf-8")
+    assert "[string]$DatabaseUrl" in launcher
+    assert "SAP_BRIM_DEV_DATABASE_URL" in launcher
+    assert "$env:DATABASE_URL = $DatabaseUrl" in launcher
+    assert "production .env settings and its database are never modified" in launcher
+
+
+def test_pytest_does_not_globally_hide_deprecation_future_or_user_warnings():
+    pytest_config = (ROOT_DIR / "pytest.ini").read_text(encoding="utf-8")
+    for warning in ("DeprecationWarning", "FutureWarning", "UserWarning"):
+        assert f"ignore::{warning}" not in pytest_config
+        assert f"default::{warning}" in pytest_config
+
+
 def test_public_root_route_hides_service_name_version_and_docs_path_in_production(monkeypatch):
     from backend.app import main
 

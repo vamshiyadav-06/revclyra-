@@ -73,6 +73,16 @@ def metered(events: Iterable[T], meter: TokenMeter) -> Iterator[T]:
         yield item
 
 
+def metered_call(meter: TokenMeter, func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """Runs one synchronous answer call with `meter` active: the non-streaming counterpart of `metered`, so
+    JSON answer endpoints measure (and charge) LLM work exactly like the streaming ones."""
+    token = _active.set(meter)
+    try:
+        return func(*args, **kwargs)
+    finally:
+        _active.reset(token)
+
+
 def stage_prompt(prompt: Optional[str], system_prompt: Optional[str] = None) -> None:
     """A prompt about to be sent; replaces an earlier staged prompt that got no reply."""
     meter = _active.get()

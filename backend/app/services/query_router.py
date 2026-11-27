@@ -16,6 +16,7 @@ Guarantees:
 """
 
 import logging
+from backend.app.services.greeting_patterns import ROUTER_GREETINGS
 import re
 from enum import Enum
 from typing import Dict, Any, List, Optional, Tuple
@@ -25,8 +26,6 @@ from backend.app.services.sap_classifier import (
     SAPClassifier,
     SAP_KEYWORDS,
     SAP_CORE_MODULES,
-    SENTIMENTAL_AND_GREETING_PATTERNS,
-    GENERAL_UNRELATED_PATTERNS,
 )
 from backend.app.services.conversation_memory_service import (
     conversation_memory_service,
@@ -84,20 +83,7 @@ class QueryRouter:
     ]
 
     # Casual Greeting and Chat Patterns
-    CASUAL_GREETING_PATTERNS = [
-        r"^(hi+|hey+|hello+|howdy|hola|namaste|greetings)\b",
-        r"^(good\s+(morning|afternoon|evening|night|day))\b",
-        r"\b(how\s+are\s+you|how\s+r\s+u|how're\s+you|how\s+is\s+it\s+going|how\s+do\s+you\s+feel)\b",
-        r"\b(how\s+(was|is)\s+your\s+(day|week|weekend|morning|evening)|how('s|\s+has)\s+your\s+(day|week)\s+(been|going)|how\s+have\s+you\s+been|what'?s\s+up|wassup)\b",
-        r"\b(what\s+are\s+you\s+doing|what're\s+you\s+doing|what\s+are\s+u\s+doing|what\s+r\s+u\s+doing)\b",
-        r"\b(who\s+are\s+you|what\s+is\s+your\s+name|what's\s+your\s+name|introduce\s+yourself)\b",
-        r"\b(what\s+can\s+you\s+do|what\s+do\s+you\s+do|tell\s+me\s+about\s+yourself|how\s+can\s+you\s+help\s+me)\b",
-        r"\b(thank\s+you|thanks|thx|thank\s+u)\b",
-        r"\b(bye|goodbye|see\s+you|cya|have a (good|great|nice) day)\b",
-        r"^(ok|okay|cool|nice|great|awesome|fine|alright|sure)\b",
-        r"\b(tell\s+me\s+a\s+joke|make\s+me\s+laugh|sing\s+a\s+song|write\s+a\s+poem)\b",
-        r"\b(are\s+you\s+(happy|sad|real|human|ai|bot))\b",
-    ]
+    CASUAL_GREETING_PATTERNS = ROUTER_GREETINGS
 
     # Complex Technical Indicators (Requires RAG)
     COMPLEX_TECHNICAL_PATTERNS = [

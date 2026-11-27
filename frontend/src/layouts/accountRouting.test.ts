@@ -3,7 +3,6 @@ import {
   isOrgAdmin,
   isOrgUser,
   orgAdminRouteDecision,
-  organisationNavTarget,
   orgRouteDecision,
   orgSignInDecision,
   postSignInPath,
@@ -25,13 +24,6 @@ describe('account type helpers', () => {
     expect([individual, legacy, null].map(isOrgUser)).toEqual([false, false, false]);
     expect([member, admin, owner].map(isOrgUser)).toEqual([true, true, true]);
     expect([member, admin, owner, individual].map(isOrgAdmin)).toEqual([false, true, true, false]);
-  });
-
-  it('sends the sidebar Organisation item to the portal or the knowledge hub', () => {
-    expect(organisationNavTarget(individual)).toBe('/organisation');
-    expect(organisationNavTarget(legacy)).toBe('/organisation');
-    expect(organisationNavTarget(member)).toBe('/app/organisation');
-    expect(organisationNavTarget(owner)).toBe('/app/organisation');
   });
 
   it('lands users after sign-in by account type and pending password change', () => {

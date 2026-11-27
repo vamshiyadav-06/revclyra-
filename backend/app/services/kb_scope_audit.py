@@ -10,7 +10,7 @@ exclusion, and only as a proposal for a person to review. The report holds count
 
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Sequence
 
 from backend.app.services.brim_scope import BRIM_STRONG_TERMS, NON_BRIM_SAP_TERMS, contains_term
 

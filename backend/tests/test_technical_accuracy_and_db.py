@@ -1,9 +1,4 @@
-import pytest
 import threading
-from backend.app.services.sap_entity_service import (
-    SAP_TECHNICAL_ENTITIES,
-    sap_entity_service,
-)
 from backend.app.services.grounding_service import (
     grounding_service,
     TCODE_PATTERN,
@@ -51,6 +46,7 @@ def test_grounding_evaluator_distinguishes_real_vs_fabricated():
     fab_tcodes = {m.lower() for m in TCODE_PATTERN.findall(fabricated_text)}
     fab_tables = {m.lower() for m in TABLE_PATTERN.findall(fabricated_text)}
     # The refined patterns correctly ignore XYZ_NONEXISTENT_TABLE and SAP_FAKE_RUN_999 as not SAP patterns
+    assert "sap_fake_run_999" not in fab_tcodes
     assert "xyz_nonexistent_table" not in fab_tables
 
 
@@ -118,3 +114,10 @@ def test_retrieval_service_thread_safe_invalidation():
 
     assert retrieval_service._cache_chunks is None
     assert len(retrieval_service._query_result_cache) == 0
+
+def test_stage_specific_table_patterns_keep_their_existing_scope():
+    from backend.app.services.sap_technical_patterns import SAP_TABLE_REGEX, TABLE_PATTERN, TECH_ID_PATTERN
+
+    assert all(pattern.fullmatch("DFKKOP") for pattern in (SAP_TABLE_REGEX, TABLE_PATTERN, TECH_ID_PATTERN))
+    assert TABLE_PATTERN.fullmatch("BUT099") and not SAP_TABLE_REGEX.fullmatch("BUT099")
+    assert TECH_ID_PATTERN.fullmatch("V_FKK_TEST") and not SAP_TABLE_REGEX.fullmatch("V_FKK_TEST")

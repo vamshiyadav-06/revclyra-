@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from backend.app.database import SessionLocal
 from backend.app.main import app
 from backend.app.services.security_controls import registration_enabled
-from backend.tests.org_helpers import OrgFixtures, headers_for
+from backend.tests.org_helpers import headers_for
 
 client = TestClient(app)
 X = "no-such-id"
@@ -87,13 +87,6 @@ ORG_ADMIN_ROUTES = [
 
 def _call(method, path, body, headers=None):
     return client.request(method, path, json=body, headers=headers or {})
-
-
-@pytest.fixture
-def fx():
-    fixtures = OrgFixtures()
-    yield fixtures
-    fixtures.cleanup()
 
 
 @pytest.fixture

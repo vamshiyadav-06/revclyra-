@@ -158,7 +158,7 @@ def test_pipeline_publishes_the_experts_answer_without_notice_or_web_retry(refer
 
 
 def test_pipeline_strict_mode_still_appends_the_notice(strict, monkeypatch):
-    web = _pipeline(monkeypatch, "A billable item is invoiced first and posted afterwards.")
+    _pipeline(monkeypatch, "A billable item is invoiced first and posted afterwards.")
     monkeypatch.setattr(llm_service, "repair_answer", lambda **k: "")
     result = rag_service.process_query(None, "How is a billable item processed in SAP BRIM?", chat_history=[])
     assert "could not be confirmed" in result["answer"]

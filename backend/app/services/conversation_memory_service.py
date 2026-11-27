@@ -1,14 +1,12 @@
 import re
 import logging
 from typing import List, Dict, Any, Optional, Tuple
-from datetime import datetime, timezone
-from sqlalchemy import text, func, and_
+from datetime import datetime
 from sqlalchemy.orm import Session
 
 from backend.app.models.message import Message
 from backend.app.models.chat import Chat
 from backend.app.services.embedding_service import embedding_service
-from backend.app.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -58,10 +56,6 @@ class ConversationMemoryService:
     - Ensures multi-tenant user isolation (users can never access another user's memory).
     - Maintains compact rolling summaries for long conversations (> 20 messages).
     """
-
-    @staticmethod
-    def sanitize_text(value: str) -> str:
-        return sanitize_for_memory(value)
 
     # =========================================================================
     # INTENT CLASSIFICATION

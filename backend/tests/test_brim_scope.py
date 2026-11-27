@@ -3,7 +3,6 @@ from the BRIM angle) are answered; SAP areas with no BRIM link (HR payroll, PP, 
 are declined for free; the scope reaches the rule-based fallback, the web query and the LLM prompts; an
 answer with no supporting source is labelled. Offline: every model, retrieval and web call is faked."""
 
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest

@@ -38,6 +38,7 @@ from backend.app.security.auth import (
     user_for_access_token,
     verify_password,
 )
+from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.security.ratelimit import client_ip, rate_limiter
 from backend.app.services import audit_log, languages, token_wallet
 from backend.app.services.security_controls import registration_enabled
@@ -65,7 +66,7 @@ def _guard_login(request: Request, email: str, db: Session, unlock_key: Optional
     """Apply the per-IP limit and return a persistently locked account only for key verification."""
     if not rate_limiter.allow("login-ip", client_ip(request), settings.LOGIN_RATE_LIMIT_PER_MINUTE, 60):
         logger.warning("[AUTH] Login throttled: IP rate limit exceeded for client %s", client_ip(request))
-        audit_log.record("login", "denied", request=request, target=email, details={"reason": "ip_rate_limit"})
+        audit_log.record("login", "denied", request=request, target=privacy_fingerprint(email.strip().lower()), details={"reason": "ip_rate_limit"})
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=TOO_MANY_ATTEMPTS)
     user = db.query(User).filter(User.email == email.strip().lower()).first()
     if user is not None and user.login_locked_at is not None:
@@ -74,8 +75,8 @@ def _guard_login(request: Request, email: str, db: Session, unlock_key: Optional
             raise HTTPException(status_code=423, detail=ADMIN_UNLOCK_REQUIRED)
         return user
     if rate_limiter.account_locked(email):
-        logger.warning("[AUTH] Login throttled: account locked for email %s", email)
-        audit_log.record("login", "denied", request=request, target=email, details={"reason": "account_lockout"})
+        logger.warning("[AUTH] Login throttled: account locked for account_ref=%s", privacy_fingerprint(email.strip().lower()))
+        audit_log.record("login", "denied", request=request, target=privacy_fingerprint(email.strip().lower()), details={"reason": "account_lockout"})
         detail = INVALID_LOGIN if unlock_key else ADMIN_UNLOCK_REQUIRED
         raise HTTPException(status_code=423 if not unlock_key else status.HTTP_401_UNAUTHORIZED, detail=detail)
     return None
@@ -171,7 +172,7 @@ def issue_login_token(request: Request, action: str, user: User, db: Session, re
     db.commit()  # expired attributes reload on access below
     start_refresh_session(db, user, response)
     audit_log.record(action, request=request, principal=user)
-    logger.info("[AUTH] User authenticated successfully: %s (role=%s)", user.email, "admin" if user.is_admin else "user")
+    logger.info("[AUTH] User authenticated successfully: user_id=%s (role=%s)", user.id, "admin" if user.is_admin else "user")
     return session_token(user)
 
 
@@ -243,7 +244,7 @@ def login(login_data: UserLogin, request: Request, response: Response, db: Sessi
     if not user:
         locked = _record_login_failure(db, login_data.email)
         logger.warning("[AUTH] Login failed: invalid credentials")
-        audit_log.record("login", "failure", request=request, target=login_data.email.lower())
+        audit_log.record("login", "failure", request=request, target=privacy_fingerprint(login_data.email.strip().lower()))
         if locked:
             raise HTTPException(status_code=423, detail=ADMIN_UNLOCK_REQUIRED)
         raise HTTPException(
@@ -264,7 +265,7 @@ def admin_login(login_data: UserLogin, request: Request, response: Response, db:
             db, locked_user, login_data.password, login_data.unlock_key or "", require_admin=True
         )
         if user is None:
-            audit_log.record("admin_login", "failure", request=request, target=login_data.email.lower(),
+            audit_log.record("admin_login", "failure", request=request, target=privacy_fingerprint(login_data.email.strip().lower()),
                              details={"reason": "invalid_unlock_key_or_password"})
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_LOGIN)
     else:
@@ -272,7 +273,7 @@ def admin_login(login_data: UserLogin, request: Request, response: Response, db:
     if not user:
         locked = _record_login_failure(db, login_data.email)
         logger.warning("[AUTH] Admin login failed: invalid credentials or unauthorized user")
-        audit_log.record("admin_login", "failure", request=request, target=login_data.email.lower())
+        audit_log.record("admin_login", "failure", request=request, target=privacy_fingerprint(login_data.email.strip().lower()))
         if locked:
             raise HTTPException(status_code=423, detail=ADMIN_UNLOCK_REQUIRED)
         raise HTTPException(

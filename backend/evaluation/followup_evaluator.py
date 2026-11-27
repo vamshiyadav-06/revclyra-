@@ -1,4 +1,4 @@
-from typing import List, Dict, Any
+from typing import Dict, Any
 
 class FollowupEvaluator:
     """Evaluates Recommended Follow-up Questions: exactly 3 questions, relevance, distinctness."""

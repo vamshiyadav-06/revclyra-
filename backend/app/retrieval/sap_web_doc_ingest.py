@@ -14,8 +14,6 @@ Complies with non-negotiable architectural requirements:
 7. Keep all new retrieval features disabled behind feature flags until explicitly approved.
 """
 
-import os
-import re
 import json
 import hashlib
 import logging
@@ -25,14 +23,12 @@ import urllib.error
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, Any, List, Set, Tuple, Optional
-from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.retrieval.source_registry import (
     source_registry,
-    RegisteredSourceEntry,
-    normalize_canonical_url
+    RegisteredSourceEntry
 )
 from backend.app.models.web_doc_chunk import WebDocChunk
 
@@ -438,7 +434,9 @@ class SAPWebDocIngestService:
             "failed_or_restricted_sources": failed_count,
             "total_retained_chunks": len(all_chunks),
             "total_unique_content_hashes": len(self._seen_content_hashes),
-            "snapshot_path": str(self.snapshots_dir / "web_doc_chunks.json"),
+            # The file name only: an absolute path would record the operator's machine layout (user profile,
+            # folder names) in a report that may be shared or committed (audit INF-20).
+            "snapshot_path": "web_doc_chunks.json",
             "details": results
         }
 

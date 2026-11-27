@@ -8,6 +8,7 @@ import {
   coverageHeadline,
   formatBytes,
   isBrimCategory,
+  plural,
   planMove,
   sortTopicsForReview,
 } from './brimFormat';
@@ -28,6 +29,11 @@ describe('BRIM format helpers', () => {
     expect(formatBytes(1536)).toBe('1.5 KB');
     expect(formatBytes(5 * 1024 ** 2)).toBe('5.0 MB');
     expect(formatBytes(3.25 * 1024 ** 3)).toBe('3.3 GB');
+  });
+
+  it('formats counts with the shared plural rules', () => {
+    expect(plural(1, 'entry', 'entries')).toBe('1 entry');
+    expect(plural(1200, 'entry', 'entries')).toBe((1200).toLocaleString() + ' entries');
   });
 
   it('labels classification confidence', () => {

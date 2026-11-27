@@ -22,7 +22,6 @@ if str(ROOT_DIR) not in sys.path:
 
 from backend.app.config import settings
 from backend.app.database import SessionLocal, init_db
-from backend.app.retrieval.source_registry import source_registry
 from backend.app.retrieval.sap_web_doc_ingest import sap_web_doc_ingest_service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")

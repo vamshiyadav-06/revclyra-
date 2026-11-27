@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
@@ -31,11 +32,13 @@ from backend.app.models.document import Document
 from backend.app.models.ingestion import IngestionStagedChunk, IngestionTask, TASK_COMPLETED, utcnow
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.services.document_extractor import (
-    PDFPageLimitError, extract_document, extract_pdf_pages, pdf_page_count,
+    PDFPageLimitError, clean_knowledge_text, extract_document, extract_knowledge_pdf_pages, extract_pdf_pages,
+    pdf_page_count,
 )
 from backend.app.services.document_service import document_service
 from backend.app.services.embedding_service import embedding_service
 from backend.app.services.embedding_storage import build_active_profile_rows
+from backend.app.services.sap_release import record_document_release
 
 logger = logging.getLogger("ingestion.executor")
 
@@ -105,17 +108,54 @@ def _embed(texts: List[str]) -> List[List[float]]:
         return embedding_service.embed_batch(texts)
 
 
-def _chunk_pages(pages: List[Dict], filename: str) -> List[Dict]:
+# Text formats that ingest.py splits on their markdown headings; the queue reads them the same way.
+_HEADING_SPLIT_TEXT = {".txt", ".md", ".markdown"}
+_START_SECTION: Tuple[str, str] = ("Overview", "")
+_LEGACY_PAGE_SECTION = re.compile(r"^Page \d+$")
+
+
+def _chunk_pages(pages: List[Dict], filename: str,
+                 section_state: Tuple[str, str] = _START_SECTION) -> Tuple[List[Dict], Tuple[str, str]]:
+    """Chunks cleaned pages with the detected chapter/section carried across pages, exactly as ingest.py does
+    (audit AI-04: chunks used to get section "Page N"). Returns the chunks and the section state after the last
+    page, which the next segment of the same document continues from."""
+    annotated, section_state = document_service.annotate_sections(pages, *section_state)
     chunks: List[Dict] = []
-    for page in pages:
-        text = page.get("text", "")
+    for page in annotated:
+        text = page["text"]
         if not text or len(text.strip()) < 10:
             continue
-        number = page.get("page", 1)
         chunks.extend(document_service.chunk_page_text(
-            text=text, page_number=number, document_name=filename, active_section=f"Page {number}",
+            text=text, page_number=page["page_number"], document_name=filename,
+            active_section=page["active_section"], active_subsection=page["active_subsection"],
         ))
-    return chunks
+    return chunks, section_state
+
+
+_RELEASE_FRONT_PAGES = 3  # release_for_document reads the first three pages
+
+
+def _front_pages(path: Path, total_pages: int) -> List[Dict]:
+    """The first pages release detection reads, for a task resumed before its segments covered them. A separate,
+    bounded read (at most three pages) with the same reader and cleaner as the segments."""
+    return extract_pdf_pages(path, 1, min(_RELEASE_FRONT_PAGES, total_pages), clean=clean_knowledge_text)
+
+
+def _resume_section_state(db: Session, task: IngestionTask) -> Tuple[str, str]:
+    """The section a resumed task continues with: that of its last staged chunk (committed with the checkpoint).
+    Chunks staged by the old executor carry "Page N", which is not a heading, so those start from Overview."""
+    row = db.execute(
+        select(IngestionStagedChunk.section, IngestionStagedChunk.metadata_json)
+        .where(IngestionStagedChunk.task_id == task.id)
+        .order_by(IngestionStagedChunk.chunk_index.desc()).limit(1)
+    ).first()
+    if row is None or not row.section or _LEGACY_PAGE_SECTION.match(row.section):
+        return _START_SECTION
+    try:
+        subsection = (json.loads(row.metadata_json or "{}") or {}).get("subsection", "") or ""
+    except (TypeError, ValueError):
+        subsection = ""
+    return row.section, subsection
 
 
 def _stage_chunks(db: Session, task: IngestionTask, document: Document, chunks: List[Dict]) -> int:
@@ -164,13 +204,30 @@ def _process_pdf(db: Session, task: IngestionTask, document: Document, path: Pat
         task.total_pages = pdf_page_count(path)
         document.page_count = task.total_pages
         _commit(db, task, ctx)
+    # The SAP release is read from the name, title and first three pages, like ingest.py (audit AI-03). A fresh run
+    # re-detects it (a re-processed document never keeps the previous version's release) from the front pages the
+    # segment reads return anyway; only a task resumed before page 3 was read needs a separate front-page read.
+    front_pages: Optional[List[Dict]] = None
+    if task.next_page == 1:
+        front_pages = []
+    elif document.release_checked_at is None:
+        record_document_release(document, _front_pages(path, task.total_pages))
     segment = max(1, settings.INGESTION_SEGMENT_PAGES)
+    section_state = None
     while task.next_page <= task.total_pages:
         _checkpoint(ctx)
         first = task.next_page
         last = min(task.total_pages, first + segment - 1)
-        pages = extract_pdf_pages(path, first, last)
-        staged = _stage_chunks(db, task, document, _chunk_pages(pages, document.filename))
+        if section_state is None:
+            section_state = _START_SECTION if first == 1 else _resume_section_state(db, task)
+        pages = extract_knowledge_pdf_pages(path, first, last)
+        if front_pages is not None:
+            front_pages.extend(page for page in pages if page.get("page", 0) <= _RELEASE_FRONT_PAGES)
+            if len(front_pages) >= min(_RELEASE_FRONT_PAGES, task.total_pages):
+                record_document_release(document, front_pages)
+                front_pages = None
+        chunks, section_state = _chunk_pages(pages, document.filename, section_state)
+        staged = _stage_chunks(db, task, document, chunks)
         task.chunks_staged += staged
         task.next_page = last + 1
         task.stage = f"Processed pages {first}-{last} of {task.total_pages}"
@@ -186,19 +243,31 @@ def _process_whole(db: Session, task: IngestionTask, document: Document, path: P
     document.stage = task.stage
     _commit(db, task, ctx)
     file_bytes = path.read_bytes()
-    extracted = extract_document(document.filename, file_bytes)
-    pages = extracted.get("pages", []) or []
-    full_text = extracted.get("text", "") or ""
+    if path.suffix.lower() in _HEADING_SPLIT_TEXT:
+        # Text and Markdown: split on their headings into sections, exactly as ingest.py reads them (audit AI-03).
+        pages = document_service.extract_text_file(path)
+        extracted = {"page_count": len(pages) or 1}
+        full_text = "\n\n".join(page["text"] for page in pages)
+    else:
+        extracted = extract_document(document.filename, file_bytes)
+        pages = extracted.get("pages", []) or []
+        full_text = extracted.get("text", "") or ""
     if not full_text or len(full_text.strip()) < 10:
         raise PermanentError("NO_READABLE_TEXT")
-    if pages:
-        chunks = _chunk_pages(pages, document.filename)
+    if pages and "active_section" in pages[0]:
+        chunks = [chunk for page in pages for chunk in document_service.chunk_page_text(
+            text=page["text"], page_number=page["page_number"], document_name=document.filename,
+            active_section=page["active_section"], active_subsection=page["active_subsection"],
+        )]
+    elif pages:
+        chunks, _ = _chunk_pages(pages, document.filename)
     else:
         chunks = document_service.chunk_page_text(
             text=full_text, page_number=1, document_name=document.filename, active_section="Overview",
         )
     if not chunks:
         raise PermanentError("NO_READABLE_TEXT")
+    record_document_release(document, pages)
     task.stage = "Creating embeddings..."
     document.stage = task.stage
     _commit(db, task, ctx)

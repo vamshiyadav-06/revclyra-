@@ -73,7 +73,8 @@ def make_user(email, is_admin=False):
                            is_admin=is_admin, role="admin" if is_admin else "consultant", token_version=0,
                            created_at=__import__("datetime").datetime(2026, 1, 1), failed_login_attempts=0,
                            login_locked_at=None, login_unlock_key_hash=None, login_unlock_key_expires_at=None,
-                           account_type="individual", is_active=True, must_change_password=False)
+                           account_type="individual", is_active=True, must_change_password=False,
+                           token_balance_milli=100_000, token_refill_at=None)
 
 
 @pytest.fixture

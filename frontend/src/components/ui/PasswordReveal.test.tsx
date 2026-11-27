@@ -8,6 +8,7 @@ vi.mock('../../context/AuthContext', () => ({
     user: { id: 'u', email: 'u@x.com', name: 'U', must_change_password: true } as User,
     token: null,
     logout: vi.fn(),
+    login: vi.fn(),
     register: vi.fn(),
     adminLogin: vi.fn(),
     applySession: vi.fn(),
@@ -16,7 +17,7 @@ vi.mock('../../context/AuthContext', () => ({
 
 const { ActivationAccountForm } = await import('../organisation/ActivationAccountForm');
 const { OrgChangePasswordPage } = await import('../../pages/organisation/OrgChangePasswordPage');
-const { RegisterPage } = await import('../../pages/RegisterPage');
+const { LoginPage } = await import('../../pages/LoginPage');
 const { AdminLoginPage } = await import('../../pages/admin/AdminLoginPage');
 const { IndividualUsersAdminPanel } = await import('../admin/IndividualUsersAdminPanel');
 
@@ -48,8 +49,13 @@ describe('every password field has its own show/hide eye', () => {
     expect(eyes(html)).toHaveLength(3);
   });
 
-  it('individual sign-up', () => {
-    const html = renderToStaticMarkup(<RegisterPage onSwitchToLogin={vi.fn()} />);
+  // The /login page serves both sign-in and sign-up (mode=register); one password field either way.
+  it('individual sign-in and sign-up', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/login?mode=register']}>
+        <LoginPage />
+      </MemoryRouter>,
+    );
     expect(passwordInputs(html)).toHaveLength(1);
     expect(eyes(html)).toHaveLength(1);
   });

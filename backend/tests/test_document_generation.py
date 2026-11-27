@@ -5,7 +5,6 @@ Files are read back with the same extractors users' uploads go through (offline,
 import io
 import json
 import re
-import sys
 import time
 import zipfile
 from types import SimpleNamespace

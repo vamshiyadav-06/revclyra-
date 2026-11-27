@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { PageMeta } from '../../components/ui/PageMeta';
 import { OrgMembersPanel } from '../../components/organisation/OrgMembersPanel';
@@ -6,8 +6,7 @@ import { OrgActivityPanel } from '../../components/organisation/OrgActivityPanel
 import { OrgSettingsPanel } from '../../components/organisation/OrgSettingsPanel';
 import { ORG_ROLE_LABELS, ORG_STATUS_LABELS, initials, pluralise } from '../../components/organisation/orgFormat';
 import { useAuth } from '../../context/AuthContext';
-import { apiOrgGetMe } from '../../services/api';
-import type { OrgMe } from '../../types';
+import { useOrgMe } from '../../hooks/useOrgMe';
 import '../../components/organisation/organisation.css';
 
 /** /app/organisation/admin: organisation owners and admins manage members, see activity and settings. */
@@ -19,21 +18,9 @@ export const OrgAdminPage: React.FC = () => {
 
 function OrgAdminContent({ section }: { section: 'members' | 'activity' | 'settings' }) {
   const { user } = useAuth();
-  const [me, setMe] = useState<OrgMe | null>(null);
+  const me = useOrgMe();
   const [nameOverride, setNameOverride] = useState<string | null>(null);
   const [contactOverride, setContactOverride] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    apiOrgGetMe()
-      .then((data) => {
-        if (!cancelled) setMe(data);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const organisationName = nameOverride ?? me?.organisation.name ?? user?.organization_name ?? 'Your organisation';
   const role = me?.role ?? user?.org_role ?? undefined;

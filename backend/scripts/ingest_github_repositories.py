@@ -14,10 +14,8 @@ Workflow:
 8. Generation of GITHUB_REPO_INGESTION_REPORT.md and PER_REPO_KEEP_DROP_REPORT.md
 """
 
-import os
 import sys
 import json
-import shutil
 import logging
 import subprocess
 from pathlib import Path
@@ -31,7 +29,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from backend.app.config import settings
 from backend.app.database import SessionLocal, init_db
-from backend.app.retrieval.repo_registry import repo_registry, RepositoryRegistryEntry
+from backend.app.retrieval.repo_registry import repo_registry
 from backend.app.retrieval.license_manager import license_manager
 from backend.app.retrieval.brim_relevance_gate import brim_relevance_gate
 from backend.app.retrieval.repo_chunker import repo_chunker

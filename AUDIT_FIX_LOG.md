@@ -1,6 +1,6 @@
 # Audit fix log
 
-Branch `audit-fixes` (from `security-remediation-20261028` @ `0f44c57`). Findings: `AUDIT_REPORT.md` F-01 – F-59.
+Branch `audit-fixes` (from `security-remediation-20261028` @ `0f44c57`). Findings: `AUDIT_REPORT.md` F-01 – F-59 (that report is not in this repository; `docs/engineering-memory/AUDIT_REPORT.md` is a different, later audit).
 Owner actions and product decisions: `HUMAN_ACTIONS.md`. API/config changes: `CHANGELOG_AUDIT.md`.
 
 ## Summary

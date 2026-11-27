@@ -18,7 +18,7 @@ name: sap_brim
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:0.8.7-pg16  # same pinned image as docker-compose.prod.yml and CI
     container_name: sap_assistant_postgres
     restart: unless-stopped
     environment:

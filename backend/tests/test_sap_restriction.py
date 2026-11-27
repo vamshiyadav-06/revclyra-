@@ -1,4 +1,3 @@
-import pytest
 from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.services.sap_classifier import sap_classifier

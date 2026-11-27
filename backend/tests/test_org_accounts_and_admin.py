@@ -10,17 +10,10 @@ from backend.app.database import SessionLocal
 from backend.app.main import app
 from backend.app.models.organization import Organization
 from backend.app.models.user import User
-from backend.tests.org_helpers import PASSWORD, OrgFixtures, headers_for, random_password, unique
+from backend.tests.org_helpers import PASSWORD, headers_for, random_password, unique
 
 client = TestClient(app)
 NOT_ACTIVE = "This account is not active. Contact your administrator."
-
-
-@pytest.fixture
-def fx():
-    fixtures = OrgFixtures()
-    yield fixtures
-    fixtures.cleanup()
 
 
 def _set(model, row_id, **values):

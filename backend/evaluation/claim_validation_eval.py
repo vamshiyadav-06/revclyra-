@@ -259,11 +259,11 @@ def evaluate(label):
 
     # Source authority classification through the web search normalization path.
     for item in data["authority_cases"]:
-        service = WebSearchService.__new__(WebSearchService)
-        service.api_key, service._cache, service._cache_ttl = "test", {}, 3600
-        service.client = MagicMock()
-        service.client.search.return_value = {"results": [{"url": item["url"], "title": "T", "content": "SAP content."}]}
-        with patch.object(settings, "WEB_FALLBACK_ENABLED", True):
+        service = WebSearchService()
+        sdk = MagicMock()
+        sdk.search.return_value = {"results": [{"url": item["url"], "title": "T", "content": "SAP content."}]}
+        with patch.object(settings, "WEB_FALLBACK_ENABLED", True), \
+                patch("backend.app.services.search.unified_search_service.tavily._client", sdk):
             rows = service.search_sap_authoritative(f"authority probe {item['url']}")
         row = rows[0] if rows else {}
         if "authority_class" in row:

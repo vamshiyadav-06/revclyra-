@@ -15,6 +15,7 @@ import { useOrgSharedMessageIds } from '../hooks/useOrgSharedMessageIds';
 import { isOrgUser } from '../layouts/accountRouting';
 import { answersInProgress } from '../services/answersInProgress';
 import { projectService } from '../services/projectService';
+import { loadChatForScreen } from './chatLoading';
 
 import {
   apiCreateChat,
@@ -173,13 +174,18 @@ export const ChatPage: React.FC = () => {
     setChatMode(DEFAULT_CHAT_MODE);
 
     if (conversationId) {
-      const failure = answersInProgress.takeFailure(conversationId);
-      apiGetMessages(conversationId)
-        .then((loaded) => setMessages(failure ? [...loaded, failureMessage(conversationId, failure)] : loaded))
-        .catch((err) => {
-          console.error('Failed to load messages for chat:', conversationId, err);
+      const chatId = conversationId;
+      const failure = answersInProgress.takeFailure(chatId);
+      // A slow response for a chat the user has already left is dropped ('stale'), so it can never show
+      // one chat's messages under another chat.
+      void loadChatForScreen(chatId, apiGetMessages, (id) => conversationIdRef.current === id).then((result) => {
+        if (result.status === 'loaded') {
+          setMessages(failure ? [...result.messages, failureMessage(chatId, failure)] : result.messages);
+        } else if (result.status === 'failed') {
+          console.error('Failed to load messages for chat:', chatId);
           setMessages([]);
-        });
+        }
+      });
     } else {
       setMessages([]);
     }

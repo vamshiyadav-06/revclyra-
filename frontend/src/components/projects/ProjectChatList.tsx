@@ -1,15 +1,9 @@
+import { formatDateTime } from '../../services/displayFormat';
 import React from 'react';
 import { ArrowUpRight, MessageSquarePlus } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { Chat } from '../../types';
 import { newChatInProjectPath } from './projectPaths';
-
-const lastActivity = (iso: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime())
-    ? ''
-    : date.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-};
 
 /** The chats saved in a project, newest activity first, or the way to start the first one. */
 export const ProjectChatList: React.FC<{ projectId: string; chats: Chat[] | null; error?: string | null }> = ({
@@ -51,7 +45,7 @@ export const ProjectChatList: React.FC<{ projectId: string; chats: Chat[] | null
         <li className="project-chat-row" key={chat.id}>
           <Link to={`/app/chat/${chat.id}`}>
             <strong>{chat.title}</strong>
-            <span>{lastActivity(chat.updated_at)}</span>
+            <span>{formatDateTime(chat.updated_at)}</span>
           </Link>
         </li>
       ))}

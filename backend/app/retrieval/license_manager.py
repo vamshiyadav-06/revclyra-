@@ -7,7 +7,6 @@ Complies with cClyptus.AI SAP BRIM enterprise governance:
 - Restricts distribution/indexing for unverified licenses
 """
 
-import os
 import re
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple

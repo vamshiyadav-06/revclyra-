@@ -13,14 +13,13 @@ Verifies:
 """
 
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
 from backend.app.database import SessionLocal, init_db
 from backend.app.services.query_router import query_router, QueryRoute
 from backend.app.services.rag_service import rag_service
-from backend.app.services.llm_service import llm_service
 from backend.app.models.chat import Chat
 from backend.app.models.message import Message
 

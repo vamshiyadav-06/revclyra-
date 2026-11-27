@@ -18,7 +18,6 @@
 * Per-document advisory locks still prevent concurrent writes to the same document, so data stays consistent.
 * Fix (Phase 2): a database-backed queue (`FOR UPDATE SKIP LOCKED`) or Redis.
 * Status: open.
-
 ## BRIM-002 - "Matching evidence" needs only one authoritative chunk
 
 * Severity: P3 (wording strength). Added 2026-11-24 (checkpoint 3 review L1).
@@ -298,3 +297,8 @@ The RAG pipeline no longer converts retrieved passages into fallback answer text
 * Recommendation: a conftest guard that blanks provider keys so no test can reach a live provider.
 * Fixed 2026-11-16: `backend/tests/conftest.py` blanks `GROQ/GEMINI/OPENROUTER_API_KEY` (and the three fallback keys of each), `LLM_API_KEY` and `WEB_SEARCH_API_KEY` on `settings` and removes them from `os.environ` before any service is imported (the LLM service reads its keys when it is created). `test_no_live_provider_keys.py` (14 parametrised key checks + the LLM service/fallback-key check) pins it; it failed before the guard because the local `.env` holds real keys.
 * Status: fixed.
+# AUDIT-20261127 — Runtime verification is incomplete
+
+* Severity: P2
+* Production Docker images built successfully during the audit cleanup, but the isolated runtime-stack image/health and internal-network verification could not finish: the approval service rejected the required elevated Docker command for exhausted workspace credits. Treat INF-02, INF-10 and INF-21 as implemented but unverified. The temporary isolated stack should be stopped by an operator once Docker authority is available.
+* Status: open.

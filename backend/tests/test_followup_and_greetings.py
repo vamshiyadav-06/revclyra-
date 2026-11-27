@@ -1,4 +1,3 @@
-import pytest
 from backend.app.services.sap_classifier import sap_classifier
 from backend.app.services.query_rewriter import query_rewriter
 

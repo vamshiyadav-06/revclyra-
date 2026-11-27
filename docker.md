@@ -11,7 +11,7 @@ The backend and frontend run on your machine (not in Docker) and connect to this
 | Setting | Value |
 | :--- | :--- |
 | Container | `sap_assistant_postgres` |
-| Image | `pgvector/pgvector:pg16` (PostgreSQL 16 with pgvector) |
+| Image | `pgvector/pgvector:0.8.7-pg16` (PostgreSQL 16 with pgvector) |
 | Host / port (from your machine) | `127.0.0.1` / `5434` |
 | Host / port (from another container on the same Compose network) | `postgres` / `5432` |
 | Database | `sap_brim_ai` |

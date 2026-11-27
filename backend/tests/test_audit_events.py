@@ -1,13 +1,11 @@
 """AUDIT_REPORT F-25: security audit trail. Uses the *_test database."""
 
 import uuid
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app.api.documents import authenticate_document_operator
 from backend.app.config import settings
 from backend.app.database import SessionLocal, init_db
 from backend.app.main import app
@@ -16,6 +14,7 @@ from backend.app.models.chat import Chat
 from backend.app.models.document import Document
 from backend.app.models.message import Message
 from backend.app.models.user import User
+from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.security.auth import create_access_token, hash_password
 
 PASSWORD = "audit-trail-password-1"
@@ -57,7 +56,8 @@ def test_login_success_failure_and_logout_are_recorded(people):
                          headers={"User-Agent": "audit-test-agent"})
         assert ok.status_code == 200
         client.post("/api/auth/logout", headers={"Authorization": f"Bearer {ok.json()['access_token']}"})
-    failure = events(db, action="login", outcome="failure", target=member.email)[0]
+    assert not events(db, action="login", outcome="failure", target=member.email)
+    failure = events(db, action="login", outcome="failure", target=privacy_fingerprint(member.email))[0]
     success = events(db, action="login", outcome="success", actor_id=member.id)[0]
     assert failure.actor_type == "anonymous" and failure.ip
     assert success.actor_type == "user" and success.user_agent == "audit-test-agent"

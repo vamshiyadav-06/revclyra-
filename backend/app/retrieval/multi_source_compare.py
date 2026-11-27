@@ -12,16 +12,13 @@ Coordinates:
 import uuid
 import logging
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
-from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.reranking_service import reranking_service
 from backend.app.services.web_search_service import web_search_service
-from backend.app.services.evidence_selection_service import evidence_selection_service
 from backend.app.retrieval.repo_store import repo_store
-from backend.app.retrieval.brim_relevance_gate import brim_relevance_gate
 from backend.app.retrieval.source_registry import hostname_matches
 
 logger = logging.getLogger(__name__)

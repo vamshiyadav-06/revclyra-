@@ -24,9 +24,6 @@ from backend.app.services.rag_service import rag_service
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.config import settings
 from backend.evaluation.retrieval_evaluator import retrieval_evaluator
-from backend.evaluation.grounding_evaluator import grounding_evaluator
-from backend.evaluation.citation_evaluator import citation_evaluator
-from backend.evaluation.followup_evaluator import followup_evaluator
 from backend.evaluation.answer_quality_evaluator import answer_quality_evaluator
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
