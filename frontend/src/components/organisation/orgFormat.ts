@@ -5,18 +5,6 @@ export const PASSWORD_MIN = 12;
 export const PASSWORD_MAX = 72;
 export const COMMENT_MAX = 2000;
 
-/** Knowledge hub categories (key → label), in the contract's order. */
-export const KNOWLEDGE_CATEGORIES: ReadonlyArray<{ key: string; label: string }> = [
-  { key: 'cc', label: 'Convergent Charging (CC)' },
-  { key: 'ci', label: 'Convergent Invoicing (CI)' },
-  { key: 'som', label: 'Subscription Order Management (SOM)' },
-  { key: 'fica', label: 'FI-CA' },
-  { key: 'integration', label: 'SAP BRIM Integration' },
-  { key: 'troubleshooting', label: 'Troubleshooting' },
-  { key: 'architecture', label: 'Architecture and Configuration' },
-  { key: 'general', label: 'General SAP' },
-];
-
 export const ORG_STATUS_LABELS: Record<OrganisationStatus, string> = {
   requested: 'Requested',
   pending_activation: 'Pending activation',

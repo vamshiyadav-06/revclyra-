@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from 'react';
 import type { Message, TokenSavingsSummary, TokenUsage } from '../../types';
 
 /** Shown on hover: how the saving is estimated and what it is compared with. */
@@ -77,28 +76,4 @@ export const accountSavingsText = (summary: TokenSavingsSummary): { headline: st
       ? `Across ${answers} · ${percent}% fewer tokens than other AI chatbots would use.`
       : `Across ${answers}.`,
   };
-};
-
-/** Counts smoothly from `initial` (then from the last shown value) to `target`, so the number runs up. */
-export const useCountUp = (target: number, initial = target, durationMs = 900): number => {
-  const [value, setValue] = useState(initial);
-  const valueRef = useRef(initial);
-
-  useEffect(() => {
-    const from = valueRef.current;
-    if (from === target) return;
-    const start = performance.now();
-    let frame = 0;
-    const step = (now: number) => {
-      const progress = Math.min(1, (now - start) / durationMs);
-      const next = Math.round(from + (target - from) * (1 - (1 - progress) ** 3));
-      valueRef.current = next;
-      setValue(next);
-      if (progress < 1) frame = requestAnimationFrame(step);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [target, durationMs]);
-
-  return value;
 };

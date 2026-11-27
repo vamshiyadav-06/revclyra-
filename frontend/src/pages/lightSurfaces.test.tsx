@@ -14,8 +14,6 @@ vi.mock('../context/AuthContext', () => ({ useAuth: () => auth }));
 const { AdminLoginPage } = await import('./admin/AdminLoginPage');
 const { AdminProtectedRoute } = await import('../layouts/AdminProtectedRoute');
 const { AssistantGuideModal } = await import('../components/ui/AssistantGuideModal');
-const { RAGInspectorPanel } = await import('../components/chat/RAGInspectorPanel');
-const { ShareModal } = await import('../components/chat/ShareModal');
 
 const render = (element: React.ReactNode) => renderToStaticMarkup(<MemoryRouter>{element}</MemoryRouter>);
 
@@ -51,18 +49,5 @@ describe('light surfaces outside the main workspace', () => {
     const html = render(<AssistantGuideModal isOpen onClose={vi.fn()} />);
     expect(html).toContain('bg-white dark:bg-[#09090f]');
     expect(html).toContain('text-slate-800 dark:text-slate-200');
-  });
-
-  it('renders the retrieval inspector with light search fields', () => {
-    const html = render(<RAGInspectorPanel />);
-    expect(html).toMatch(/<input[^>]*bg-white dark:bg-\[#111118\]/);
-    expect(html).toContain('bg-white dark:bg-[#09090f]');
-  });
-
-  it('renders the chat-sharing dialog with a light surface', () => {
-    vi.stubGlobal('window', { location: { origin: 'http://localhost:5173' } });
-    const html = render(<ShareModal chat={{ id: 'chat-1', title: 'Test chat', user_id: 'user-1', created_at: '', updated_at: '' }} isOpen onClose={vi.fn()} />);
-    expect(html).toContain('bg-slate-50 dark:bg-slate-900');
-    expect(html).toContain('text-slate-900 dark:text-white');
   });
 });

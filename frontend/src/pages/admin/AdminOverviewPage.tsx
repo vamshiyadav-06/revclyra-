@@ -13,7 +13,7 @@ import {
   apiAdminListOrganisations,
   apiGetDocuments,
 } from '../../services/api';
-import type { DocumentCounts } from '../../types';
+import type { DocumentCounts, LoadState } from '../../types';
 import { AdminCardHeader } from '../../components/admin/shell/AdminCardHeader';
 import { AdminTile } from '../../components/admin/shell/AdminTile';
 import { onAdminDataChanged } from '../../components/admin/shell/adminEvents';
@@ -21,7 +21,7 @@ import { useRefreshSpinner } from '../../components/ui/useRefreshSpinner';
 import { ORG_STATUS_LABELS } from '../../components/organisation/orgFormat';
 import { ORG_STATUS_ORDER, buildAttentionItems, countOrganisations, type OrganisationCounts } from './adminStats';
 
-type Source<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'error'; message: string };
+type Source<T> = LoadState<T>;
 
 interface OverviewData {
   organisations: Source<OrganisationCounts>;

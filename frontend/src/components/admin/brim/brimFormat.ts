@@ -1,7 +1,8 @@
 import type { BrimCategoryId, BrimCoverage, BrimFolderDocument, BrimTopic, BrimTopicStatus } from '../../../services/api';
+import type { LoadState } from '../../../types';
 
-/** Loading state of a BRIM page; tests pass a settled state in directly. */
-export type BrimLoad<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'error'; message: string };
+/** Loading state of a BRIM page (the shared LoadState); tests pass a settled state in directly. */
+export type BrimLoad<T> = LoadState<T>;
 
 export const BRIM_CATEGORY_IDS: BrimCategoryId[] = ['som', 'cc', 'ci', 'fica', 'cm', 'rar', 'cross_module', 'unclassified'];
 

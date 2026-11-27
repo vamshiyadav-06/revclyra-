@@ -5,8 +5,9 @@ import { KnowledgeHubView, type KnowledgeTopicSidebar } from '../../components/o
 import { KnowledgeAnswerDrawer } from '../../components/organisation/KnowledgeAnswerDrawer';
 import { useAuth } from '../../context/AuthContext';
 import { isOrgAdmin } from '../../layouts/accountRouting';
-import { apiOrgGetCategories, apiOrgGetMe, apiOrgListKnowledge, apiOrgSetLike } from '../../services/api';
-import type { KnowledgeCategory, OrgMe, SharedAnswerSummary } from '../../types';
+import { apiOrgGetCategories, apiOrgListKnowledge, apiOrgSetLike } from '../../services/api';
+import { useOrgMe } from '../../hooks/useOrgMe';
+import type { KnowledgeCategory, SharedAnswerSummary } from '../../types';
 import '../../components/organisation/organisation.css';
 
 const PAGE_SIZE = 20;
@@ -25,7 +26,7 @@ const listKeyOf = (category: string, query: string) => `${category}\u0000${query
 export const OrgKnowledgeHubPage: React.FC = () => {
   const { user } = useAuth();
   const topicSidebar = useOutletContext<KnowledgeTopicSidebar | undefined>();
-  const [me, setMe] = useState<OrgMe | null>(null);
+  const me = useOrgMe();
   const [categories, setCategories] = useState<KnowledgeCategory[]>([]);
   const [category, setCategory] = useState('');
   const [search, setSearch] = useState('');
@@ -47,16 +48,7 @@ export const OrgKnowledgeHubPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    apiOrgGetMe()
-      .then((data) => {
-        if (!cancelled) setMe(data);
-      })
-      .catch(() => undefined);
     refreshCategories();
-    return () => {
-      cancelled = true;
-    };
   }, [refreshCategories]);
 
   // Debounce typing before searching.
