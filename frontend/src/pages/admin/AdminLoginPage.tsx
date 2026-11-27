@@ -6,6 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import iconOnly from '../../assets/clyptusap-icon.png';
 import { ApiError } from '../../services/api';
 import { RevealButton, usePasswordReveal } from '../../components/ui/PasswordReveal';
+import { expiredSessionError } from '../../components/auth/sessionExpired';
 
 export const AdminLoginPage: React.FC = () => {
   const { user, token, adminLogin } = useAuth();
@@ -18,7 +19,7 @@ export const AdminLoginPage: React.FC = () => {
   const [unlockKey, setUnlockKey] = useState('');
   const [unlockRequired, setUnlockRequired] = useState(false);
   const [error, setError] = useState<string | null>(() =>
-    new URLSearchParams(window.location.search).get('expired') ? 'Your session has expired. Please sign in again.' : null
+    expiredSessionError(new URLSearchParams(window.location.search))
   );
   const [loading, setLoading] = useState(false);
 

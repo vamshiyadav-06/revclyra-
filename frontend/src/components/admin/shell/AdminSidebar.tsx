@@ -1,9 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { Link, NavLink, useLocation } from 'react-router-dom';
-import { ChevronDown, PanelLeftClose, PanelLeftOpen, Settings, X } from 'lucide-react';
-import logoDarkText from '../../../assets/clyptusap-logo-darktext.png';
-import logoWhiteText from '../../../assets/clyptusap-logo.png';
-import iconOnly from '../../../assets/clyptusap-icon.png';
+import { NavLink, useLocation } from 'react-router-dom';
+import { ChevronDown, Settings } from 'lucide-react';
+import { AdminBrand } from './AdminBrand';
 import { ADMIN_ACCOUNT_LINKS, ADMIN_HOME, ADMIN_NAV_GROUPS, PAGES_WITH_SUBPAGES, groupForPath, type AdminNavItem } from './adminNav';
 import { usePersistentState } from './usePersistentState';
 import { AdminProfileMenu } from './AdminProfileMenu';
@@ -56,26 +54,15 @@ export function AdminSidebar({ compact, onToggleCompact, mobileOpen, onClose }: 
 
   return (
     <aside id="adm-sidebar" className={`adm-sidebar${mobileOpen ? ' is-open' : ''}`} aria-label="Super Admin">
-      <div className="adm-brand">
-        <Link to={ADMIN_HOME.to} className="adm-brand-link" aria-label="Clyptus Super Admin home" onClick={onClose}>
-          <img src={logoDarkText} alt="Clyptus" className="adm-brand-full adm-brand-light" />
-          <img src={logoWhiteText} alt="Clyptus" className="adm-brand-full adm-brand-dark" />
-          <img src={iconOnly} alt="Clyptus" className="adm-brand-icon" />
-        </Link>
-        <button
-          type="button"
-          className="adm-icon-btn adm-compact-btn"
-          aria-pressed={compact}
-          aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar to icons'}
-          title={compact ? 'Expand sidebar' : 'Collapse sidebar'}
-          onClick={onToggleCompact}
-        >
-          {compact ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
-        </button>
-        <button ref={closeRef} type="button" className="adm-icon-btn adm-sidebar-close" aria-label="Close navigation" onClick={onClose}>
-          <X size={18} aria-hidden="true" />
-        </button>
-      </div>
+      <AdminBrand
+        home={ADMIN_HOME.to}
+        homeLabel="Clyptus Super Admin home"
+        compact={compact}
+        onToggleCompact={onToggleCompact}
+        onClose={onClose}
+        closeRef={closeRef}
+        compactTooltip
+      />
 
       <nav className="adm-nav" aria-label="Super Admin sections">
         <NavItemLink item={ADMIN_HOME} onNavigate={onClose} />

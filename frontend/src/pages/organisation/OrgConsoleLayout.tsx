@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useMatch } from 'react-router-dom';
-import { Activity, BookOpen, BrainCircuit, ChevronDown, LayoutDashboard, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Settings2, Users, X, type LucideIcon } from 'lucide-react';
-import logoDarkText from '../../assets/clyptusap-logo-darktext.png';
-import logoWhiteText from '../../assets/clyptusap-logo.png';
-import iconOnly from '../../assets/clyptusap-icon.png';
+import { Activity, BookOpen, BrainCircuit, ChevronDown, LayoutDashboard, Menu, MessageSquare, Settings2, Users, type LucideIcon } from 'lucide-react';
+import { AdminBrand } from '../../components/admin/shell/AdminBrand';
 import { AdminProfileMenu } from '../../components/admin/shell/AdminProfileMenu';
 import { usePersistentState } from '../../components/admin/shell/usePersistentState';
 import type { KnowledgeTopicSidebar } from '../../components/organisation/KnowledgeHubView';
@@ -104,25 +102,15 @@ export function OrgConsoleLayout() {
       <a href="#org-console-main" className="adm-skip">Skip to content</a>
 
       <aside id="org-console-sidebar" className="adm-sidebar" aria-label="Organisation Admin">
-        <div className="adm-brand">
-          <Link to={ORG_ADMIN_PATH} className="adm-brand-link" aria-label="Clyptus Organisation Admin home" onClick={closeOnNavigate}>
-            <img src={logoDarkText} alt="Clyptus" className="adm-brand-full adm-brand-light" />
-            <img src={logoWhiteText} alt="Clyptus" className="adm-brand-full adm-brand-dark" />
-            <img src={iconOnly} alt="Clyptus" className="adm-brand-icon" />
-          </Link>
-          <button
-            type="button"
-            className="adm-icon-btn adm-compact-btn"
-            aria-pressed={compact}
-            aria-label={compact ? 'Expand sidebar' : 'Collapse sidebar to icons'}
-            onClick={() => setCompact((value) => !value)}
-          >
-            {compact ? <PanelLeftOpen size={18} aria-hidden="true" /> : <PanelLeftClose size={18} aria-hidden="true" />}
-          </button>
-          <button ref={closeRef} type="button" className="adm-icon-btn adm-sidebar-close" aria-label="Close navigation" onClick={closeDrawer}>
-            <X size={18} aria-hidden="true" />
-          </button>
-        </div>
+        <AdminBrand
+          home={ORG_ADMIN_PATH}
+          homeLabel="Clyptus Organisation Admin home"
+          compact={compact}
+          onToggleCompact={() => setCompact((value) => !value)}
+          onClose={closeDrawer}
+          onNavigate={closeOnNavigate}
+          closeRef={closeRef}
+        />
 
         <nav className="adm-nav" aria-label="Organisation Admin sections">
           <div className="adm-nav-group" role="group" aria-labelledby="org-management-label">
