@@ -1,9 +1,8 @@
 import sys
 import json
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List
 from sqlalchemy.orm import Session
 
 # Ensure project root is on sys.path if invoked directly
@@ -20,31 +19,15 @@ from backend.app.services.document_service import document_service
 from backend.app.services.corpus_service import corpus_service
 from backend.app.services.embedding_service import embedding_service
 from backend.app.services.retrieval_service import retrieval_service
-from backend.app.services.sap_release import detect_sap_release
+# Shared with the upload queue (executor.py); imported here so run_ingestion keeps calling them by these names
+# (tests patch ingest.reset_document_release / ingest.record_document_release).
+from backend.app.services.sap_release import record_document_release, release_for_document, reset_document_release  # noqa: F401
 from backend.app.security.log_safety import privacy_fingerprint
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("ingestion")
 
 SUPPORTED_EXTENSIONS = {".pdf", ".txt", ".md", ".markdown"}
-
-
-def release_for_document(filename: str, title: str, pages: List[Dict[str, Any]]) -> Optional[str]:
-    """The explicit SAP release a document is for, read from its name, title and first three pages; None if unknown."""
-    front_text = "\n".join(str(page.get("text") or "") for page in pages[:3])
-    return detect_sap_release(filename, title, front_text) or None
-
-
-def reset_document_release(doc: Document) -> None:
-    """Forget release metadata so a changed document is re-detected from its new contents."""
-    doc.sap_release = None
-    doc.release_checked_at = None
-
-
-def record_document_release(doc: Document, pages: List[Dict[str, Any]]) -> None:
-    """Detect and store the release (NULL when unknown) and mark the document as examined."""
-    doc.sap_release = release_for_document(doc.filename, doc.title, pages)
-    doc.release_checked_at = datetime.now(timezone.utc)
 
 
 def backfill_release_if_unchecked(db: Session, doc: Document, doc_path: Path, file_ref: str) -> bool:

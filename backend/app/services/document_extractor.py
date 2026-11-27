@@ -2,7 +2,7 @@ import io
 import re
 import logging
 from functools import lru_cache
-from typing import Dict, Any, List, Optional
+from typing import Callable, Dict, Any, List, Optional
 from pathlib import Path
 from backend.app.config import settings
 from backend.app.security.log_safety import privacy_fingerprint
@@ -11,23 +11,50 @@ logger = logging.getLogger(__name__)
 
 MAX_CHARACTERS_PER_DOCUMENT = 150000
 MAX_IMAGE_PIXELS = 25_000_000
+TRUNCATION_MARKER = "\n\n[Document content truncated to fit token limits]"
 
 
 class PDFPageLimitError(ValueError):
     pass
 
 
-def clean_extracted_text(text: str) -> str:
-    """Cleans raw text by removing non-printable glyphs and normalizing whitespace."""
-    if not text:
-        return ""
-    # Filter private-use unicode glyphs and replacement chars
-    text = re.sub(r"[\ue000-\uf8ff\ufffd]", " ", text)
-    # Normalize line breaks and tabs
+# Private-use unicode glyphs and replacement characters left by PDF fonts.
+_PRIVATE_USE_GLYPHS = re.compile(r"[\ue000-\uf8ff\ufffd]")
+
+
+def _normalize_whitespace(text: str) -> str:
     text = re.sub(r"\r\n|\r", "\n", text)
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def strip_sap_help_boilerplate(text: str) -> str:
+    """Removes the repeated SAP Help Portal headers and footers ("Generated on: ...", "Page 2 of 9", the
+    S/4HANA running header) without dropping technical content."""
+    text = re.sub(r"Warning\s+This document has been generated from SAP Help Portal[^\n]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"Original content:\s*https?://help\.sap\.com[^\n]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"Generated on:\s*\d{4}-\d{2}-\d{2}[^\n]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?i)\bPage\s+\d+(\s+of\s+\d+)?\b", "", text)
+    text = re.sub(r"(?i)SAP S/4HANA\s*\|\s*\d{4}[^\n]*", "", text)
+    return text
+
+
+def clean_extracted_text(text: str) -> str:
+    """Cleans raw text by removing non-printable glyphs and normalizing whitespace. Used for chat attachments,
+    which keep every line of the user's document."""
+    if not text:
+        return ""
+    return _normalize_whitespace(_PRIVATE_USE_GLYPHS.sub(" ", text))
+
+
+def clean_knowledge_text(text: str) -> str:
+    """clean_extracted_text plus SAP Help Portal boilerplate removal: the one cleaner for knowledge-base
+    documents on both ingestion paths (ingest.py and the upload queue), so a document yields the same chunks
+    whichever path indexes it (audit AI-03/AI-05)."""
+    if not text:
+        return ""
+    return _normalize_whitespace(strip_sap_help_boilerplate(_PRIVATE_USE_GLYPHS.sub(" ", text)))
 
 
 def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
@@ -89,8 +116,7 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
 
     full_text = "\n\n".join(full_text_chunks).strip()
     if len(full_text) > MAX_CHARACTERS_PER_DOCUMENT:
-        marker = "\n\n[Document content truncated to fit token limits]"
-        full_text = full_text[:MAX_CHARACTERS_PER_DOCUMENT - len(marker)] + marker
+        full_text = full_text[:MAX_CHARACTERS_PER_DOCUMENT - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
 
     preview = full_text[:300].strip() + ("..." if len(full_text) > 300 else "")
 
@@ -125,16 +151,18 @@ def pdf_page_count(path: Path) -> int:
     return count
 
 
-def extract_pdf_pages(path: Path, first_page: int, last_page: int) -> List[Dict[str, Any]]:
+def extract_pdf_pages(path: Path, first_page: int, last_page: int,
+                      clean: Callable[[str], str] = clean_extracted_text) -> List[Dict[str, Any]]:
     """Cleaned text of pages first_page..last_page (1-based, inclusive), the same per-page result as
-    extract_from_pdf. Only that range is read, so memory stays bounded for very large documents."""
+    extract_from_pdf. Only that range is read, so memory stays bounded for very large documents. Knowledge-base
+    ingestion passes clean=clean_knowledge_text. A last_page beyond the document stops at its last page."""
     pages: List[Dict[str, Any]] = []
     try:
         import fitz
         with fitz.open(str(path)) as doc:
             last = min(last_page, len(doc))
             for page_num in range(first_page, last + 1):
-                cleaned = clean_extracted_text(doc[page_num - 1].get_text("text") or "")
+                cleaned = clean(doc[page_num - 1].get_text("text") or "")
                 pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
         return pages
     except Exception as e_fitz:
@@ -146,7 +174,7 @@ def extract_pdf_pages(path: Path, first_page: int, last_page: int) -> List[Dict[
         last = min(last_page, len(reader.pages))
         pages = []
         for page_num in range(first_page, last + 1):
-            cleaned = clean_extracted_text(reader.pages[page_num - 1].extract_text() or "")
+            cleaned = clean(reader.pages[page_num - 1].extract_text() or "")
             pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
         return pages
     except Exception as e_pypdf:
@@ -154,6 +182,12 @@ def extract_pdf_pages(path: Path, first_page: int, last_page: int) -> List[Dict[
                      privacy_fingerprint(path.name), type(e_pypdf).__name__)
         raise ValueError(f"Failed to extract text from PDF ({type(e_pypdf).__name__})") from e_pypdf
 
+
+
+def extract_knowledge_pdf_pages(path: Path, first_page: int, last_page: int) -> List[Dict[str, Any]]:
+    """Knowledge-base pages first_page..last_page: extract_pdf_pages with SAP Help boilerplate removed. Used by
+    both ingestion paths so their chunk text is identical (audit AI-03)."""
+    return extract_pdf_pages(path, first_page, last_page, clean=clean_knowledge_text)
 
 def extract_from_docx(filename: str, file_bytes: bytes) -> Dict[str, Any]:
     """Extracts text from Word DOCX bytes including paragraphs, headings, and tables."""
@@ -181,8 +215,7 @@ def extract_from_docx(filename: str, file_bytes: bytes) -> Dict[str, Any]:
 
         full_text = "\n\n".join(paragraphs).strip()
         if len(full_text) > MAX_CHARACTERS_PER_DOCUMENT:
-            marker = "\n\n[Document content truncated to fit token limits]"
-            full_text = full_text[:MAX_CHARACTERS_PER_DOCUMENT - len(marker)] + marker
+            full_text = full_text[:MAX_CHARACTERS_PER_DOCUMENT - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
 
         preview = full_text[:300].strip() + ("..." if len(full_text) > 300 else "")
 
@@ -213,8 +246,7 @@ def extract_from_plaintext(filename: str, file_bytes: bytes, file_type: str) -> 
 
     cleaned = clean_extracted_text(text)
     if len(cleaned) > MAX_CHARACTERS_PER_DOCUMENT:
-        marker = "\n\n[Document content truncated to fit token limits]"
-        cleaned = cleaned[:MAX_CHARACTERS_PER_DOCUMENT - len(marker)] + marker
+        cleaned = cleaned[:MAX_CHARACTERS_PER_DOCUMENT - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
 
     line_count = len(cleaned.splitlines())
     estimated_pages = max(1, line_count // 45)
@@ -244,20 +276,30 @@ def _get_ocr_engine():
     return RapidOCR()
 
 
-def extract_from_png(filename: str, file_bytes: bytes) -> Dict[str, Any]:
-    """Extract text and a simple reading-order description from an uploaded PNG."""
-    if not file_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("The uploaded file is not a valid PNG image.")
+def _ocr_image(
+    filename: str,
+    file_bytes: bytes,
+    file_type: str,
+    *,
+    expect_png: bool,
+    reading_order: str,
+    failure_log: str,
+    failure_message: Callable[[str, Exception], str],
+) -> Dict[str, Any]:
+    """OCR shared by PNG and the other image types (audit AI-07): dimension guard, EXIF rotation, RapidOCR,
+    and lines sorted into reading order. Each caller keeps its own messages, so users see what they did before."""
+    label = file_type.upper()
+    name = Path(filename).name
     try:
         from PIL import Image, ImageOps
         import numpy as np
 
         with Image.open(io.BytesIO(file_bytes)) as source_image:
-            if source_image.format != "PNG":
+            if expect_png and source_image.format != "PNG":
                 raise ValueError("The uploaded file is not a valid PNG image.")
             width, height = source_image.size
             if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
-                raise ValueError("PNG dimensions exceed the supported image size.")
+                raise ValueError(f"{label} dimensions exceed the supported image size.")
             image = ImageOps.exif_transpose(source_image).convert("RGB")
             ocr_result = _get_ocr_engine()(np.asarray(image))
 
@@ -282,74 +324,16 @@ def extract_from_png(filename: str, file_bytes: bytes) -> Dict[str, Any]:
         text_blocks.sort(key=lambda block: (round(block[0] / 20), block[1]))
         recognized_lines = [block[2] for block in text_blocks]
         if not recognized_lines:
-            raise ValueError("No readable text was detected in this PNG image.")
+            raise ValueError(f"No readable text was detected in this {label} image.")
 
         extracted_text = (
-            f"Image: {Path(filename).name} ({width} x {height} pixels)\n"
-            "OCR text in approximate top-to-bottom, left-to-right reading order:\n"
+            f"Image: {name} ({width} x {height} pixels)\n"
+            f"OCR text in approximate {reading_order} order:\n"
             + "\n".join(recognized_lines)
         )
         extracted_text = clean_extracted_text(extracted_text)[:MAX_CHARACTERS_PER_DOCUMENT]
         return {
-            "filename": Path(filename).name,
-            "file_type": "png",
-            "size_bytes": len(file_bytes),
-            "page_count": 1,
-            "char_count": len(extracted_text),
-            "preview": extracted_text[:300] + ("..." if len(extracted_text) > 300 else ""),
-            "text": extracted_text,
-            "pages": [{"page": 1, "text": extracted_text, "char_count": len(extracted_text)}],
-        }
-    except ValueError:
-        raise
-    except Exception as exc:
-        logger.warning("PNG OCR failed for document_ref=%s (%s)", privacy_fingerprint(Path(filename).name), type(exc).__name__)
-        raise ValueError(f"Could not read text from PNG image '{Path(filename).name}'.") from exc
-
-
-def extract_from_image(filename: str, file_bytes: bytes, file_type: str = "image") -> Dict[str, Any]:
-    """Extract text from JPG, WEBP, BMP, TIFF or general image bytes using OCR."""
-    try:
-        from PIL import Image, ImageOps
-        import numpy as np
-
-        with Image.open(io.BytesIO(file_bytes)) as source_image:
-            width, height = source_image.size
-            if width <= 0 or height <= 0 or width * height > MAX_IMAGE_PIXELS:
-                raise ValueError(f"{file_type.upper()} dimensions exceed the supported image size.")
-            image = ImageOps.exif_transpose(source_image).convert("RGB")
-            ocr_result = _get_ocr_engine()(np.asarray(image))
-
-        text_blocks = []
-        boxes = getattr(ocr_result, "boxes", None) if ocr_result else None
-        recognized = getattr(ocr_result, "txts", None) if ocr_result else None
-        for box, detected_text in zip(
-            boxes if boxes is not None else [],
-            recognized if recognized is not None else [],
-        ):
-            detected_text = clean_extracted_text(str(detected_text))
-            if not detected_text:
-                continue
-            try:
-                top = min(float(point[1]) for point in box)
-                left = min(float(point[0]) for point in box)
-            except (TypeError, ValueError, IndexError):
-                top, left = 0.0, 0.0
-            text_blocks.append((top, left, detected_text))
-
-        text_blocks.sort(key=lambda block: (round(block[0] / 20), block[1]))
-        recognized_lines = [block[2] for block in text_blocks]
-        if not recognized_lines:
-            raise ValueError(f"No readable text was detected in this {file_type.upper()} image.")
-
-        extracted_text = (
-            f"Image: {Path(filename).name} ({width} x {height} pixels)\n"
-            "OCR text in approximate reading order:\n"
-            + "\n".join(recognized_lines)
-        )
-        extracted_text = clean_extracted_text(extracted_text)[:MAX_CHARACTERS_PER_DOCUMENT]
-        return {
-            "filename": Path(filename).name,
+            "filename": name,
             "file_type": file_type,
             "size_bytes": len(file_bytes),
             "page_count": 1,
@@ -361,8 +345,30 @@ def extract_from_image(filename: str, file_bytes: bytes, file_type: str = "image
     except ValueError:
         raise
     except Exception as exc:
-        logger.warning("Image OCR failed for document_ref=%s (%s)", privacy_fingerprint(Path(filename).name), type(exc).__name__)
-        raise ValueError(f"Could not read text from image '{Path(filename).name}': {exc}") from exc
+        logger.warning("%s failed for document_ref=%s (%s)", failure_log, privacy_fingerprint(name), type(exc).__name__)
+        raise ValueError(failure_message(name, exc)) from exc
+
+
+def extract_from_png(filename: str, file_bytes: bytes) -> Dict[str, Any]:
+    """Extract text and a simple reading-order description from an uploaded PNG."""
+    if not file_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("The uploaded file is not a valid PNG image.")
+    return _ocr_image(
+        filename, file_bytes, "png", expect_png=True,
+        reading_order="top-to-bottom, left-to-right reading",
+        failure_log="PNG OCR",
+        failure_message=lambda name, exc: f"Could not read text from PNG image '{name}'.",
+    )
+
+
+def extract_from_image(filename: str, file_bytes: bytes, file_type: str = "image") -> Dict[str, Any]:
+    """Extract text from JPG, WEBP, BMP, TIFF or general image bytes using OCR."""
+    return _ocr_image(
+        filename, file_bytes, file_type, expect_png=False,
+        reading_order="reading",
+        failure_log="Image OCR",
+        failure_message=lambda name, exc: f"Could not read text from image '{name}': {exc}",
+    )
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -374,7 +380,6 @@ MAX_ZIP_UNCOMPRESSED_BYTES = 60 * 1024 * 1024
 MAX_ZIP_MEMBERS = 5000
 MAX_ARCHIVE_FILES_READ = 30
 MAX_SHEET_ROWS = 3000
-TRUNCATION_MARKER = "\n\n[Document content truncated to fit token limits]"
 
 # Old binary Office formats cannot be read without heavy converters; the message tells the user what to do.
 LEGACY_BINARY_OFFICE = {"doc", "ppt", "xls"}

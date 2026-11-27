@@ -11,7 +11,8 @@ source names.
 """
 
 import re
-from typing import Optional, Set, Tuple
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 # "S/4HANA 2023", "S4HANA Cloud 2308", "ECC 6.0 EHP8". Only versioned mentions count as a release.
 _S4_RELEASE = re.compile(r"\bs/?4\s?hana(?:\s+(?:public\s+|private\s+)?cloud)?\s+(\d{4})\b", re.IGNORECASE)
@@ -99,3 +100,22 @@ def detect_sap_release(filename: Optional[str], title: Optional[str], text: Opti
     if chosen and chosen.startswith("ecc") and not chosen.startswith("ecc6.0"):
         return None
     return chosen
+
+
+def release_for_document(filename: str, title: str, pages: List[Dict[str, Any]]) -> Optional[str]:
+    """The explicit SAP release a document is for, read from its name, title and first three pages; None if unknown.
+    Used by both ingestion paths (ingest.py and the upload queue), so they tag a document the same way."""
+    front_text = "\n".join(str(page.get("text") or "") for page in pages[:3])
+    return detect_sap_release(filename, title, front_text) or None
+
+
+def reset_document_release(doc: Any) -> None:
+    """Forget release metadata so a changed document is re-detected from its new contents."""
+    doc.sap_release = None
+    doc.release_checked_at = None
+
+
+def record_document_release(doc: Any, pages: List[Dict[str, Any]]) -> None:
+    """Detect and store the release (NULL when unknown) and mark the document as examined."""
+    doc.sap_release = release_for_document(doc.filename, doc.title, pages)
+    doc.release_checked_at = datetime.now(timezone.utc)

@@ -1,8 +1,10 @@
 import re
+import sys
 import hashlib
 from pathlib import Path
-from typing import List, Dict, Any
-import pymupdf
+from typing import List, Dict, Any, Tuple
+
+from backend.app.services.document_extractor import clean_knowledge_text, extract_knowledge_pdf_pages
 
 
 class DocumentService:
@@ -203,71 +205,56 @@ class DocumentService:
 
     @staticmethod
     def clean_text(text: str) -> str:
-        if not text:
-            return ""
-        # Filter private-use unicode glyphs and replacement chars
-        text = re.sub(r"[\ue000-\uf8ff\ufffd]", " ", text)
-        # Remove repetitive SAP Help Portal headers & footers without dropping technical content
-        text = re.sub(r"Warning\s+This document has been generated from SAP Help Portal[^\n]*", "", text, flags=re.IGNORECASE)
-        text = re.sub(r"Original content:\s*https?://help\.sap\.com[^\n]*", "", text, flags=re.IGNORECASE)
-        text = re.sub(r"Generated on:\s*\d{4}-\d{2}-\d{2}[^\n]*", "", text, flags=re.IGNORECASE)
-        text = re.sub(r"(?i)\bPage\s+\d+(\s+of\s+\d+)?\b", "", text)
-        text = re.sub(r"(?i)SAP S/4HANA\s*\|\s*\d{4}[^\n]*", "", text)
-        # Normalize newlines and excess whitespace
-        text = re.sub(r"\r\n|\r", "\n", text)
-        text = re.sub(r"[ \t]+", " ", text)
-        text = re.sub(r"\n{3,}", "\n\n", text)
-        return text.strip()
+        """Knowledge-base cleaner (SAP Help Portal boilerplate removed); see document_extractor.clean_knowledge_text."""
+        return clean_knowledge_text(text)
+
+    @staticmethod
+    def page_headings(cleaned_text: str) -> List[str]:
+        """Headings on one cleaned page: numbered sections ("1.1 Flexible Billing", "Chapter 2", "Section 3.4")
+        or short uppercase topic titles (returned in title case)."""
+        headings = []
+        lines = [l.strip() for l in cleaned_text.split("\n") if l.strip()]
+        for line in lines:
+            if (
+                re.match(r"^(?:(?:Section|Chapter)\s+\d+(?:\.\d+)*|\d+(?:\.\d+)+\s+[A-Z0-9].*|\d+\s+[A-Z][A-Za-z0-9\s\-_/:]{3,50})$", line)
+                and len(line) < 70
+            ):
+                headings.append(line)
+            elif len(line) < 45 and line.isupper() and not line.startswith("PAGE"):
+                headings.append(line.title())
+        return headings
+
+    @staticmethod
+    def annotate_sections(
+        pages: List[Dict[str, Any]], active_section: str = "Overview", active_subsection: str = ""
+    ) -> Tuple[List[Dict[str, Any]], Tuple[str, str]]:
+        """Adds the active chapter/section to each cleaned page ("page" or "page_number" key), carrying the last
+        heading forward across pages. Returns the annotated pages and the state after the last page, so a
+        caller that reads a document in segments (the upload queue) continues exactly where it stopped."""
+        annotated = []
+        for page in pages:
+            text = page.get("text", "") or ""
+            headings = DocumentService.page_headings(text)
+            if headings:
+                active_section = headings[0]
+                active_subsection = headings[1] if len(headings) > 1 else ""
+            annotated.append({
+                "page_number": page.get("page_number", page.get("page", 1)),
+                "text": text,
+                "headings": headings,
+                "active_section": active_section,
+                "active_subsection": active_subsection,
+            })
+        return annotated, (active_section, active_subsection)
 
     @staticmethod
     def extract_pdf_pages(file_path: Path) -> List[Dict[str, Any]]:
         """
-        Extracts text and section structure from each page using PyMuPDF.
-        Tracks active chapter and section hierarchy across pages.
+        Extracts text and section structure from each page (PyMuPDF, pypdf fallback), tracking the active
+        chapter and section hierarchy across pages. Same page reader and cleaner as the upload queue.
         """
-        pages_data = []
-        doc = pymupdf.open(str(file_path))
-        active_section = "Overview"
-        active_subsection = ""
-
-        try:
-            for page_idx in range(len(doc)):
-                page = doc[page_idx]
-                page_number = page_idx + 1
-                raw_text = page.get_text("text") or ""
-                cleaned_text = DocumentService.clean_text(raw_text)
-
-                headings = []
-                lines = [l.strip() for l in cleaned_text.split("\n") if l.strip()]
-                for line in lines:
-                    # Match numbered sections (e.g. "1.1 Flexible Billing", "Chapter 2", "Section 3.4")
-                    # or uppercase short topic titles
-                    if (
-                        re.match(r"^(?:(?:Section|Chapter)\s+\d+(?:\.\d+)*|\d+(?:\.\d+)+\s+[A-Z0-9].*|\d+\s+[A-Z][A-Za-z0-9\s\-_/:]{3,50})$", line)
-                        and len(line) < 70
-                    ):
-                        headings.append(line)
-                    elif len(line) < 45 and line.isupper() and not line.startswith("PAGE"):
-                        headings.append(line.title())
-
-                if headings:
-                    active_section = headings[0]
-                    if len(headings) > 1:
-                        active_subsection = headings[1]
-                    else:
-                        active_subsection = ""
-
-                pages_data.append({
-                    "page_number": page_number,
-                    "text": cleaned_text,
-                    "headings": headings,
-                    "active_section": active_section,
-                    "active_subsection": active_subsection
-                })
-        finally:
-            doc.close()
-
-        return pages_data
+        pages = extract_knowledge_pdf_pages(file_path, 1, sys.maxsize)
+        return DocumentService.annotate_sections(pages)[0]
 
     @staticmethod
     def extract_text_file(file_path: Path) -> List[Dict[str, Any]]:
