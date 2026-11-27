@@ -438,7 +438,9 @@ class SAPWebDocIngestService:
             "failed_or_restricted_sources": failed_count,
             "total_retained_chunks": len(all_chunks),
             "total_unique_content_hashes": len(self._seen_content_hashes),
-            "snapshot_path": str(self.snapshots_dir / "web_doc_chunks.json"),
+            # The file name only: an absolute path would record the operator's machine layout (user profile,
+            # folder names) in a report that may be shared or committed (audit INF-20).
+            "snapshot_path": "web_doc_chunks.json",
             "details": results
         }
 

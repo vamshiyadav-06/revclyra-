@@ -115,7 +115,9 @@ def _rate_limit_scope(request: Request):
     # add tighter per-IP limits of their own.
     if path.startswith(("/api/auth/", "/api/org/auth/", "/api/org/activation/", "/api/org/requests")):
         return "auth", settings.AUTH_RATE_LIMIT_PER_MINUTE
-    if path.endswith("extract-document"):
+    # Both chat extraction endpoints share one budget: extract-url makes a server-side fetch of a user-supplied
+    # URL, so it must be bounded exactly like document extraction (audit API-03).
+    if path.endswith(("extract-document", "extract-url")):
         return "extract", settings.EXTRACT_RATE_LIMIT_PER_MINUTE
     if path.startswith("/api/rag/") or ("/messages" in path and request.method == "POST"):
         # One budget for all answer endpoints and chats, so new chats do not reset it.

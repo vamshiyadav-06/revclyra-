@@ -45,6 +45,7 @@ from backend.app.services.evidence_markers import strip_markers, StreamingMarker
 from backend.app.services.conversation_memory_service import MemoryIntent, conversation_memory_service
 from backend.app.services.public_payload import public_done_event
 from backend.app.services.rag_stages.thin_evidence import FREE_SOURCE_TYPES
+from backend.app.api.chats import verify_chat_ownership
 from backend.app.services import audit_log, languages, token_meter, token_wallet, user_memory
 from backend.app.services.detached_stream import detached, stream_cancellations
 from backend.app.services.capacity import answer_capacity
@@ -117,12 +118,6 @@ def source_rows(message_id: str, citations, web_sources, images) -> list:
 
 
 router = APIRouter(prefix="/chats/{chat_id}/messages", tags=["Messages"])
-
-def verify_chat_ownership(chat_id: str, user_id: str, db: Session) -> Chat:
-    chat = db.query(Chat).filter(Chat.id == chat_id, Chat.user_id == user_id).first()
-    if not chat:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found")
-    return chat
 
 
 def persist_uploaded_attachments(message: Message, attachments: List[dict]) -> None:
@@ -200,6 +195,15 @@ def _charge_tokens(db: Session, user: User, token_usage: Dict[str, Any]) -> Opti
         except Exception:
             pass
         return None
+
+
+def _answer_token_usage(meter: "token_meter.TokenMeter", source_type: Optional[str], question: str, answer: str,
+                        conversation_chars: int) -> Optional[Dict[str, int]]:
+    """The answer's token usage, or None when it is free: a declined (out-of-scope) question or an abstain (no
+    usable evidence) costs nothing. Shared by every answer endpoint so they all charge by the same rule."""
+    if source_type in FREE_SOURCE_TYPES:
+        return None
+    return meter.summary(question=question, answer=answer, conversation_chars=conversation_chars)
 
 
 @router.get("", response_model=List[MessageResponse])
@@ -458,9 +462,6 @@ def _sprint_memory(
                 "I reviewed our conversation history, but could not find any previous mention of that in our messages."
             )
     return memory
-
-
-_looks_like_follow_up = looks_like_follow_up  # kept for callers of the old name; the rule lives in sap_classifier
 
 
 def _sprint_allowed(query: str, chat_history, attachments) -> bool:
@@ -761,13 +762,19 @@ def send_message(
     # 3. Sprint makes a direct configured-LLM call; Scholar retains the existing RAG pipeline.
     llm_info: Dict[str, Any] = {}
     _gen_start_time = time.perf_counter()
+    # Metered like the streaming endpoints: the JSON answer is charged to the wallet by the same rule (API-02).
+    meter = token_meter.TokenMeter()
     with generation_context(regeneration_index, llm_info):
         if msg_in.mode == "sprint":
-            rag_result = _sprint_result(msg_in.content.strip(), chat_history, request_attachments, memory=sprint_memory, owner_id=current_user.id)
+            rag_result = token_meter.metered_call(
+                meter, _sprint_result, msg_in.content.strip(), chat_history, request_attachments,
+                memory=sprint_memory, owner_id=current_user.id,
+            )
             rag_result.update({"citations": [], "images": [], "follow_up_questions": []})
             rag_result.setdefault("web_sources", [])
         else:
-            rag_result = _invoke_rag_process(
+            rag_result = token_meter.metered_call(
+                meter, _invoke_rag_process,
                 db, msg_in.content.strip(),
                 chat_history=chat_history,
                 user=current_user,
@@ -775,6 +782,10 @@ def send_message(
                 chat_id=chat_id,
                 regeneration_index=regeneration_index,
             )
+    token_usage = _answer_token_usage(
+        meter, rag_result.get("source_type"), msg_in.content.strip(), rag_result["answer"],
+        _conversation_chars(db, chat_id, user_msg.id),
+    )
 
     used_provider, used_model = _answering_llm(rag_result, llm_info)
     _total_ms = round((time.perf_counter() - _gen_start_time) * 1000, 1)
@@ -793,6 +804,8 @@ def send_message(
         llm_provider=used_provider,
         llm_model=used_model,
         regeneration_count=regeneration_index if is_regen else 0,
+        tokens_used=token_usage["used"] if token_usage else None,
+        tokens_baseline=token_usage["baseline"] if token_usage else None,
         embedding=None if msg_in.mode == "sprint" else conversation_memory_service.embed_message_content(rag_result["answer"])
     )
     db.add(assistant_msg)
@@ -801,6 +814,8 @@ def send_message(
         db.refresh(assistant_msg, attribute_names=["id", "created_at"])
     else:
         db.refresh(assistant_msg)
+    if token_usage is not None:
+        _charge_tokens(db, current_user, token_usage)
 
     # 5. Persist citations, web sources and web images
     rows = source_rows(
@@ -1308,9 +1323,9 @@ def handle_streaming_response(
                     used_provider, used_model = _answering_llm(event, llm_info)
                     # A declined (out-of-scope) question or an abstain (no usable evidence) costs nothing and shows
                     # no savings figures; an evidence-limited answer is generated content and is metered.
-                    token_usage = None if source_type in FREE_SOURCE_TYPES else meter.summary(
-                        question=query, answer=full_answer,
-                        conversation_chars=_history_chars(hist) if conversation_chars is None else conversation_chars,
+                    token_usage = _answer_token_usage(
+                        meter, source_type, query, full_answer,
+                        _history_chars(hist) if conversation_chars is None else conversation_chars,
                     )
                     if last_msg and last_msg.role == "assistant" and last_msg.source_type == "interrupted":
                         # Upgrade the interrupted message to the final verified answer
@@ -1567,9 +1582,9 @@ def handle_sprint_streaming_response(
             # Memory answers and refusals call no LLM, so they record no provider or model.
             used_provider, used_model = llm_info.get("provider"), llm_info.get("model")
             # A declined (out-of-scope) question costs nothing and shows no savings figures.
-            token_usage = None if source_type in FREE_SOURCE_TYPES else meter.summary(
-                question=query, answer=answer,
-                conversation_chars=_history_chars(hist) if conversation_chars is None else conversation_chars,
+            token_usage = _answer_token_usage(
+                meter, source_type, query, answer,
+                _history_chars(hist) if conversation_chars is None else conversation_chars,
             )
 
             assistant_msg = Message(
@@ -1611,7 +1626,6 @@ def handle_sprint_streaming_response(
                 "llm_model": used_model,
                 "regeneration_count": regeneration,
                 "citations": [],
-                "web_sources": [],
                 "images": [],
                 "verification_status": verification_status,
                 "is_in_rag_pipeline": False,

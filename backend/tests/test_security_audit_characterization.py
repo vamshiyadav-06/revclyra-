@@ -30,7 +30,8 @@ def audit_client(monkeypatch):
 
 def regular(**updates):
     fields = dict(id="user-1", email="u@example.com", name="User", is_admin=False,
-                  role="consultant", token_version=0, created_at=datetime.now(timezone.utc))
+                  role="consultant", token_version=0, created_at=datetime.now(timezone.utc),
+                  account_type="individual", token_balance_milli=100_000, token_refill_at=None)
     fields.update(updates)
     return SimpleNamespace(**fields)
 
