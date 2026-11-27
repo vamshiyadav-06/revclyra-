@@ -3,6 +3,8 @@ import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
+
 from backend.app.api import messages as messages_api
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.schemas.message import MessageCreate
@@ -41,6 +43,28 @@ def _sse_events(response):
 def test_message_mode_defaults_to_scholar_for_legacy_api_callers():
     assert MessageCreate(content="What is SAP BRIM?").mode == "scholar"
     assert MessageCreate(content="What is SAP BRIM?", mode="sprint").mode == "sprint"
+
+
+@pytest.mark.parametrize("direct_stream", [False, True])
+def test_first_message_names_default_chat_and_preserves_custom_titles(monkeypatch, direct_stream):
+    chat = SimpleNamespace(title="New SAP Chat")
+    user = SimpleNamespace(id="user-id")
+    monkeypatch.setattr(messages_api, "verify_chat_ownership", lambda *_args: chat)
+    monkeypatch.setattr(messages_api, "_resend_regeneration", lambda *_args: (0, None))
+    monkeypatch.setattr(messages_api, "_plain_chat_history", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(messages_api, "_conversation_chars", lambda *_args: 0)
+    for name in ("_require_tokens", "_log_prompt", "_sprint_memory", "handle_sprint_streaming_response"):
+        monkeypatch.setattr(messages_api, name, lambda *_args, **_kwargs: None)
+
+    endpoint = messages_api.send_message_stream if direct_stream else messages_api.send_message
+    options = {} if direct_stream else {"stream": True}
+    question = MessageCreate(content="Explain the end to end process of SAP BRIM", mode="sprint")
+    endpoint("chat-id", question, current_user=user, db=FakeSession(), **options)
+    assert chat.title == "Explain the end to end process..."
+
+    chat.title = "My billing notes"
+    endpoint("chat-id", question, current_user=user, db=FakeSession(), **options)
+    assert chat.title == "My billing notes"
 
 
 def test_sprint_stream_uses_direct_llm_without_rag_or_embeddings(monkeypatch):

@@ -44,7 +44,7 @@ describe('Super Admin layout', () => {
   it('shows the sidebar categories with the active category open', () => {
     expect(groupToggles(html)).toEqual({ access: true, knowledge: true, platform: true });
     expect(html).toContain('id="adm-nav-access"');
-    for (const label of ['Dashboard', 'User &amp; Access Management', 'Knowledge &amp; AI', 'Platform Management', 'Login lockouts', 'Retrieval sandbox']) {
+    for (const label of ['Dashboard', 'User &amp; Access Management', 'Knowledge &amp; AI', 'Platform Management', 'System configuration', 'Login lockouts', 'Retrieval sandbox']) {
       expect(html).toContain(label);
     }
   });
@@ -65,14 +65,13 @@ describe('Super Admin layout', () => {
     expect(tags(html, 'img').some((img) => attr(img, 'src')?.includes('clyptusap-logo'))).toBe(true);
   });
 
-  it('keeps the header controls: sign-in switch, workspace link and notifications', () => {
+  it('keeps the sign-in switch and notifications in the header', () => {
     const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
     const toggle = tags(header, 'button').find((b) => attr(b, 'aria-label') === 'Enable new user sign-in');
     expect(toggle).toBeDefined();
     expect(attr(toggle!, 'role')).toBe('switch');
     expect(header).toContain('Loading sign-up…');
-    const workspace = tags(header, 'a').find((a) => attr(a, 'aria-label') === 'User Chat Workspace');
-    expect(attr(workspace!, 'href')).toBe('/app');
+    expect(tags(header, 'a').some((a) => attr(a, 'href') === '/app')).toBe(false);
     expect(tags(header, 'button').some((b) => attr(b, 'aria-label') === 'Notifications')).toBe(true);
   });
 
@@ -89,16 +88,14 @@ describe('Super Admin layout', () => {
     expect(footer).toContain('admin@clyptus.example');
   });
 
-  it('has a Settings row above the account card that stays inside the admin portal', () => {
+  it('puts the single workspace link above the divider and removes the standalone Settings row', () => {
     const sidebar = html.slice(html.indexOf('<aside'), html.indexOf('</aside>'));
-    const footer = sidebar.slice(sidebar.indexOf('adm-sidebar-footer'));
-    const settings = tags(footer, 'a').find((a) => attr(a, 'href') === '/admin/settings');
-    expect(settings).toBeDefined();
-    expect(footer.indexOf('href="/admin/settings"')).toBeLessThan(footer.indexOf('Account menu for Super Admin'));
-    expect(html).not.toContain('href="/app/settings"');
+    expect(tags(html, 'a').filter((a) => attr(a, 'href') === '/app')).toHaveLength(1);
+    expect(sidebar).toMatch(/<\/nav><a class="adm-nav-link"[^>]*href="\/app"[^>]*>.*?<span class="adm-nav-label">User workspace<\/span>.*?<\/a><div class="adm-sidebar-footer"><div class="adm-popover-root"/);
+    expect(sidebar).not.toContain('href="/admin/settings"');
   });
 
-  it('opens Settings inside the admin portal, with the Settings row as the one highlighted link', () => {
+  it('opens Settings inside the admin portal by its retained route', () => {
     // The shared Settings page reads the saved theme while rendering; Node has no localStorage.
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
     let settingsHtml: string;
@@ -110,7 +107,7 @@ describe('Super Admin layout', () => {
     expect(settingsHtml).toContain('class="adm-shell');
     expect(settingsHtml).toMatch(/<h1>Settings<\/h1>/);
     for (const section of ['Account', 'Appearance', 'Sign out']) expect(settingsHtml).toContain(`<h2>${section}</h2>`);
-    expect(currentLinks(settingsHtml)).toEqual(['/admin/settings']);
+    expect(currentLinks(settingsHtml)).toEqual([]);
   });
 
   it('opens Your Profile inside the admin portal', () => {

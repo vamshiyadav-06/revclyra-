@@ -11,6 +11,23 @@ Latest verified changes include a shared message-entrypoint, provider client fac
 > - Before schema work, ask the owner to stop that backend, or to set `AUTO_MIGRATE=false`.
 > - This happened with BRIM migration 0020 on 2026-11-24.
 
+## Full-row Organisation Admin sidebar disclosure (2026-11-27)
+
+* Admin Dashboard and Knowledge & AI labels and icons now invoke the existing chevron handlers. The label padding covers the former gap, and the chevron button spans the height of the row. Both buttons announce the same expansion state. The label retains its icon selection behavior, and the two click targets each toggle once.
+* Knowledge Hub and All topics already handled disclosure across their full rows. They retain their existing navigation and filtering handlers.
+* Verified all 406 frontend tests, production build, targeted lint and `git diff --check`. Chrome with mocked API responses checked row clicks, keyboard controls, chevron direction, hover and selection, topic filtering and Activity navigation in desktop light and dark, 375px mobile dark and 680px landscape light. No outstanding blockers.
+
+## Chat title rollback and Super Admin navigation (2026-11-27)
+
+* User workspace now uses the shared Super Admin navigation row above the existing sidebar divider. The Super Admin profile and its Settings & Theme link stay below the divider. The standalone Settings row and header workspace link are removed. System configuration, the sign-in toggle and notifications keep their existing positions and routes.
+* At the owner's request, restored first-question chat titles and the existing manual rename path in the shared workspace and projects. Removed the title-specific provider adapter, browser polling code and unused integration patch. Migration `0022_chat_titles` remained isolated and was never applied to the development database. The server-stop request from the prior session is withdrawn.
+* Verified 406 frontend tests, the production build, 33 focused backend tests and `git diff --check`. Chrome with mocked APIs checked first-question titles in the workspace and a project and rechecked the Super Admin sidebar in desktop light, mobile dark and mobile landscape. Live database and provider flows were outside this rollback verification. No outstanding blockers.
+
+## Shared chatbot sidebar shortcuts (2026-11-27)
+
+* The shared chatbot sidebar omits the standalone Settings and SAP + BRIM Guide rows for every account. The existing Admin Dashboard links for organisation owners, organisation admins and Super Admins, and Knowledge Hub link for organisation members, sit directly above the profile. The Settings route, profile menu and Guide component are preserved. Both admin consoles retain their existing code.
+* All 406 frontend tests and the production build passed. Chrome with intercepted API responses verified the existing divider, spacing and alignment for individual, organisation member, owner, organisation admin and Super Admin accounts across desktop light and mobile dark. It also verified in-session navigation through both Dashboard destinations and Knowledge Hub, and Settings access from the individual profile menu. Live API responses were outside the browser run. No outstanding blockers.
+
 ## Organisation Admin shortcut in the chatbot footer (2026-11-26)
 
 * Moved the existing owner/admin shortcut below the chatbot sidebar divider. The order is SAP + BRIM Guide, Admin Dashboard, Settings and account profile. The same row class, icon and `/app/organisation/admin` destination carry over. The in-repo Super Admin sidebar served as the positioning reference.
