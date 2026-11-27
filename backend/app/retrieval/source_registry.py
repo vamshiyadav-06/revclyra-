@@ -333,7 +333,6 @@ class SourceRegistry:
 
     def __init__(self):
         self._entries_by_url: Dict[str, RegisteredSourceEntry] = {}
-        self._entries_by_id: Dict[str, RegisteredSourceEntry] = {}
 
         # 1. Register extended official SAP, Community, and Discovery sources
         for s in REGISTERED_OFFICIAL_AND_COMMUNITY_SOURCES:
@@ -343,7 +342,6 @@ class SourceRegistry:
                 **s
             )
             self._entries_by_url[canonical] = entry
-            self._entries_by_id[entry.source_id] = entry
 
         # 2. Synchronize existing GitHub repositories from repo_registry
         for r in REGISTERED_REPOSITORIES:
@@ -368,7 +366,6 @@ class SourceRegistry:
                     description=r.get("notes")
                 )
                 self._entries_by_url[canonical_repo] = entry
-                self._entries_by_id[repo_id] = entry
 
     def get_all(self) -> List[RegisteredSourceEntry]:
         """Returns all registered source entries."""
@@ -379,21 +376,9 @@ class SourceRegistry:
         canonical = normalize_canonical_url(url)
         return self._entries_by_url.get(canonical)
 
-    def get_by_id(self, source_id: str) -> Optional[RegisteredSourceEntry]:
-        """Retrieves entry by unique source_id."""
-        return self._entries_by_id.get(source_id)
-
-    def get_by_category(self, category: str) -> List[RegisteredSourceEntry]:
-        """Filters entries by source_category."""
-        return [e for e in self._entries_by_url.values() if e.source_category == category]
-
     def get_discovery_sources(self) -> List[RegisteredSourceEntry]:
         """Returns all registered discovery portal and organization hubs."""
         return [e for e in self._entries_by_url.values() if e.is_discovery_source]
-
-    def get_ingestible_sources(self) -> List[RegisteredSourceEntry]:
-        """Returns sources approved for direct page/chunk ingestion (excluding discovery hubs)."""
-        return [e for e in self._entries_by_url.values() if not e.is_discovery_source]
 
     def is_discovery_source(self, url: str) -> bool:
         """Determines whether a given URL is a discovery hub that must not be ingested wholesale."""

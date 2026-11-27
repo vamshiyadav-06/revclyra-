@@ -18,7 +18,7 @@ def test_admin_ingestion_blocked_for_normal_users():
         "/api/admin/documents/ingest",
         headers={"Authorization": f"Bearer {normal_token}"}
     )
-    # The first user might have been admin; a normal user must be forbidden
+    assert resp.status_code == 403
     # If the user is not admin and has no X-Admin-Key, it must return 403
     resp_no_token = client.post("/api/admin/documents/ingest")
     assert resp_no_token.status_code == 403

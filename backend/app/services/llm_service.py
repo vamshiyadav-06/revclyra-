@@ -118,6 +118,7 @@ def with_generation_context(events: Iterable[_T], regeneration_index: int, llm_i
                 return
         yield item
 
+from backend.app.services import provider_clients
 from backend.app.config import settings
 from backend.app.services.brim_scope import brim_scope_active
 from backend.app.services.provider_keys import KeySlot, gemini_key_gate, key_slots
@@ -649,17 +650,10 @@ class LLMService:
             or os.getenv("OPENROUTER_API_KEY", "")
         ).strip()
 
-        # Legacy compatibility attribute
-        self.api_key = self.groq_api_key or self.gemini_api_key or self.openrouter_api_key
-        self.provider = "tiered"
         self.generation_temperature = max(
             0.0, min(0.3, float(getattr(settings, "ANSWER_TEMPERATURE", 0.10)))
         )
-        self.allowed_providers = {
-            item.strip().lower()
-            for item in getattr(settings, "LLM_ALLOWED_PROVIDERS", "").split(",")
-            if item.strip() in {"groq", "gemini", "openrouter"}
-        }
+        self.allowed_providers = provider_clients.allowed_providers(case_sensitive=True)
         self.allow_free_tier = bool(getattr(settings, "LLM_ALLOW_FREE_TIER", False))
         self.GROQ_MODELS = self._configured_models("groq", self.GROQ_MODELS)
         self.GEMINI_MODELS = self._configured_models("gemini", self.GEMINI_MODELS)
@@ -1374,55 +1368,6 @@ QUESTION TO ANSWER NOW:
         self.generate_answer(query, evidence, result=result, **kwargs)
         return result
 
-    @token_meter.meter_reply
-    def generate_with_primary_model(
-        self,
-        query: str,
-        evidence: List[Dict[str, Any]],
-        source_type: str = "knowledge_base"
-    ) -> Optional[str]:
-        """
-        Attempts direct retry on primary model (Groq openai/gpt-oss-120b)
-        with exponential backoff (e.g. 2s, 4s) when failover occurs.
-        """
-        import time
-        if not self._provider_enabled("groq") or not self.groq_api_key or not self.GROQ_MODELS:
-            return None
-        try:
-            from groq import Groq
-            client = Groq(api_key=self.groq_api_key, timeout=_request_timeout(45.0), max_retries=0)
-        except Exception as e:
-            logger.warning(f"Failed to initialize Groq client for primary retry: {e}")
-            return None
-
-        evidence_context = self._format_evidence_context(evidence)
-
-        plan = answer_planner.plan_answer(query)
-        user_prompt = f"""USER QUERY:\n{query}\n\nQUESTION ARCHETYPE:\n{plan.get('title', 'Technical Inquiry')}\n\nSOURCE TYPE:\n{source_type.upper()}\n\nRETRIEVED EVIDENCE:\n{evidence_context}\n\nTASK:\nAnswer each distinct request separately from its matching evidence. Preserve calculations based on explicit user assumptions and label them illustrative. Cite every material SAP claim using only the source labels above. Distinguish SAP standard, customer-specific configuration, calculations, and unresolved details. State retrieval limitations precisely; missing evidence does not prove unsupported functionality. Do not invent release behavior, citations, identifiers, or end-to-end sequences."""
-
-        primary_model = self.GROQ_MODELS[0]
-        try:
-            user_prompt, safe_system_prompt = self._prepare_external_prompts("groq", primary_model, user_prompt, SYSTEM_PROMPT)
-            time.sleep(2.0)
-            response = client.chat.completions.create(
-                model=primary_model,
-                messages=[
-                    {"role": "system", "content": safe_system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=self.generation_temperature,
-                **self._groq_output_args(primary_model, safe_system_prompt, user_prompt),
-                timeout=45.0
-            )
-            if response.choices and response.choices[0].message and response.choices[0].message.content:
-                content = response.choices[0].message.content.strip()
-                if content:
-                    logger.info(f"Re-run on primary model succeeded: {primary_model}")
-                    return content
-        except Exception as e:
-            logger.info(f"Primary model retry bypassed under current TPM quota: {e}. Retaining valid failover response.")
-        return None
-
 
     # =========================================================
     # MULTI-PROVIDER TIERED INFERENCE HELPERS
@@ -1485,8 +1430,7 @@ QUESTION TO ANSWER NOW:
         if not self._provider_enabled("groq") or not slot.key:
             return None
         try:
-            from groq import Groq
-            client = Groq(api_key=slot.key, timeout=45.0, max_retries=0)
+            client = provider_clients.groq_client(slot.key, 45.0)
         except Exception as e:
             meta.failure_category = self._provider_failure_category(e)
             logger.warning(f"[Tier 1: Groq] Client initialization failed: {e}")
@@ -1814,17 +1758,7 @@ QUESTION TO ANSWER NOW:
             meta.failure_category = "deadline"
             return None
         try:
-            from openai import OpenAI
-            client = OpenAI(
-                api_key=slot.key,
-                base_url=getattr(settings, "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
-                timeout=_request_timeout(45.0),
-                max_retries=0,
-                default_headers={
-                    "HTTP-Referer": "https://clyptus.ai",
-                    "X-Title": "Clyptus.AI"
-                }
-            )
+            client = provider_clients.openrouter_text_client(slot.key, _request_timeout(45.0))
         except Exception as e:
             meta.failure_category = self._provider_failure_category(e)
             logger.warning(f"[Tier 3: OpenRouter] Client initialization failed: {e}")
@@ -1993,7 +1927,6 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
         """One short Groq call for the small classifiers (no retries, short timeout). None when no usable key/model."""
         if not self._provider_enabled("groq") or not self._has_api_key("groq"):
             return None
-        from groq import Groq
 
         if model_name not in self.GROQ_MODELS:
             return None
@@ -2002,7 +1935,7 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
         if slot is None:
             return None
         prompt, _ = self._prepare_external_prompts("groq", model_name, prompt, purpose)
-        client = Groq(api_key=slot.key, timeout=timeout, max_retries=0)
+        client = provider_clients.groq_client(slot.key, timeout)
         extra: Dict[str, Any] = {}
         if model_name.startswith("openai/gpt-oss"):
             # gpt-oss counts its hidden reasoning against max_tokens. At the default (medium) effort the intent
@@ -2410,8 +2343,7 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
         if not self._provider_enabled("groq") or not slot.key:
             return
         try:
-            from groq import Groq
-            client = Groq(api_key=slot.key, timeout=_request_timeout(60.0), max_retries=0)
+            client = provider_clients.groq_client(slot.key, _request_timeout(60.0))
         except Exception as e:
             logger.warning("[Tier 1: Groq] Stream client init failed (%s)", type(e).__name__)
             return
@@ -2590,17 +2522,7 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
         if _deadline_expired():
             raise LLMStreamInterrupted(category="deadline")
         try:
-            from openai import OpenAI
-            client = OpenAI(
-                api_key=slot.key,
-                base_url=getattr(settings, "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
-                timeout=_request_timeout(60.0),
-                max_retries=0,
-                default_headers={
-                    "HTTP-Referer": "https://clyptus.ai",
-                    "X-Title": "Clyptus.AI"
-                }
-            )
+            client = provider_clients.openrouter_text_client(slot.key, _request_timeout(60.0))
         except Exception as e:
             logger.warning(f"[Tier 3: OpenRouter] Stream client init failed: {e}")
             return

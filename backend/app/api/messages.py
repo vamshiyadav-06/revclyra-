@@ -676,6 +676,22 @@ def send_message(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    return _send_message(chat_id, msg_in, stream, current_user, db)
+
+
+@router.post("/stream")
+@answer_capacity
+def send_message_stream(
+    chat_id: str,
+    msg_in: MessageCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Direct POST /chats/{chat_id}/messages/stream endpoint for SSE streaming."""
+    return _send_message(chat_id, msg_in, True, current_user, db)
+
+
+def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_user: User, db: Session):
     chat = verify_chat_ownership(chat_id, current_user.id, db)
     _require_tokens(db, current_user)
 
@@ -877,77 +893,6 @@ def send_message(
             for image in assistant_msg.images
         ],
         follow_up_questions=rag_result.get("follow_up_questions", [])
-    )
-
-
-@router.post("/stream")
-@answer_capacity
-def send_message_stream(
-    chat_id: str,
-    msg_in: MessageCreate,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Direct POST /chats/{chat_id}/messages/stream endpoint for SSE streaming."""
-    chat = verify_chat_ownership(chat_id, current_user.id, db)
-    _require_tokens(db, current_user)
-
-    attachments_data = [att.model_dump() for att in (msg_in.attachments or [])]
-    user_content = msg_in.content.strip()
-    if attachments_data and not user_content.startswith("[Attached"):
-        doc_summary = ", ".join([f"{a.get('name', 'Document')} ({a.get('page_count', 1)} pages)" for a in attachments_data])
-        user_content = f"[Attached: {doc_summary}]\n\n{user_content}"
-
-    regeneration_index, previous_answer = _resend_regeneration(db, chat_id, user_content, bool(msg_in.is_regeneration))
-    is_regen = regeneration_index > 0
-    _log_prompt("New question received", chat_id, current_user, msg_in.mode, len(user_content),
-                regeneration_index, previous_answer)
-
-    # 1. Save user message
-    user_msg = Message(
-        chat_id=chat_id,
-        role="user",
-        content=user_content,
-        embedding=None if msg_in.mode == "sprint" else conversation_memory_service.embed_message_content(user_content)
-    )
-    persist_uploaded_attachments(user_msg, attachments_data)
-    db.add(user_msg)
-
-    if chat.title == "New SAP Chat" or not chat.title:
-        words = msg_in.content.strip().split()
-        chat.title = " ".join(words[:6]) + ("..." if len(words) > 6 else "")
-
-    chat.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    if msg_in.mode == "sprint":
-        db.refresh(user_msg, attribute_names=["id", "created_at"])
-    else:
-        db.refresh(user_msg)
-
-    if msg_in.mode == "sprint":
-        chat_history = _plain_chat_history(db, chat_id, exclude_message_id=user_msg.id)
-        request_attachments = attachments_data
-        return handle_sprint_streaming_response(
-            chat_id, msg_in.content.strip(), chat_history=chat_history,
-            current_user=current_user, attachments=request_attachments, user_message_id=user_msg.id,
-            memory=_sprint_memory(
-                db, chat_id, current_user.id, msg_in.content.strip(), chat_history, user_message_id=user_msg.id
-            ),
-            conversation_chars=_conversation_chars(db, chat_id, user_msg.id),
-            is_regeneration=is_regen,
-            regeneration_index=regeneration_index,
-        )
-
-    chat_history = conversation_memory_service.get_recent_messages(
-        db, chat_id, limit=20, exclude_message_id=user_msg.id
-    )
-    rag_attachments = latest_chat_attachments(db, chat_id, user_msg.id, attachments_data)
-    return handle_streaming_response(
-        chat_id, msg_in.content.strip(), chat_history=chat_history, current_user=current_user,
-        attachments=rag_attachments, user_message_id=user_msg.id,
-        conversation_chars=_conversation_chars(db, chat_id, user_msg.id),
-        is_regeneration=is_regen,
-        regeneration_index=regeneration_index,
     )
 
 
@@ -1516,7 +1461,7 @@ def handle_sprint_streaming_response(
                     if visible and not web_sprint:
                         yield f"data: {json.dumps({'type': 'token', 'content': visible})}\n\n"
                 if web_sprint and not web_search_failed:
-                    accumulated_text, verification_status, grounding_score = _verify_sprint_web_answer(
+                    accumulated_text, verification_status, _ = _verify_sprint_web_answer(
                         verification_query, strip_markers(accumulated_text).strip(), web_evidence
                     )
                     for start in range(0, len(accumulated_text), 48):
@@ -1525,7 +1470,6 @@ def handle_sprint_streaming_response(
                             yield f"data: {json.dumps({'type': 'token', 'content': visible})}\n\n"
                 else:
                     verification_status = "insufficient" if web_search_failed else "unavailable" if strip_markers(accumulated_text).strip() == UNAVAILABLE_RESPONSE else "unverified"
-                    grounding_score = None
                 if doc_formats and strip_markers(accumulated_text).strip() not in ("", UNAVAILABLE_RESPONSE):
                     accumulated_text = _sprint_document(accumulated_text, doc_formats, current_user.id, query)
                     if not web_sprint:

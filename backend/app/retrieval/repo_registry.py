@@ -234,13 +234,4 @@ class RepositoryRegistry:
     def get_by_url(self, repo_url: str) -> Optional[RepositoryRegistryEntry]:
         return self._entries.get(repo_url.lower().strip())
 
-    def update_stats(self, repo_url: str, **kwargs) -> Optional[RepositoryRegistryEntry]:
-        entry = self.get_by_url(repo_url)
-        if entry:
-            for k, v in kwargs.items():
-                if hasattr(entry, k):
-                    setattr(entry, k, v)
-        return entry
-
-
 repo_registry = RepositoryRegistry()

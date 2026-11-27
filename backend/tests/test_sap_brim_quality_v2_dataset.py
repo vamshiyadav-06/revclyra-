@@ -1,6 +1,7 @@
 """Guard the source references and coverage categories in the reviewed quality set."""
 
 import json
+import os
 from pathlib import Path
 
 
@@ -24,7 +25,8 @@ def test_curated_quality_rows_have_reviewable_evidence_and_requirements():
     assert REQUIRED_CATEGORIES <= {row["category"] for row in rows}
     assert len({row["id"] for row in rows}) == len(rows)
 
-    documents_dir = Path(__file__).resolve().parents[2] / "knowledge_base" / "documents"
+    default_dir = Path(__file__).resolve().parents[2] / "knowledge_base" / "documents"
+    documents_dir = Path(os.environ.get("QUALITY_EVIDENCE_DIR", default_dir))
     for row in rows:
         assert row["query"].strip()
         assert row["review_status"] == "source_checked_not_sme_validated"

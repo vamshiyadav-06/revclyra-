@@ -124,7 +124,6 @@ class RerankingService:
         if not web_results:
             return [], 0.0
 
-        query_lower = query.lower()
         query_tokens = self._extract_query_tokens(query)
         scored_web = []
 

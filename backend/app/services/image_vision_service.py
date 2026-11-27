@@ -100,14 +100,10 @@ def _call_vision_models(data_uri: str) -> Tuple[Optional[str], Optional[str]]:
     """Try each configured vision model in order; return (analysis text, model id) or (None, None)."""
     if not getattr(settings, "VISION_EXTERNAL_ENABLED", False):
         return None, None
-    from openai import OpenAI
+    from backend.app.services import provider_clients
 
     timeout = float(settings.VISION_TIMEOUT_SEC)
-    allowed_providers = {
-        value.strip().lower()
-        for value in getattr(settings, "LLM_ALLOWED_PROVIDERS", "").split(",")
-        if value.strip()
-    }
+    allowed_providers = provider_clients.allowed_providers()
     allow_free = bool(getattr(settings, "LLM_ALLOW_FREE_TIER", False))
     providers = [
         (
@@ -122,7 +118,7 @@ def _call_vision_models(data_uri: str) -> Tuple[Optional[str], Optional[str]]:
             (settings.OPENROUTER_API_KEY or settings.LLM_API_KEY or "").strip(),
             "https://openrouter.ai/api/v1",
             _model_list(settings.VISION_OPENROUTER_MODELS),
-            {"HTTP-Referer": "https://clyptus.ai", "X-Title": "Clyptus.AI"},
+            provider_clients.OPENROUTER_HEADERS,
         ),
     ]
     messages = [
@@ -144,13 +140,7 @@ def _call_vision_models(data_uri: str) -> Tuple[Optional[str], Optional[str]]:
         if not api_key or not models:
             continue
         try:
-            client = OpenAI(
-                api_key=api_key,
-                base_url=base_url,
-                timeout=timeout,
-                max_retries=0,
-                default_headers=headers or None,
-            )
+            client = provider_clients.compatible_client(api_key, base_url, timeout, headers or None)
         except Exception as exc:
             logger.warning("[Vision: %s] Client initialization failed: %s", provider, exc)
             continue

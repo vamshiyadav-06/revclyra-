@@ -119,7 +119,7 @@ SAP_BRIM_Ai/
 ├── DEPLOYMENT.md             # Server deployment with Docker and HTTPS
 ├── docker.md                 # Database access, backups, SQL examples
 ├── docker-compose.yml        # Development: PostgreSQL + pgvector only
-├── docker-compose.prod.yml   # Production: postgres + backend + web (Caddy, HTTPS)
+├── docker-compose.prod.yml   # Production: postgres + redis + backend + ingest-worker + web (Caddy, HTTPS)
 ├── docker/postgres/init/     # First-start script: sap_brim_ai role/database, vector extension
 ├── .env.example              # Production settings template for docker-compose.prod.yml (copy to .env; local dev: see SETUP.md §4)
 ├── .python-version           # Python 3.12
@@ -134,7 +134,7 @@ SAP_BRIM_Ai/
 │   ├── requirements.txt      # Python dependencies
 │   ├── Dockerfile            # Production backend image (context: repository root)
 │   ├── alembic.ini           # Alembic configuration (URL comes from .env)
-│   ├── migrations/           # Alembic environment and revisions 0001–0016
+│   ├── migrations/           # Alembic environment and revisions 0001–0021
 │   ├── app/
 │   │   ├── main.py           # FastAPI app, middleware, router mounting, /health
 │   │   ├── config.py         # All settings (pydantic-settings) and startup security checks
@@ -327,7 +327,7 @@ There are two Compose files:
 | File | Purpose | Runs |
 | --- | --- | --- |
 | `docker-compose.yml` | local development | PostgreSQL only; backend and frontend run on the host |
-| `docker-compose.prod.yml` | server deployment ([DEPLOYMENT.md](DEPLOYMENT.md)) | `postgres`, `backend` (`backend/Dockerfile`), `web` (`frontend/Dockerfile`: Caddy with the React app, automatic HTTPS, `/api` proxy) |
+| `docker-compose.prod.yml` | server deployment ([DEPLOYMENT.md](DEPLOYMENT.md)) | `postgres`, `redis` (shared rate limits and lockouts), `backend` (`backend/Dockerfile`), `ingest-worker` (the document ingestion queue, same image), `web` (`frontend/Dockerfile`: Caddy with the React app, automatic HTTPS, `/api` proxy) |
 
 For development, `docker-compose.yml` runs **PostgreSQL 16 + pgvector only**:
 

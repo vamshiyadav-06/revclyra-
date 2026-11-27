@@ -7,6 +7,7 @@ had no rate-limit budget. These tests pin the shared behaviour."""
 import json
 
 import pytest
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 
@@ -15,6 +16,7 @@ from backend.app.api import messages as messages_api
 from backend.app.api import rag as rag_api
 from backend.app.database import SessionLocal
 from backend.app.main import app
+from backend.app.models.chat import Chat
 from backend.app.models.message import Message
 from backend.app.models.user import User
 from backend.app.services import token_meter, token_wallet
@@ -204,3 +206,33 @@ def test_extract_url_is_rate_limited(fx, monkeypatch):
     second = client.post("/api/chats/extract-url", headers=headers_for(user.id), json={"url": "not a url"})
     assert first.status_code != 429
     assert second.status_code == 429
+
+@pytest.mark.parametrize("suffix", ["?stream=true", "/stream"])
+@pytest.mark.parametrize("mode", ["sprint", "scholar"])
+def test_stream_entry_points_persist_one_turn_and_dispatch_the_same_history(fx, monkeypatch, suffix, mode):
+    user = fx.user()
+    headers = headers_for(user.id)
+    chat = client.post("/api/chats", headers=headers, json={"title": "New SAP Chat"}).json()
+    content = "How does Convergent Invoicing post to FI-CA?"
+    handler = "handle_sprint_streaming_response" if mode == "sprint" else "handle_streaming_response"
+    dispatched = []
+
+    def capture(chat_id, question, **kwargs):
+        kwargs["user_id"] = kwargs.pop("current_user").id
+        dispatched.append((chat_id, question, kwargs))
+        return JSONResponse({"dispatched": True})
+
+    monkeypatch.setattr(messages_api, handler, capture)
+    response = client.post(f"/api/chats/{chat['id']}/messages{suffix}", headers=headers,
+                           json={"content": content, "mode": mode})
+    assert response.status_code == 200 and response.json() == {"dispatched": True}
+    assert len(dispatched) == 1
+    chat_id, question, args = dispatched[0]
+    assert (chat_id, question) == (chat["id"], content)
+    assert args["chat_history"] == [] and not args["attachments"]
+    assert args["user_id"] == user.id
+    assert args["regeneration_index"] == 0 and not args["is_regeneration"]
+    with SessionLocal() as db:
+        message = db.query(Message).filter_by(chat_id=chat_id).one()
+        assert (message.id, message.role, message.content) == (args["user_message_id"], "user", content)
+        assert db.get(Chat, chat_id).title == "How does Convergent Invoicing post to..."

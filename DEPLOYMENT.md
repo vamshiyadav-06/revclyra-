@@ -366,7 +366,7 @@ Order: the normal key first, then fallback 1, 2, 3. The next key is tried **only
 
 ### RAG stage flags
 
-The answer pipeline has seven switches for the staged-RAG changes (`docs/superpowers/specs/2026-11-14-rag-stage-architecture-design.md`, and `docs/superpowers/specs/2026-11-16-rag-gap-closure-design.md` for the gap-closure round). Set them in `.env`; a flag set to false restores the previous behavior of that stage, so the four default-on flags set to false give the pipeline as it was before, apart from the always-on pieces listed under "Gap-closure round" below.
+The answer pipeline has seven switches for the staged-RAG changes (`docs/superpowers/specs/2026-11-14-rag-stage-architecture-design.md`, and, for the gap-closure round, a 2026-11-16 design document that is not in this repository). Set them in `.env`; a flag set to false restores the previous behavior of that stage, so the four default-on flags set to false give the pipeline as it was before, apart from the always-on pieces listed under "Gap-closure round" below.
 
 | Setting (`.env`) | Default | Meaning |
 | --- | --- | --- |
@@ -412,6 +412,8 @@ None of this has been run against a database, a live provider or a Docker image,
 ### Dependencies
 
 `backend/requirements.txt` lists the direct dependencies; `backend/requirements.lock` pins every package (Linux, Python 3.12) with hashes and is what the backend image and CI install (`pip install --require-hashes --no-deps --only-binary :all: --extra-index-url https://download.pytorch.org/whl/cpu -r backend/requirements.lock`). It uses the CPU-only PyTorch build.
+
+CI additionally installs the hashed test packages in `backend/requirements-test.lock`. Local development uses `backend/requirements-dev.txt`. Keep the test lock aligned with the runtime pins when regenerating either lock.
 
 After changing `requirements.txt`, regenerate the lock on Linux with Python 3.12 so its `# via` comments and hashes are rebuilt, for example `pip-compile --generate-hashes --extra-index-url https://download.pytorch.org/whl/cpu -o backend/requirements.lock backend/requirements.txt` (pip-tools). The command that produced the current lock was not recorded, so check the result before committing: `backend/tests/test_deployment_config.py` requires every name in `requirements.txt` to be pinned in the lock and no `nvidia-*` or known-vulnerable packages, and CI runs `pip check` on the installed lock.
 

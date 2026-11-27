@@ -22,18 +22,11 @@ from backend.app.models.refresh_token import RefreshToken
 from backend.app.models.user import User
 from backend.app.models.web_image import WebImage
 from backend.app.models.web_source import WebSource
-from backend.tests.org_helpers import PASSWORD, OrgFixtures, headers_for, random_password
+from backend.tests.org_helpers import PASSWORD, headers_for, random_password
 
 REFRESH = "/api/auth/refresh"
 CSRF = {"X-Refresh-Request": "1"}
 COOKIE = settings.REFRESH_COOKIE_NAME
-
-
-@pytest.fixture
-def fx():
-    fixtures = OrgFixtures()
-    yield fixtures
-    fixtures.cleanup()
 
 
 def _now():

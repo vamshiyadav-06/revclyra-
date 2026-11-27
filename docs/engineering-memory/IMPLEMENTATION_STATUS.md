@@ -20,3 +20,6 @@ Last updated: 2026-10-27
 - [x] Frontend production build — `npm run build` passed (TypeScript and Vite).
 - [x] Live Docker/PostgreSQL startup and backend health — recovered using `wsl --shutdown` then `docker desktop start`; PostgreSQL healthy on 5434, backend `/health` healthy, 62 documents and 12,406 chunks confirmed.
 - [ ] Database backup created and restore rehearsal — not performed; no backup artifact exists.
+# Audit cleanup status — 2026-11-27
+
+Audit baseline `abc5cdc`: 80 of 97 implementation recommendations are now completed and verified (82.47%); 86 of 115 total audit findings are verified. See `AUDIT_CLEANUP_REPORT.md` for status definitions, verified changes, and deliberately open/gated scope. The current checkout is an uncommitted cleanup worktree and must be preserved as-is until an owner reviews the remaining high-risk and deployment items.

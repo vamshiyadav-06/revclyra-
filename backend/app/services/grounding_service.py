@@ -1,3 +1,4 @@
+from backend.app.services.sap_technical_patterns import TCODE_PATTERN, TABLE_PATTERN
 import re
 import logging
 from functools import lru_cache
@@ -45,17 +46,6 @@ PROCEDURE_EFFECT = re.compile(
 )
 
 # High-precision SAP technical patterns for strict verification
-TCODE_PATTERN = re.compile(
-    r"\b(/[a-z0-9_]{2,}/[a-z0-9_]+|fkkbix_[a-z0-9_]+|fkkbi_[a-z0-9_]+|fkk[a-z0-9_]+|"
-    r"fp[a-z0-9_]{2,8}|crmd_[a-z0-9_]+|farr_[a-z0-9_]+|wty_[a-z0-9_]+|"
-    r"me[0-9]{2}[a-z]?|va[0-9]{2}|vf[0-9]{2}|vk[0-9]{2}|fb[0-9]{2}|f110|"
-    r"se[0-9]{2}[a-z]?|sm[0-9]{2}|st[0-9]{2}|slg[0-9]|spro|swo1|sicf|miro|migo)\b",
-    re.IGNORECASE
-)
-TABLE_PATTERN = re.compile(
-    r"\b(dfkk[a-z0-9_]+|erdk|erch|but0[0-9]{2}|but0bk|mara|marc|vbak|vbap|ekko|ekpo|bseg|bkpf|v_fkk[a-z0-9_]+)\b",
-    re.IGNORECASE
-)
 
 # Non-TCode words and acronyms to ignore so they aren't false-positived as technical identifiers
 EXCLUDED_TECH_TOKENS = {

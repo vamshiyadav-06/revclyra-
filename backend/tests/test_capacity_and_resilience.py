@@ -323,7 +323,7 @@ def test_a_failing_answer_is_contained_releases_its_slot_and_does_not_disturb_ot
             time.sleep(0.02)
             yield piece
 
-    tickets, outputs = [], {}
+    outputs = {}
 
     def run(name, events):
         ticket = answer_bulkhead.acquire(name)

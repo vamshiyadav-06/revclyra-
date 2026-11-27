@@ -25,16 +25,8 @@ class WebSearchService:
     """
 
     def __init__(self):
-        self.client = None
         self._cache: Dict[str, Dict[str, Any]] = {}  # query_hash -> {"timestamp": float, "results": list}
         self._cache_ttl = 3600  # 1 hour cache TTL
-
-    def _is_mocked_client(self) -> bool:
-        """True if self.client is a unit-test mock."""
-        if not hasattr(self, "client") or self.client is None:
-            return False
-        cls_name = self.client.__class__.__name__
-        return "Mock" in cls_name or hasattr(self.client, "mock_calls") or hasattr(self.client, "_mock_return_value")
 
     @staticmethod
     def _is_approved_sap_domain(url: str) -> bool:
@@ -173,26 +165,6 @@ class WebSearchService:
         if cached and time.time() - cached["timestamp"] < self._cache_ttl:
             return cached["results"][:limit]
 
-        # Unit-test compatibility mode: if client is mocked, preserve existing mock path
-        if self._is_mocked_client():
-            try:
-                response = self.client.search(
-                    query=image_query,
-                    search_depth="basic",
-                    max_results=max(limit * 2, settings.TAVILY_MAX_RESULTS),
-                    include_answer=False,
-                    include_raw_content=False,
-                    include_images=True,
-                    include_image_descriptions=True,
-                    include_domains=APPROVED_SAP_DOMAINS,
-                )
-                images = self._normalize_images(response, image_query, limit)
-            except Exception as exc:
-                logger.warning("[MockClient] Image search failed: %s", exc)
-                images = []
-            self._cache[cache_key] = {"timestamp": time.time(), "results": images}
-            return images
-
         # Normal runtime: Tavily image retrieval
         try:
             hits: List[ImageHit] = unified_search_service.search_images(
@@ -246,71 +218,41 @@ class WebSearchService:
                 logger.info("Returning cached search results for query_hash=%s query_length=%d", privacy_fingerprint(normalized_q), len(normalized_q))
                 return cached_entry["results"][:limit]
 
-        raw_results = []
+        # Normal runtime: Tavily search
+        search_query = self.build_search_query(query)
+        include_raw = bool(getattr(settings, "WEB_RAW_CONTENT_ENABLED", True))
 
-        # Unit-test compatibility mode: if client is mocked, invoke mock
-        if self._is_mocked_client():
-            try:
-                search_query = self.build_search_query(query)
-                include_raw = bool(getattr(settings, "WEB_RAW_CONTENT_ENABLED", True))
-                response = self.client.search(
-                    query=search_query,
-                    search_depth="basic",
-                    max_results=limit * 2,
-                    include_answer=False,
-                    include_raw_content=include_raw,
-                    include_domains=["help.sap.com"],
-                )
-                raw_results = response.get("results", []) if isinstance(response, dict) else []
-                if not raw_results:
-                    response = self.client.search(
-                        query=search_query,
-                        search_depth="basic",
-                        max_results=limit * 2,
-                        include_answer=False,
-                        include_raw_content=include_raw,
-                        include_domains=APPROVED_SAP_DOMAINS,
-                    )
-                    raw_results = response.get("results", []) if isinstance(response, dict) else []
-            except Exception as exc:
-                logger.warning(f"[MockClient] Search API failed: {exc}")
-                raw_results = []
-        else:
-            # Normal runtime: Tavily search
-            search_query = self.build_search_query(query)
-            include_raw = bool(getattr(settings, "WEB_RAW_CONTENT_ENABLED", True))
-
-            try:
-                # First attempt: Official Help Portal domain priority
+        try:
+            # First attempt: Official Help Portal domain priority
+            hits = unified_search_service.search(
+                query=search_query,
+                max_results=limit * 2,
+                include_domains=["help.sap.com"],
+                include_raw_content=include_raw,
+            )
+            if not hits:
+                # Broaden to all approved SAP domains
                 hits = unified_search_service.search(
                     query=search_query,
                     max_results=limit * 2,
-                    include_domains=["help.sap.com"],
+                    include_domains=APPROVED_SAP_DOMAINS,
                     include_raw_content=include_raw,
                 )
-                if not hits:
-                    # Broaden to all approved SAP domains
-                    hits = unified_search_service.search(
-                        query=search_query,
-                        max_results=limit * 2,
-                        include_domains=APPROVED_SAP_DOMAINS,
-                        include_raw_content=include_raw,
-                    )
 
-                raw_results = [
-                    {
-                        "title": hit.title,
-                        "url": hit.url,
-                        "content": hit.snippet,
-                        "raw_content": hit.raw_content,
-                        "score": hit.score,
-                        "published_date": hit.published_date,
-                    }
-                    for hit in hits
-                ]
-            except Exception as exc:
-                logger.warning("[Tavily] Search failed: %s", type(exc).__name__)
-                raw_results = []
+            raw_results = [
+                {
+                    "title": hit.title,
+                    "url": hit.url,
+                    "content": hit.snippet,
+                    "raw_content": hit.raw_content,
+                    "score": hit.score,
+                    "published_date": hit.published_date,
+                }
+                for hit in hits
+            ]
+        except Exception as exc:
+            logger.warning("[Tavily] Search failed: %s", type(exc).__name__)
+            raw_results = []
 
         results: List[Dict[str, Any]] = []
         seen_urls = set()

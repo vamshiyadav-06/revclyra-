@@ -6,6 +6,7 @@ import urllib.parse
 from typing import List, Optional
 
 from backend.app.services.brim_scope import anchor_web_query, brim_scope_active
+from backend.app.services.sap_release import display_release
 from backend.app.services.search.base import SearchHit, ImageHit
 from backend.app.services.search.tavily_provider import TavilySearchProvider
 
@@ -80,19 +81,7 @@ class UnifiedSearchService:
     @staticmethod
     def extract_release(text: str) -> Optional[str]:
         """Extract explicit SAP release stated in the text."""
-        m = re.search(
-            r"\bS/4\s?HANA(?:\s+Cloud(?:,?\s+(?:public|private)\s+edition)?)?(?:\s+on-premise)?(?:\s+edition)?\s*,?\s*"
-            r"((?:19|20)\d{2}(?:\s+FPS\d{2})?)\b",
-            text or "",
-            re.IGNORECASE,
-        )
-        if m:
-            return f"SAP S/4HANA {m.group(1)}"
-        if re.search(r"\bECC\s*6\.0\b|\bSAP\s+ERP\s+6\.0\b", text or "", re.IGNORECASE):
-            return "SAP ECC 6.0"
-        if re.search(r"\bS/4\s?HANA\b", text or "", re.IGNORECASE):
-            return "SAP S/4HANA (release not stated)"
-        return None
+        return display_release(text)
 
     @staticmethod
     def wants_visuals(query: str) -> bool:

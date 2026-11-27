@@ -1,3 +1,4 @@
+from backend.app.services.greeting_patterns import CLASSIFIER_GREETINGS
 import re
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
@@ -43,20 +44,7 @@ SAP_KEYWORDS = {
     "business partner", "master agreement", "sharing contract"
 }
 
-SENTIMENTAL_AND_GREETING_PATTERNS = [
-    r"^(hi+|hey+|hello+|howdy|hola|namaste|greetings)\b",
-    r"^(good\s+(morning|afternoon|evening|night|day))\b",
-    r"\b(how\s+are\s+you|how're\s+you|how\s+is\s+it\s+going|how\s+do\s+you\s+feel)\b",
-    r"\b(what\s+are\s+you\s+doing|what're\s+you\s+doing|what\s+are\s+u\s+doing|what\s+r\s+u\s+doing)\b",
-    r"\b(who\s+are\s+you|what\s+is\s+your\s+name|what's\s+your\s+name|introduce\s+yourself)\b",
-    r"\b(what\s+can\s+you\s+do|what\s+do\s+you\s+do|tell\s+me\s+about\s+yourself|how\s+can\s+you\s+help\s+me|how\s+to\s+use\s+you|use\s+me)\b",
-    r"\b(tell\s+me\s+a\s+joke|make\s+me\s+laugh|sing\s+a\s+song|write\s+a\s+story|write\s+a\s+poem)\b",
-    r"\b(thank\s+you|thanks|thx|thank\s+u)\b",
-    r"\b(bye|goodbye|see\s+you|cya)\b",
-    r"\b(i\s+love\s+you|i\s+hate\s+you|do\s+you\s+love\s+me|are\s+you\s+(happy|sad|real|human|ai|bot))\b",
-    r"^(ok|okay|cool|nice|great|awesome|fine|alright|sure)\b",
-    r"\b(help|start|get\s+started)\b",
-]
+SENTIMENTAL_AND_GREETING_PATTERNS = CLASSIFIER_GREETINGS
 
 GENERAL_UNRELATED_PATTERNS = [
     r"\b(cricket|football|soccer|basketball|baseball|tennis|olympics|ipl)\b",

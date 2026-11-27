@@ -6,8 +6,8 @@ repos:
       # Pyflakes (F) and syntax (E9) errors block the commit: an undefined name in
       # rag_service.process_query once shipped and broke every non-streaming answer (F-02).
       # Unused imports (F401) are enforced since the dead-import cleanup (F-36 / audit INF-26, 2026-11-27);
-      # unused locals (F841) are still ignored. CI's lint job runs the same rules.
+      # Unused locals (F841) are also enforced. CI runs the same rules.
       - id: ruff
         name: ruff (pyflakes + syntax)
-        args: ["--select", "F,E9", "--ignore", "F841"]
+        args: ["--select", "F,E9"]
         files: ^backend/

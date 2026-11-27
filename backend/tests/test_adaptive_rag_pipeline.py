@@ -197,7 +197,6 @@ def test_d_multi_turn_context_retention():
         {"role": "assistant", "content": turn_2_reply},
     ]
     
-    plan_3 = answer_planner.plan_answer(turn_3_query, is_follow_up=True)
     prompt_3 = llm_service._build_answer_prompt(
         turn_3_query,
         SAMPLE_KB[:4],

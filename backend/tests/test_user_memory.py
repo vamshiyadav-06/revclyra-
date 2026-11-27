@@ -9,17 +9,10 @@ from backend.app.database import SessionLocal
 from backend.app.main import app
 from backend.app.models.user_memory import UserMemory
 from backend.app.services import user_memory
-from backend.tests.org_helpers import OrgFixtures, headers_for
+from backend.tests.org_helpers import headers_for
 
 client = TestClient(app)
 llm_module = importlib.import_module("backend.app.services.llm_service")
-
-
-@pytest.fixture
-def fx():
-    fixtures = OrgFixtures()
-    yield fixtures
-    fixtures.cleanup()
 
 
 @pytest.mark.parametrize("text", ["save it", "Save this.", "please remember this permanently", "ok save that to memory",

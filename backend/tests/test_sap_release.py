@@ -5,7 +5,8 @@ import time
 import pytest
 
 from backend.app.services.rag_stages import evidence_quality
-from backend.app.services.sap_release import detect_sap_release, extract_releases
+from backend.app.services.sap_release import detect_sap_release, display_release, extract_releases
+from backend.app.services.search.unified_service import UnifiedSearchService
 
 
 # ---- extract_releases (today's evidence_quality._releases behaviour) ----
@@ -34,6 +35,20 @@ def test_extract_releases_cases(text, expected):
 def test_evidence_quality_uses_the_shared_extractor():
     assert evidence_quality._releases is extract_releases
     assert evidence_quality._releases("ECC 6.0 EHP8") == {"ecc6.0ehp8"}
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Applies to SAP S/4HANA 2023 FPS01", "SAP S/4HANA 2023 FPS01"),
+        ("SAP ERP 6.0 enhancement package", "SAP ECC 6.0"),
+        ("S/4HANA overview", "SAP S/4HANA (release not stated)"),
+        ("BRIM overview", None),
+    ],
+)
+def test_web_release_display_uses_the_shared_parser(text, expected):
+    assert display_release(text) == expected
+    assert UnifiedSearchService.extract_release(text) == expected
 
 
 # ---- detect_sap_release: filename / title ----

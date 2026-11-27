@@ -1,5 +1,6 @@
 import bisect
 import heapq
+from backend.app.services.sap_technical_patterns import TECH_ID_PATTERN
 import re
 import math
 import logging
@@ -31,12 +32,6 @@ CACHE_VALIDATION_INTERVAL_SECONDS = 30.0
 STOP_WORDS = set(BASE_STOP_WORDS) | {"been", "being", "could", "had", "has", "have", "onto", "should", "would"}  # base set plus auxiliary verbs
 
 # High-precision SAP technical identifier patterns
-TECH_ID_PATTERN = re.compile(
-    r"\b(/[a-z0-9_]{2,}/[a-z0-9_]+|fkkbix_[a-z0-9_]+|dfkk[a-z0-9_]+|fkk[a-z0-9_]+|erdk|erch|but000|but020|"
-    r"mara|marc|vbak|vbap|ekko|ekpo|bseg|bkpf|v_fkk[a-z0-9_]+|vkont|gpart|fpe[0-9]|fp[0-9]{2}|"
-    r"vk[0-9]{2}|va[0-9]{2}|vf[0-9]{2}|me[0-9]{2}[a-z]?|se[0-9]{2}[a-z]?|sm[0-9]{2}|spro|swo1|sicf)\b",
-    re.IGNORECASE
-)
 
 
 # Identifier-shaped words are looked up as whole tokens of the lexical index, so a code the fixed pattern above

@@ -101,13 +101,12 @@ def run_evaluation():
             module = (q_item.get("module_tags") or [q_item.get("category", "General")])[0]
 
             # Retrieve KB candidates (Standard Stage 1)
-            t_start = time.perf_counter()
             kb_candidates = retrieval_service.hybrid_search(db, query, top_k=settings.TOP_K)
             top_kb_chunks, kb_rerank_score, _ = reranking_service.rerank_kb(query, kb_candidates, top_n=settings.RERANK_TOP_K)
 
             # Stage 2 & 4: Shadow Mode Evaluation (Mode B)
             t_shadow_start = time.perf_counter()
-            shadow_res = multi_source_comparator.execute_multi_source_comparison(
+            multi_source_comparator.execute_multi_source_comparison(
                 db=db,
                 query=query,
                 kb_candidates=top_kb_chunks,

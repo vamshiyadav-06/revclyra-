@@ -308,7 +308,6 @@ def generate_knowledge_gap_report(bind: Engine = None) -> Dict[str, Any]:
 
     # Official tier chunk counts
     official_counts = grid["official_sap"]
-    total_official = sum(official_counts.values())
 
     # Thinnest official areas
     sorted_official = sorted(

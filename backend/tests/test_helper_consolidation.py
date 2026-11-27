@@ -14,7 +14,7 @@ import importlib
 from backend.app.services import brim_scope, document_generator
 from backend.app.services.query_terms import BASE_STOP_WORDS, query_tokens
 from backend.app.services.sap_classifier import SAPClassifier
-from backend.tests.org_helpers import OrgFixtures, headers_for
+from backend.tests.org_helpers import headers_for
 
 client = TestClient(app)
 
@@ -82,13 +82,6 @@ def test_documents_message_falls_back_to_the_content_when_creation_fails(monkeyp
 
 
 # --- API-09 / API-16: admin user endpoints ------------------------------------------------------------------
-
-@pytest.fixture
-def fx():
-    fixtures = OrgFixtures()
-    yield fixtures
-    fixtures.cleanup()
-
 
 def test_login_lockout_timestamps_carry_a_utc_offset(fx):
     admin, locked = fx.user(is_admin=True), fx.user()

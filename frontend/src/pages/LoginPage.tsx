@@ -4,8 +4,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { BrandLogo } from '../components/navbar/BrandLogo';
 import { LoginVisual } from '../components/auth/LoginVisual';
 import { PageMeta } from '../components/ui/PageMeta';
-import { RevealButton, usePasswordReveal } from '../components/ui/PasswordReveal';
-import { expiredSessionError } from '../components/auth/sessionExpired';
+import { RevealButton } from '../components/ui/PasswordReveal';
+import { useSignInForm } from '../components/auth/useSignInForm';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiGetRegistrationStatus } from '../services/api';
 
@@ -19,8 +19,6 @@ export const LoginPage: React.FC = () => {
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
-  const [unlockRequired, setUnlockRequired] = useState(false);
-  const [unlockKey, setUnlockKey] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -41,13 +39,8 @@ export const LoginPage: React.FC = () => {
   }, [searchParams, registrationEnabled]);
 
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const reveal = usePasswordReveal();
-  const [error, setError] = useState<string | null>(() =>
-    expiredSessionError(searchParams)
-  );
-  const [loading, setLoading] = useState(false);
+  const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,
+    setUnlockRequired, loading, setLoading, error, setError, reveal } = useSignInForm(searchParams);
   const isRegister = mode === 'register';
   const justCreated = !isRegister && searchParams.get('created') === '1';
 

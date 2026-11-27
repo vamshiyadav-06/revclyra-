@@ -111,18 +111,26 @@ class TavilySearchProvider:
                 search_kwargs["include_domains"] = include_domains
             search_kwargs["timeout"] = int(settings.WEB_SEARCH_TIMEOUT_SECONDS)
             response = self._client.search(**search_kwargs)
-            raw_images = response.get("images") or response.get("image_results") or []
+            candidates = [(image, {}) for image in response.get("images") or response.get("image_results") or []]
+            for result in response.get("results") or []:
+                if isinstance(result, dict):
+                    candidates.extend((image, result) for image in result.get("images") or result.get("image_results") or [])
             hits: List[ImageHit] = []
-            for img in raw_images:
-                url = img if isinstance(img, str) else img.get("url")
-                if not url:
+            seen = set()
+            for image, parent in candidates:
+                image = {"url": image} if isinstance(image, str) else image
+                if not isinstance(image, dict):
                     continue
+                url = image.get("url") or image.get("image_url") or image.get("src")
+                if not isinstance(url, str) or not url.lower().startswith(("https://", "http://")) or url in seen:
+                    continue
+                seen.add(url)
                 hits.append(ImageHit(
                     url=url,
-                    source_url=img.get("source_url") if isinstance(img, dict) else None,
-                    source_title=img.get("source_title") if isinstance(img, dict) else None,
-                    description=img.get("description") if isinstance(img, dict) else None,
-                    alt_text="Technical visual",
+                    source_url=image.get("source_url") or image.get("source") or image.get("page_url") or parent.get("url"),
+                    source_title=image.get("source_title") or image.get("title") or parent.get("title"),
+                    description=image.get("description") or image.get("image_description") or image.get("alt") or parent.get("content"),
+                    alt_text=image.get("alt_text") or image.get("alt") or "Technical visual",
                 ))
                 if len(hits) >= max_images:
                     break

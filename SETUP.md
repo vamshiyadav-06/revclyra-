@@ -206,15 +206,17 @@ Create a virtual environment in the repository root and install the dependencies
 py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -r backend/requirements.txt
+python -m pip install -r backend/requirements-dev.txt
 ```
+
+This installs the newest versions that `backend/requirements.txt` allows. The production image and CI install the exact, hash-pinned `backend/requirements.lock` instead (Linux only; see DEPLOYMENT.md, "Dependencies"); use it on Linux when you need the same versions as production.
 
 ```sh
 # macOS / Linux
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -r backend/requirements.txt
+python -m pip install -r backend/requirements-dev.txt
 ```
 
 - If PowerShell refuses to run `Activate.ps1`, allow local scripts once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
@@ -238,6 +240,11 @@ python -m alembic -c backend/alembic.ini current
 `current` should print `0017_token_allowance_100 (head)`. With `AUTO_MIGRATE=False`, the backend refuses to start against an out-of-date schema and prints the command to run. Alembic reads `DATABASE_URL` from `.env`; `backend/alembic.ini` contains no credentials.
 
 ## 8. Start the backend
+
+The standard command uses the `DATABASE_URL` in your local `.env`. On Windows, `scripts\dev\start-backend.ps1`
+also offers a safe, process-only development override: it defaults to the separate `sap_brim_dev` database and can
+be pointed at another disposable database with `-DatabaseUrl` or `SAP_BRIM_DEV_DATABASE_URL`. It never rewrites
+`.env` or production settings.
 
 ```sh
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
@@ -422,7 +429,7 @@ Backups (`pg_dump`), restores into a separate database, GUI clients and example 
    - `ALLOWED_ORIGINS` to the public frontend origin(s), for example `https://assistant.example.com`;
    - `AUTO_MIGRATE=False`, and run `python -m alembic -c backend/alembic.ini upgrade head` as a deploy step;
    - `TRUSTED_PROXIES` to the IP (or CIDR range) of your TLS-terminating reverse proxy, so the HTTPS check and client IPs use its `X-Forwarded-*` headers;
-   - `REDIS_URL` if you run more than one worker or instance (`pip install "limits[redis]"`); otherwise rate limits are counted per process;
+   - `REDIS_URL` if you run more than one worker or instance (the Redis client is already in `backend/requirements.txt` via `limits[redis]`); otherwise rate limits are counted per process;
    - new, unique `JWT_SECRET`, `ADMIN_API_KEY` and database passwords. Values committed to this repository in the past are rejected at startup; see `HUMAN_ACTIONS.md`.
 4. Start without `--reload` behind the reverse proxy, for example:
 
@@ -454,7 +461,7 @@ Also read `HUMAN_ACTIONS.md` before a production deployment: it lists owner deci
 | `DATABASE_URL is not set` | `.env` is not in the repository root, or `DATABASE_URL` is missing. The backend reads only the root `.env`; an old `backend/.env` is ignored, so move its settings to the root file. |
 | `Insecure configuration in .env: ...` | `JWT_SECRET` (or `ADMIN_API_KEY`) is shorter than 32 characters or a published value; or only one of `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` is set, or the password is shorter than 12 characters. |
 | `Database schema revision is ... but the application needs ...` | `AUTO_MIGRATE=False` and migrations are pending. Run `python -m alembic -c backend/alembic.ini upgrade head`. |
-| `ModuleNotFoundError` (for example `fastapi`, `alembic`, `jwt`, `fitz`) or `email-validator is not installed` | Dependencies are missing from the active environment. Activate `.venv` and run `python -m pip install -r backend/requirements.txt`. |
+| `ModuleNotFoundError` (for example `fastapi`, `alembic`, `jwt`, `fitz`) or `email-validator is not installed` | Dependencies are missing from the active environment. Activate `.venv` and run `python -m pip install -r backend/requirements-dev.txt`. |
 | The first start hangs or fails while loading the embedding model | The model is downloaded from Hugging Face on first use. Allow network access to `huggingface.co` once; afterwards `HF_HUB_OFFLINE=1` works. |
 | Scholar says "All response-generation methods are temporarily unavailable…" | None of the three LLM tiers answered, and Tavily web search returned nothing or is off (`WEB_FALLBACK_ENABLED`, `WEB_SEARCH_API_KEY`). Look in the backend log for the per-tier lines "LLM tier N (provider) produced no answer (category=…)". `auth_error` means a rejected key. `rate_limited` means quota. A model 404 means `LLM_MODEL` or an `LLM_*_MODELS` entry names a model your key cannot use. |
 | A Scholar answer starts with "The AI answer service is temporarily unavailable…" and lists SAP links | All LLM tiers failed and the answer was assembled from approved SAP web sources (the last fallback). Fix the provider as above. |

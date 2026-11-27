@@ -1,6 +1,6 @@
 # Audit remediation changelog (API and configuration)
 
-Branch `audit-fixes`. Finding IDs refer to `AUDIT_REPORT.md`. Lists every change to public API shapes,
+Branch `audit-fixes`. Finding IDs refer to the original `AUDIT_REPORT.md` (not in this repository). Lists every change to public API shapes,
 behaviour clients can observe, and configuration.
 
 ## New environment variables

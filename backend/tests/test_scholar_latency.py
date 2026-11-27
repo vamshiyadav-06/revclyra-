@@ -185,7 +185,7 @@ def test_failed_models_are_not_retried_on_the_next_request(fake_groq):
 
 
 def test_query_rewriter_skips_cooled_models_and_does_not_retry_silently(monkeypatch, fake_groq):
-    monkeypatch.setattr(rewriter_module, "Groq", FakeGroq)
+    monkeypatch.setattr("groq.Groq", FakeGroq)
     monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
     monkeypatch.setattr(settings, "LLM_ALLOWED_PROVIDERS", "groq")
     monkeypatch.setattr(settings, "LLM_GROQ_MODELS", "retired-model,good-model")

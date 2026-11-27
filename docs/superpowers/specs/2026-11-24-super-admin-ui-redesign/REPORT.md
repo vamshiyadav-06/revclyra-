@@ -134,7 +134,5 @@ More in [`screenshots/`](screenshots/):
   Revert the commit to undo it.
 - **Since 2026-11-24 the BRIM knowledge folders sit on top of the redesign.** Revert in this order:
   1. Downgrade any database at migration 0020 (see the BRIM REPORT §12).
-  2. `git apply -R docs/superpowers/specs/2026-11-24-brim-knowledge-folders/brim-knowledge-folders.patch`
-  3. `git apply -R docs/superpowers/specs/2026-11-24-super-admin-ui-redesign/redesign.patch`
-- **What `redesign.patch` covers:** the redesign, including the account pages inside the portal (`/admin/settings`, `/admin/profile`, 2026-11-25).
-- **Verification (2026-11-25):** on a copy outside the repo, both reversals apply and every frontend file is byte-identical to HEAD.
+  2. `git revert` the BRIM knowledge-folder commits, then the redesign commits.
+- The two rollback patches named here before (`brim-knowledge-folders.patch`, `redesign.patch`) were removed on 2026-11-27: once the work was committed and later changes landed they no longer reverse-applied (audit INF-17). Git history is the rollback record.

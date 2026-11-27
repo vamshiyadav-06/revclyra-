@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { AlertCircle, ArrowRight, Building2, ChevronRight, Info, KeyRound, Lock, Mail, UserRound } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { PageMeta } from '../../components/ui/PageMeta';
-import { RevealButton, usePasswordReveal } from '../../components/ui/PasswordReveal';
-import { expiredSessionError } from '../../components/auth/sessionExpired';
+import { RevealButton } from '../../components/ui/PasswordReveal';
+import { useSignInForm } from '../../components/auth/useSignInForm';
 import { OrgAuthLayout } from '../../components/organisation/OrgAuthLayout';
 import { useAuth } from '../../context/AuthContext';
 import { ORG_ACTIVATE_PATH, isOrgUser, orgSignInDecision, postSignInPath } from '../../layouts/accountRouting';
@@ -15,15 +15,8 @@ export const OrgLoginPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [unlockKey, setUnlockKey] = useState('');
-  const [unlockRequired, setUnlockRequired] = useState(false);
-  const reveal = usePasswordReveal();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(() =>
-    expiredSessionError(searchParams),
-  );
+  const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,
+    setUnlockRequired, loading, setLoading, error, setError, reveal } = useSignInForm(searchParams);
 
   // A signed-in organisation account goes to its workspace. A signed-in individual stays here: they came
   // to sign in to their organisation, and signing in below switches the session.

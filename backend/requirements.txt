@@ -40,4 +40,3 @@ onnxruntime>=1.24.0
 # where they used to appear only as transitive dependencies (audit INF-06).
 numpy>=1.26
 PyYAML>=6.0
-pytest>=8.0.0

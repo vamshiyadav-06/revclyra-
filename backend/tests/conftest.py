@@ -85,6 +85,16 @@ def _test_database_at_head_revision():
     yield
 
 
+@pytest.fixture
+def fx():
+    """Organisations and users created through OrgFixtures, removed after the test (was copied into nine test
+    modules; audit INF-24)."""
+    from backend.tests.org_helpers import OrgFixtures
+    fixtures = OrgFixtures()
+    yield fixtures
+    fixtures.cleanup()
+
+
 @pytest.fixture(autouse=True)
 def _reset_dependency_overrides():
     """A dependency override left behind by one test (e.g. a fake current user) must not
@@ -204,3 +214,13 @@ def rag_stages_on(monkeypatch, _rag_stages_off):
     for name in _RAG_STAGE_FLAGS:
         monkeypatch.setattr(settings, name, True)
     yield
+
+@pytest.fixture
+def tavily_client(monkeypatch):
+    """Exercise the production web and image adapters with an offline SDK response."""
+    from unittest.mock import MagicMock
+    from backend.app.services.search import unified_search_service
+
+    client = MagicMock()
+    monkeypatch.setattr(unified_search_service.tavily, "_client", client)
+    return client

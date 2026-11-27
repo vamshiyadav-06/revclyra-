@@ -1,3 +1,4 @@
+from backend.app.services.sap_technical_patterns import SAP_TABLE_REGEX
 import re
 import logging
 from typing import List, Dict, Any, Optional
@@ -10,7 +11,6 @@ logger = logging.getLogger(__name__)
 STOP_WORDS = set(BASE_STOP_WORDS)  # shared base set (services/query_terms.py)
 
 # Known SAP technical patterns
-SAP_TABLE_REGEX = re.compile(r"\b(dfkk[a-z0-9_]+|fkk[a-z0-9_]+|erdk|erch|but000|but020|mara|marc|vbak|vbap|ekko|ekpo|bseg|bkpf)\b", re.IGNORECASE)
 
 
 class EvidenceSelectionService:

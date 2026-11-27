@@ -56,18 +56,6 @@ export function sortTopicsForReview(topics: BrimTopic[]): BrimTopic[] {
   return [...topics].sort((a, b) => REVIEW_ORDER[a.status] - REVIEW_ORDER[b.status] || a.label.localeCompare(b.label));
 }
 
-export function formatBytes(bytes: number): string {
-  if (!bytes || bytes < 1024) return `${Math.max(0, Math.round(bytes || 0))} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(1)} ${units[unit]}`;
-}
-
 export function confidenceLabel(confidence: number | null | undefined): 'High' | 'Medium' | 'Low' | null {
   if (confidence === null || confidence === undefined) return null;
   if (confidence >= 0.6) return 'High';
@@ -90,4 +78,4 @@ export function coverageGaps(coverage: BrimCoverage): string {
   return parts.length ? parts.join(' · ') : 'Every topic has matching evidence';
 }
 
-export const plural = (count: number, one: string, many = `${one}s`) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+export { formatBytes, pluralise as plural } from '../../../services/displayFormat';

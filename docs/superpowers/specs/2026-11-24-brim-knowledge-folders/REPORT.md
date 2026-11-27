@@ -245,7 +245,7 @@ Five checkpoints, each a fresh reviewer.
 
 ## 12. Rollback
 
-- **Code:** `git apply -R docs/superpowers/specs/2026-11-24-brim-knowledge-folders/brim-knowledge-folders.patch` (37 files; `git apply -R --check` passes). In the shared admin files it removes only the BRIM edits and leaves your uncommitted admin redesign in place.
+- **Code:** the work is now committed, so roll it back with `git revert` of the commits that introduced it. The `brim-knowledge-folders.patch` this section used to name was removed on 2026-11-27: after later commits it no longer reverse-applied (`git apply -R --check` failed; audit INF-17).
 - **Database:** downgrade before reverting the code, on any database where 0020 was applied (`sap_brim_redesign_test`, and `sap_brim_dev` by your backend):
 
   ```

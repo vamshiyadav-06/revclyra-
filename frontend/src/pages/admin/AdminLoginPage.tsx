@@ -1,27 +1,20 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import { ArrowLeft, ShieldCheck, Mail, Lock, AlertCircle } from 'lucide-react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { PageMeta } from '../../components/ui/PageMeta';
 import { useAuth } from '../../context/AuthContext';
 import iconOnly from '../../assets/clyptusap-icon.png';
 import { ApiError } from '../../services/api';
-import { RevealButton, usePasswordReveal } from '../../components/ui/PasswordReveal';
-import { expiredSessionError } from '../../components/auth/sessionExpired';
+import { RevealButton } from '../../components/ui/PasswordReveal';
+import { useSignInForm } from '../../components/auth/useSignInForm';
 
 export const AdminLoginPage: React.FC = () => {
   const { user, token, adminLogin } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const reveal = usePasswordReveal();
-  const [unlockKey, setUnlockKey] = useState('');
-  const [unlockRequired, setUnlockRequired] = useState(false);
-  const [error, setError] = useState<string | null>(() =>
-    expiredSessionError(new URLSearchParams(window.location.search))
-  );
-  const [loading, setLoading] = useState(false);
+  const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,
+    setUnlockRequired, loading, setLoading, error, setError, reveal } = useSignInForm(new URLSearchParams(location.search));
 
   // If already logged in as admin, redirect to /admin
   useEffect(() => {

@@ -2516,9 +2516,7 @@ class RAGService:
                 "stage": "thinking",
                 "message": "Retrieving from conversation memory..."
             }
-            words = ans_text.split(" ")
-            for i, w in enumerate(words):
-                yield {"type": "token", "content": w + (" " if i < len(words) - 1 else "")}
+            yield from self._verified_token_events(ans_text)
 
             follow_ups = followup_service.generate_starter_followups()
             yield {
@@ -2560,9 +2558,7 @@ class RAGService:
                 "stage": "thinking",
                 "message": "Retrieving from conversation memory..."
             }
-            words = ans_text.split(" ")
-            for i, w in enumerate(words):
-                yield {"type": "token", "content": w + (" " if i < len(words) - 1 else "")}
+            yield from self._verified_token_events(ans_text)
 
             follow_ups = followup_service.generate_starter_followups()
             yield {
@@ -2595,9 +2591,7 @@ class RAGService:
             if not hist_msgs:
                 ans_text = "I searched your other conversations, but could not find any earlier discussion matching your query."
                 yield {"type": "status", "stage": "thinking", "message": "Searching conversation history..."}
-                words = ans_text.split(" ")
-                for i, w in enumerate(words):
-                    yield {"type": "token", "content": w + (" " if i < len(words) - 1 else "")}
+                yield from self._verified_token_events(ans_text)
                 yield {
                     "type": "done",
                     "answer": ans_text,
@@ -2659,9 +2653,7 @@ class RAGService:
             if not hist_msgs and not chat_history:
                 ans_text = "I reviewed our conversation history, but could not find any previous mention of that in our messages."
                 yield {"type": "status", "stage": "thinking", "message": "Searching conversation history..."}
-                words = ans_text.split(" ")
-                for i, w in enumerate(words):
-                    yield {"type": "token", "content": w + (" " if i < len(words) - 1 else "")}
+                yield from self._verified_token_events(ans_text)
                 yield {
                     "type": "done",
                     "answer": ans_text,

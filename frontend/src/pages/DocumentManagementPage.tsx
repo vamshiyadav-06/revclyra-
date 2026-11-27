@@ -1,3 +1,4 @@
+import { formatBytes, formatDate } from '../services/displayFormat';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Database,
@@ -55,13 +56,6 @@ import { AdminCardHeader } from '../components/admin/shell/AdminCardHeader';
 import { AdminTile } from '../components/admin/shell/AdminTile';
 import { notifyAdminDataChanged } from '../components/admin/shell/adminEvents';
 import { IngestionProgressPanel, shouldShowIngestionPanel } from '../components/admin/IngestionProgressPanel';
-
-const formatBytes = (bytes: number): string => {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-};
 
 const SELECTED_PREVIEW_LIMIT = 60;
 
@@ -1013,7 +1007,7 @@ export const DocumentManagementPage: React.FC = () => {
 
                       {/* Upload Date */}
                       <td className="py-3.5 px-4 whitespace-nowrap text-slate-500 dark:text-zinc-400 text-[11px]">
-                        {doc.created_at ? new Date(doc.created_at).toLocaleDateString() : '—'}
+                        {formatDate(doc.created_at)}
                       </td>
 
                       {/* Processing Status */}
