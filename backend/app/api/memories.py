@@ -8,13 +8,14 @@ from backend.app.models.user import User
 from backend.app.models.user_memory import UserMemory
 from backend.app.security.auth import get_current_user
 from backend.app.services import user_memory
+from backend.app.services.organisations import iso  # UTC with an explicit offset (audit API-09)
 
 router = APIRouter(prefix="/memories", tags=["Memory"])
 
 
 def _out(memory: UserMemory) -> dict:
     return {"id": memory.id, "content": memory.content,
-            "created_at": memory.created_at.isoformat() if memory.created_at else None}
+            "created_at": iso(memory.created_at)}
 
 
 @router.get("")

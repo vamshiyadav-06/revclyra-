@@ -12,9 +12,7 @@ class UserRegister(BaseModel):
     @field_validator("password")
     @classmethod
     def bcrypt_byte_limit(cls, value: str) -> str:
-        if len(value.encode("utf-8")) > 72:
-            raise ValueError("Password must not exceed 72 UTF-8 bytes")
-        return value
+        return check_password_bytes(value)
 
 class UserLogin(BaseModel):
     email: EmailStr

@@ -18,6 +18,7 @@ from backend.app.models.document import Document
 from backend.app.services.embedding_profiles import get_profile
 from backend.app.security.access import document_visible
 from backend.app.services.embedding_service import embedding_service
+from backend.app.services.query_terms import BASE_STOP_WORDS, query_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -27,12 +28,7 @@ REWARM_DELAY_SECONDS = 5.0
 # invalidate_cache immediately; this interval also catches out-of-process DB edits.
 CACHE_VALIDATION_INTERVAL_SECONDS = 30.0
 
-STOP_WORDS = {
-    "what", "is", "the", "a", "an", "how", "to", "in", "of", "and", "for", "with",
-    "does", "do", "explain", "describe", "can", "you", "tell", "me", "about", "which",
-    "are", "why", "where", "when", "by", "from", "on", "at", "as", "into", "onto",
-    "should", "would", "could", "been", "being", "have", "has", "had"
-}
+STOP_WORDS = set(BASE_STOP_WORDS) | {"been", "being", "could", "had", "has", "have", "onto", "should", "would"}  # base set plus auxiliary verbs
 
 # High-precision SAP technical identifier patterns
 TECH_ID_PATTERN = re.compile(
@@ -101,8 +97,7 @@ class RetrievalService:
 
     @staticmethod
     def extract_query_tokens(query: str) -> List[str]:
-        raw = re.findall(r"\b[a-z0-9\/\-_]+\b", query.lower())
-        return [t for t in raw if t not in STOP_WORDS and len(t) > 1]
+        return query_tokens(query, STOP_WORDS)
 
     @staticmethod
     def extract_technical_identifiers(text: str) -> List[str]:
@@ -319,8 +314,7 @@ class RetrievalService:
 
             chunk_text = c.chunk_text or ""
             text_lower = chunk_text.lower()
-            raw_tokens = re.findall(r"\b[a-z0-9\/\-_]+\b", text_lower)
-            tokens = [t for t in raw_tokens if t not in STOP_WORDS and len(t) > 1]
+            tokens = query_tokens(text_lower, STOP_WORDS)  # same tokens as the query side
             doc_lengths.append(len(tokens))
 
             unique_tokens = set(tokens)

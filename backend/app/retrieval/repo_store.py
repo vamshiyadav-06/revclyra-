@@ -20,14 +20,11 @@ from sqlalchemy.orm import Session
 from backend.app.config import settings
 from backend.app.models.repo_chunk import GithubRepoChunk
 from backend.app.services.embedding_service import embedding_service
+from backend.app.services.query_terms import BASE_STOP_WORDS
 
 logger = logging.getLogger(__name__)
 
-STOP_WORDS = {
-    "what", "is", "the", "a", "an", "how", "to", "in", "of", "and", "for", "with",
-    "does", "do", "explain", "describe", "can", "you", "tell", "me", "about", "which",
-    "are", "why", "where", "when", "by", "from", "on", "at", "as", "into"
-}
+STOP_WORDS = set(BASE_STOP_WORDS)  # shared base set (services/query_terms.py)
 
 
 class RepoStore:

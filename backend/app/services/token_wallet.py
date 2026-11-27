@@ -40,10 +40,6 @@ def cost_tokens(llm_tokens_used: int) -> float:
     return cost_milli(llm_tokens_used) / MILLI  # exactly what is subtracted, to three decimals
 
 
-def balance_tokens(user: Any) -> float:
-    return (getattr(user, "token_balance_milli", None) or 0) / MILLI
-
-
 def has_balance(user: Any) -> bool:
     return not is_metered(user) or (user.token_balance_milli or 0) > 0
 

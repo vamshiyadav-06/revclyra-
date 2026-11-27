@@ -1,3 +1,4 @@
+from backend.app.services.query_terms import BASE_STOP_WORDS
 import re
 import logging
 from typing import List, Dict, Any, Set, Optional
@@ -7,11 +8,7 @@ from backend.app.schemas.grounded_generation import PackedChunk, ContextPackingR
 
 logger = logging.getLogger(__name__)
 
-STOP_WORDS = {
-    "what", "is", "the", "a", "an", "how", "to", "in", "of", "and", "for", "with",
-    "does", "do", "explain", "describe", "can", "you", "tell", "me", "about", "which",
-    "are", "why", "where", "when", "by", "from", "on", "at", "as", "into"
-}
+STOP_WORDS = set(BASE_STOP_WORDS)  # shared base set (services/query_terms.py)
 
 # Module detection regex and keywords
 MODULE_PATTERNS = {

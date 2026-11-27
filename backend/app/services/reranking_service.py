@@ -2,12 +2,9 @@ import re
 from typing import List, Dict, Any, Tuple
 from backend.app.config import settings
 from backend.app.services.rag_stages import identifier_lookup
+from backend.app.services.query_terms import BASE_STOP_WORDS, query_tokens
 
-STOP_WORDS = {
-    "what", "is", "the", "a", "an", "how", "to", "in", "of", "and", "for", "with",
-    "does", "do", "explain", "describe", "can", "you", "tell", "me", "about", "which",
-    "are", "why", "where", "when", "by", "from", "on", "at", "as", "into"
-}
+STOP_WORDS = set(BASE_STOP_WORDS)  # shared base set (services/query_terms.py)
 
 SAP_DISTINCT_PRODUCTS = {
     "ariba", "concur", "fieldglass", "hybris", "c4c", "qualtrics", "celonis",
@@ -18,8 +15,7 @@ SAP_DISTINCT_PRODUCTS = {
 class RerankingService:
     @staticmethod
     def _extract_query_tokens(query: str) -> List[str]:
-        raw_tokens = re.findall(r"\b[a-z0-9\/\-_]+\b", query.lower())
-        return [t for t in raw_tokens if t not in STOP_WORDS and len(t) > 1]
+        return query_tokens(query)
 
     def rerank_kb(
         self,

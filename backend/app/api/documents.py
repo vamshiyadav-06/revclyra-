@@ -13,13 +13,14 @@ from backend.app.database import get_db
 from backend.app.models.document import Document
 from backend.app.models.chunk import DocumentChunk
 from backend.app.security.access import normalize_groups
-from backend.app.security.auth import oauth2_scheme, get_optional_current_user, admin_key_matches
+from backend.app.security.auth import oauth2_scheme, get_optional_current_user, admin_key_matches, resolve_admin_key_or_user
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.document_processing_service import document_processing_service
 from backend.app.services.document_processing_service import validate_upload_signature, allowed_upload_extensions
 from backend.app.security.uploads import UploadLimitError, spool_limited_upload
 from backend.app.ingestion.paths import folder_of
 from backend.app.services import audit_log
+from backend.app.services.organisations import iso  # UTC with an explicit offset (audit API-09)
 
 logger = logging.getLogger(__name__)
 
@@ -36,13 +37,9 @@ def authenticate_document_operator(
     Strictly enforces administrator privileges.
     Allows operations with valid X-Admin-Key header or authenticated admin JWT token.
     """
-    if admin_key_matches(x_admin_key):
-        audit_log.record("admin_key_used", request=request, actor_type="admin_key", target=request.url.path)
-        return "admin_key"
-    user = get_optional_current_user(token=token, db=db)
-    if user and user.is_admin:
-        return user
-
+    principal = resolve_admin_key_or_user(request, x_admin_key, token, db)
+    if principal is not None:
+        return principal
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail="Unauthorized: Document management is strictly restricted to authorized Super Administrators.",
@@ -349,8 +346,8 @@ def get_document_details(
         "vector_indexed": doc.vector_indexed,
         "allowed_groups": list(doc.allowed_groups or []),
         "source_tier": doc.source_tier,
-        "created_at": doc.created_at.isoformat() if doc.created_at else None,
-        "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
+        "created_at": iso(doc.created_at),
+        "updated_at": iso(doc.updated_at),
         "sample_chunks": chunks_data,
     }
 

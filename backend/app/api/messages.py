@@ -307,13 +307,9 @@ def _invoke_rag_process(db: Session, query: str, chat_history, user, attachments
     kwargs.update(_accepted_optional_kwargs(
         rag_service.process_query, chat_id=chat_id, regeneration_index=regeneration_index
     ))
-    try:
-        return rag_service.process_query(db, query, **kwargs)
-    except TypeError as te:
-        if "chat_id" in str(te) and "chat_id" in kwargs:
-            kwargs.pop("chat_id", None)
-            return rag_service.process_query(db, query, **kwargs)
-        raise
+    # No retry without chat_id on TypeError: that hid genuine errors and silently dropped chat context
+    # (audit API-11). Test doubles with narrower signatures are handled by _accepted_optional_kwargs.
+    return rag_service.process_query(db, query, **kwargs)
 
 
 def _invoke_rag_stream(db: Session, query: str, chat_history, user, attachments, chat_id: Optional[str] = None, regeneration_index: Optional[int] = None):
@@ -321,13 +317,9 @@ def _invoke_rag_stream(db: Session, query: str, chat_history, user, attachments,
     kwargs.update(_accepted_optional_kwargs(
         rag_service.stream_query, chat_id=chat_id, regeneration_index=regeneration_index
     ))
-    try:
-        return rag_service.stream_query(db, query, **kwargs)
-    except TypeError as te:
-        if "chat_id" in str(te) and "chat_id" in kwargs:
-            kwargs.pop("chat_id", None)
-            return rag_service.stream_query(db, query, **kwargs)
-        raise
+    # No retry without chat_id on TypeError: that hid genuine errors and silently dropped chat context
+    # (audit API-11). Test doubles with narrower signatures are handled by _accepted_optional_kwargs.
+    return rag_service.stream_query(db, query, **kwargs)
 
 
 def _plain_chat_history(db: Session, chat_id: str, exclude_message_id: Optional[str] = None):
@@ -556,11 +548,7 @@ def _verify_sprint_web_answer(query: str, answer: str, evidence: list) -> tuple[
 
 def _sprint_document(content: str, formats: list, owner_id, request: str) -> str:
     """The chat message for a document request (links to the created files); the content itself if that fails."""
-    try:
-        return document_generator.create_documents(owner_id, content, formats, request_title=request)[0]
-    except Exception as exc:
-        logger.warning("Document creation failed (%s)", type(exc).__name__)
-        return content
+    return document_generator.documents_message(owner_id, content, formats, request)
 
 
 def _sprint_route(query: str, chat_history, attachments, memory: Dict[str, Any], analysis=None) -> str:

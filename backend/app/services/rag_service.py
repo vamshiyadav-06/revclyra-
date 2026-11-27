@@ -1310,16 +1310,13 @@ class RAGService:
         return PolicyOutcome.PARTIAL, published, trimmed_verification
 
     def query(self, query: str, db: Optional[Session] = None) -> Dict[str, Any]:
-        """Synchronous query convenience entrypoint."""
-        if db is None:
-            from backend.app.database import get_db
-            try:
-                db_gen = get_db()
-                db = next(db_gen)
-            except Exception:
-                from unittest.mock import MagicMock
-                db = MagicMock()
-        return self.process_query(db=db, query=query)
+        """Synchronous query convenience entrypoint (scripts, tests). Without a session it opens one and always
+        closes it; a database problem is raised, never hidden behind a mock session (audit AI-26)."""
+        if db is not None:
+            return self.process_query(db=db, query=query)
+        from backend.app.database import SessionLocal
+        with SessionLocal() as session:
+            return self.process_query(db=session, query=query)
 
     def process_query(
         self,
@@ -1768,11 +1765,7 @@ class RAGService:
     @staticmethod
     def _documents_message(content: str, formats: List[str], owner_id, request: str) -> str:
         """The chat message for a document request: the files are created and linked; if that fails, the content itself."""
-        try:
-            return document_generator.create_documents(owner_id, content, formats, request_title=request)[0]
-        except Exception as exc:
-            logger.warning("Document creation failed (%s)", type(exc).__name__)
-            return content
+        return document_generator.documents_message(owner_id, content, formats, request)
 
     @staticmethod
     def _direct_payload(answer: str, route: QueryRoute, summary: str, source_type: str = "direct_llm") -> Dict[str, Any]:

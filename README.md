@@ -69,7 +69,7 @@ The application has three parts: a FastAPI backend, a React single-page frontend
 | Layer | Technology |
 | --- | --- |
 | Backend | Python 3.12, FastAPI, Uvicorn, Pydantic v2 / pydantic-settings |
-| Database | PostgreSQL 16 + pgvector (Docker image `pgvector/pgvector:pg16`), SQLAlchemy 2, Alembic, psycopg2 |
+| Database | PostgreSQL 16 + pgvector (Docker image `pgvector/pgvector:0.8.7-pg16`), SQLAlchemy 2, Alembic, psycopg2 |
 | Auth and security | PyJWT (HMAC-signed access tokens), bcrypt password hashing, per-IP and per-account rate limiting (optional Redis via `limits`) |
 | LLM providers | Groq (`groq` SDK), Google Gemini (`google-generativeai`), OpenRouter (`openai` SDK with the OpenRouter endpoint) |
 | Embeddings | `sentence-transformers/all-MiniLM-L6-v2`, 384 dimensions (sentence-transformers / PyTorch; FastEmbed is used instead if installed) |
@@ -334,7 +334,7 @@ For development, `docker-compose.yml` runs **PostgreSQL 16 + pgvector only**:
 | | |
 | --- | --- |
 | Service / container | `postgres` / `sap_assistant_postgres` |
-| Image | `pgvector/pgvector:pg16` |
+| Image | `pgvector/pgvector:0.8.7-pg16` |
 | Port | `127.0.0.1:${POSTGRES_HOST_PORT:-5434}` → `5432` (localhost only) |
 | Volume | `sap_brim_pgdata` |
 | First start | `docker/postgres/init/10-create-sap-brim-ai.sh` creates the `sap_brim_ai` role/database and the `vector` extension |
@@ -513,7 +513,7 @@ docker compose up -d --build         # .env selects docker-compose.prod.yml
 | --- | --- |
 | Web | `frontend/Dockerfile`: builds the React app and serves it with Caddy, which obtains the HTTPS certificate for `APP_DOMAIN` and forwards `/api` and `/health` to the backend. The browser calls the same-origin `/api`, so no API address is configured. |
 | Backend | `backend/Dockerfile`: Python 3.12, CPU-only PyTorch, embedding and OCR models baked in, non-root user. Runs `alembic upgrade head`, then one uvicorn worker. Not published; trusts Caddy's forwarded headers on the private Docker network. |
-| Database | `pgvector/pgvector:pg16` with the `pgdata` volume. Not published. |
+| Database | `pgvector/pgvector:0.8.7-pg16` with the `pgdata` volume. Not published. |
 
 `ENVIRONMENT=production` disables the API docs, requires HTTPS (except `/health`), adds HSTS, and refuses to start with an empty or short `JWT_SECRET`, a `change-me` database or admin password, or localhost/wildcard `ALLOWED_ORIGINS`. Templates: [`.env.example`](.env.example) (server), [`frontend/.env.example`](frontend/.env.example) (optional frontend overrides). Hosting without Docker is described in [SETUP.md §15](SETUP.md#15-deploying-to-a-server).
 

@@ -2,15 +2,12 @@ import re
 import logging
 from typing import List, Dict, Any, Optional
 from backend.app.config import settings
+from backend.app.services.query_terms import BASE_STOP_WORDS, query_tokens
 
 logger = logging.getLogger(__name__)
 
 # Stop words for query token analysis
-STOP_WORDS = {
-    "what", "is", "the", "a", "an", "how", "to", "in", "of", "and", "for", "with",
-    "does", "do", "explain", "describe", "can", "you", "tell", "me", "about", "which",
-    "are", "why", "where", "when", "by", "from", "on", "at", "as", "into"
-}
+STOP_WORDS = set(BASE_STOP_WORDS)  # shared base set (services/query_terms.py)
 
 # Known SAP technical patterns
 SAP_TABLE_REGEX = re.compile(r"\b(dfkk[a-z0-9_]+|fkk[a-z0-9_]+|erdk|erch|but000|but020|mara|marc|vbak|vbap|ekko|ekpo|bseg|bkpf)\b", re.IGNORECASE)
@@ -37,8 +34,7 @@ class EvidenceSelectionService:
 
     @staticmethod
     def _extract_query_tokens(query: str) -> List[str]:
-        raw = re.findall(r"\b[a-z0-9\/\-_]+\b", query.lower())
-        return [t for t in raw if t not in STOP_WORDS and len(t) > 1]
+        return query_tokens(query)
 
     @staticmethod
     def _extract_technical_identifiers(text: str) -> List[str]:

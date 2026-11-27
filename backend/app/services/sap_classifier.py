@@ -1,4 +1,5 @@
 import re
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.app.services import brim_scope
@@ -75,6 +76,19 @@ NON_SAP_REFUSAL_RESPONSE = (
 )
 
 
+@lru_cache(maxsize=4096)
+def _classifier_term_pattern(term: str) -> "re.Pattern[str]":
+    """Compiled once per term (audit AI-22). Terms containing non-word characters need a slightly more flexible
+    boundary. These boundaries differ from brim_scope.contains_term on purpose: changing either changes scope
+    decisions."""
+    escaped = re.escape(term.lower())
+    if re.search(r"\W", term):
+        pattern = rf"(?<!\w){escaped}(?!\w)"
+    else:
+        pattern = rf"(?<![a-z0-9]){escaped}(?![a-z0-9])"
+    return re.compile(pattern, re.IGNORECASE)
+
+
 class SAPClassifier:
     """Strict SAP-domain classifier."""
 
@@ -89,16 +103,7 @@ class SAPClassifier:
         'fi' matches 'FI'
         'fi' does NOT match 'finance'
         """
-        escaped = re.escape(term.lower())
-
-        # Terms containing non-word characters need a slightly
-        # more flexible boundary.
-        if re.search(r"\W", term):
-            pattern = rf"(?<!\w){escaped}(?!\w)"
-        else:
-            pattern = rf"(?<![a-z0-9]){escaped}(?![a-z0-9])"
-
-        return bool(re.search(pattern, text, re.IGNORECASE))
+        return bool(_classifier_term_pattern(term).search(text))
 
     @classmethod
     def is_conversational_or_greeting(cls, query: str) -> bool:

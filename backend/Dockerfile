@@ -20,7 +20,7 @@ WORKDIR /app
 
 # Reproducible install: backend/requirements.lock pins every package (Linux, Python 3.12) with hashes and
 # uses the CPU-only PyTorch build (the CUDA build adds several GB; the backend never uses a GPU).
-# Regenerate after changing backend/requirements.txt (see DEPLOYMENT.md, "Dependencies").
+# Regenerate after changing backend/requirements.txt (see DEPLOYMENT.md, section 9 "Dependencies").
 RUN pip install --upgrade "pip>=26.2"
 COPY backend/requirements.lock backend/requirements.lock
 RUN pip install --require-hashes --no-deps --only-binary :all: \

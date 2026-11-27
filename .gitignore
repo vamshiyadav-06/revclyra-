@@ -20,7 +20,6 @@ frontend/playwright-report/
 # Database files (>100MB, generated via ingest script)
 *.db
 *.db.bak
-backend/sap_assistant.db
 
 # Knowledge base documents are never committed (owner decision 2026-11-26): only the empty folder is kept
 # (.gitkeep). Everything uploaded through the admin portal, including nested folders and every file type,
@@ -74,4 +73,6 @@ Thumbs.db
 
 .superpowers/tmp/
 
-.superpowers/tmp/
+# Generated reports and run outputs (evaluation runs, GitHub repository discovery); regenerate them locally.
+backend/evaluation/results/
+REPO_CANDIDATE_DISCOVERY_REPORT.md

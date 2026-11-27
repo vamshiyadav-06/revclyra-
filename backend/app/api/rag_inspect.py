@@ -11,6 +11,7 @@ from typing import List, Dict, Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
@@ -98,15 +99,18 @@ def get_document_status(
     discovered_names = {f.name for f in discovered_files}
 
     indexed_docs = db.query(Document).all()
+    # Chunk and embedding counts for every document in one grouped query, not two COUNTs per document (API-12).
+    counts = {
+        document_id: (total, embedded)
+        for document_id, total, embedded in db.query(
+            DocumentChunk.document_id,
+            func.count(DocumentChunk.id),
+            func.count(DocumentChunk.embedding),
+        ).group_by(DocumentChunk.document_id)
+    }
     indexed_map: Dict[str, Dict] = {}
     for doc in indexed_docs:
-        chunk_count = db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).count()
-        embedded_count = (
-            db.query(DocumentChunk)
-            .filter(DocumentChunk.document_id == doc.id)
-            .filter(DocumentChunk.embedding != None)
-            .count()
-        )
+        chunk_count, embedded_count = counts.get(doc.id, (0, 0))
         indexed_map[doc.filename] = {
             "document_id": str(doc.id),
             "title": doc.title,

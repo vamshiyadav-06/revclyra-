@@ -366,6 +366,9 @@ class Settings(BaseSettings):
 
 settings = Settings()
 
+# The one version string the API reports (root route, OpenAPI, admin system health) (audit API-19).
+APP_VERSION = "1.0.0"
+
 # SHA-256 of credentials that were committed to this repository (so anyone can read them). Only the hashes
 # are kept here: the startup check refuses these values without publishing them a second time.
 PUBLISHED_SECRET_HASHES = frozenset({
