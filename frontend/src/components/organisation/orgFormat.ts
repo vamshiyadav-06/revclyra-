@@ -1,21 +1,11 @@
+import { pluralise } from '../../services/displayFormat';
+export { formatDate, formatDateTime, pluralise } from '../../services/displayFormat';
 import type { OrganisationStatus, OrgRole } from '../../types';
 
 // Mirrors the backend password rules (12-72 characters).
 export const PASSWORD_MIN = 12;
 export const PASSWORD_MAX = 72;
 export const COMMENT_MAX = 2000;
-
-/** Knowledge hub categories (key → label), in the contract's order. */
-export const KNOWLEDGE_CATEGORIES: ReadonlyArray<{ key: string; label: string }> = [
-  { key: 'cc', label: 'Convergent Charging (CC)' },
-  { key: 'ci', label: 'Convergent Invoicing (CI)' },
-  { key: 'som', label: 'Subscription Order Management (SOM)' },
-  { key: 'fica', label: 'FI-CA' },
-  { key: 'integration', label: 'SAP BRIM Integration' },
-  { key: 'troubleshooting', label: 'Troubleshooting' },
-  { key: 'architecture', label: 'Architecture and Configuration' },
-  { key: 'general', label: 'General SAP' },
-];
 
 export const ORG_STATUS_LABELS: Record<OrganisationStatus, string> = {
   requested: 'Requested',
@@ -44,29 +34,6 @@ export const markdownToPlainText = (markdown: string): string =>
     .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, '')
     .replace(/\s+/g, ' ')
     .trim();
-
-const asDate = (iso: string | null | undefined): Date | null => {
-  if (!iso) return null;
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : date;
-};
-
-/** "1 Nov 2026"; an em dash for missing or invalid dates. */
-export const formatDate = (iso: string | null | undefined): string => {
-  const date = asDate(iso);
-  return date ? date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
-};
-
-/** "1 Nov 2026, 14:05" in the viewer's time zone. */
-export const formatDateTime = (iso: string | null | undefined): string => {
-  const date = asDate(iso);
-  return date
-    ? date.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-    : '—';
-};
-
-export const pluralise = (count: number, singular: string, plural = `${singular}s`): string =>
-  `${count} ${count === 1 ? singular : plural}`;
 
 export const initials = (name: string | null | undefined): string => {
   const parts = (name ?? '').trim().split(/\s+/).filter(Boolean);

@@ -1,5 +1,11 @@
 # Next session handover
 
+## Audit-cleanup continuation (2026-11-27)
+
+The audit-cleanup working tree is `D:\\New folder\\SAP_BRIM_Ai-cleanup` on `cleanup/audit-implementation`, based on `abc5cdc`; it is intentionally dirty and includes owner/Claude changes. Do not reset, clean, or modify the main working tree. The supplied PDF was parsed into a 115-finding tracker: 97 implementation recommendations and 18 investigations, plus 20 retain decisions. Current evidence records **80/97 implementation recommendations (82.47%) verified** and **86/115 findings (74.78%) verified**. The remaining work is deliberately bounded: API-05/08/11/13, AI-01/03/16/21/22/24/37, FE-06/16/21/24, and INF-01/02/03/04/07/10/15/16/21/22/23/25/26; several require owner or deployment evidence.
+
+Latest verified changes include a shared message-entrypoint, provider client factory, greeting and SAP technical pattern vocabularies, unified web-search adapter tests, exact SSE token reconstruction, anonymised failed-login audit targets, and separate runtime/test dependency locks. Focused backend verification since these changes: 35 + 58 + 41 + 113 passing tests. A prior full offline backend run was 2,061 passed, 4 skipped, 7 deselected; a final rerun was stopped at collection by a host `MemoryError` while Alembic loaded, not by an application assertion. Frontend verification in a disposable checkout: 404 tests passed, build passed, and light/dark browser smoke passed for chat, Super Admin, and organisation admin. Docker production images built successfully. An isolated runtime-compose stack was started, but image/health follow-up was blocked because the approval service rejected the elevated Docker command for exhausted workspace credits; do not claim runtime deployment verification.
+
 > **Schema work warning (repeated from KNOWN_ISSUES, 2026-11-01):** the owner's dev backend (:8000, `sap_brim_dev`) runs from this working tree with `AUTO_MIGRATE` on by default.
 > - Any new migration or backend edit goes live on the owner's data at that server's next start or auto-reload.
 > - Before schema work, ask the owner to stop that backend, or to set `AUTO_MIGRATE=false`.

@@ -22,7 +22,9 @@ class EmbeddingService:
     def _get_model(self):
         if self._model is not None:
             return self._model
-        # Try FastEmbed ONNX runtime first (robust, fast, no AppLocker/torch DLL block)
+        # Optional FastEmbed ONNX runtime, for machines where torch DLLs are blocked (e.g. AppLocker). fastembed is
+        # deliberately NOT in requirements.txt/.lock: adding it would switch every deployment's embedding runtime.
+        # Without it this import fails at once and SentenceTransformer below is used (audit AI-39, retained).
         try:
             from fastembed import TextEmbedding
             logger.info("Loading FastEmbed model: %s", self.embedding_model)

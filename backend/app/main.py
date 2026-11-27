@@ -13,10 +13,9 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as ConnectionPoolTimeout
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from backend.app.config import settings, security_settings_errors
+from backend.app.config import APP_VERSION, settings, security_settings_errors
 from backend.app.security.auth import decode_access_token
 from backend.app.security.ratelimit import client_ip, rate_limiter, warn_if_not_shared
-from backend.app.security.log_safety import PrivacyLogFilter
 from backend.app.security.body_size import BodyTooLarge, RequestBodySizeLimitMiddleware
 from backend.app.database import init_db, SessionLocal, DatabaseConnectionError, describe_target
 from backend.app.services.retrieval_service import retrieval_service
@@ -58,7 +57,7 @@ async def lifespan(app: FastAPI):
     capacity_warning = sizing_warning()
     if capacity_warning:
         logger.warning("[CAPACITY] %s", capacity_warning)
-    logger.info("[SERVER] Starting SAP BRIM AI backend (environment: %s, version: 1.0.0)...", settings.ENVIRONMENT)
+    logger.info("[SERVER] Starting SAP BRIM AI backend (environment: %s, version: %s)...", settings.ENVIRONMENT, APP_VERSION)
     logger.info("[DATABASE] Connecting to PostgreSQL at %s...", describe_target(settings.DATABASE_URL))
     try:
         init_db()
@@ -89,7 +88,7 @@ _production = settings.ENVIRONMENT.lower() == "production"
 app = FastAPI(
     title=settings.PROJECT_NAME,
     description="Enterprise SAP Knowledge Assistant with Developer-Managed RAG and Strict Domain Boundaries",
-    version="1.0.0",
+    version=APP_VERSION,
     lifespan=lifespan,
     # The API description is not published in production (AUDIT_REPORT F-42).
     docs_url=None if _production else "/docs",
@@ -115,7 +114,9 @@ def _rate_limit_scope(request: Request):
     # add tighter per-IP limits of their own.
     if path.startswith(("/api/auth/", "/api/org/auth/", "/api/org/activation/", "/api/org/requests")):
         return "auth", settings.AUTH_RATE_LIMIT_PER_MINUTE
-    if path.endswith("extract-document"):
+    # Both chat extraction endpoints share one budget: extract-url makes a server-side fetch of a user-supplied
+    # URL, so it must be bounded exactly like document extraction (audit API-03).
+    if path.endswith(("extract-document", "extract-url")):
         return "extract", settings.EXTRACT_RATE_LIMIT_PER_MINUTE
     if path.startswith("/api/rag/") or ("/messages" in path and request.method == "POST"):
         # One budget for all answer endpoints and chats, so new chats do not reset it.
@@ -255,7 +256,7 @@ def root():
         return {"status": "running"}
     return {
         "service": settings.PROJECT_NAME,
-        "version": "1.0.0",
+        "version": APP_VERSION,
         "status": "running",
         "docs": "/docs",
         "health": "/health",

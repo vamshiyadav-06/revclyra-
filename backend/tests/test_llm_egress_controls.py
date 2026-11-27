@@ -115,3 +115,12 @@ def test_vision_external_calls_are_off_by_default(monkeypatch):
 
     monkeypatch.setattr(settings, "VISION_EXTERNAL_ENABLED", False)
     assert _call_vision_models("data:image/png;base64,example") == (None, None)
+
+def test_shared_provider_allowlist_preserves_each_client_contract(monkeypatch):
+    from backend.app.services.provider_clients import allowed_providers
+
+    monkeypatch.setattr(settings, "LLM_ALLOWED_PROVIDERS", " Groq,openrouter,unknown ")
+    assert allowed_providers() == {"groq", "openrouter"}
+    assert allowed_providers(case_sensitive=True) == {"openrouter"}
+    monkeypatch.setattr(settings, "LLM_ALLOWED_PROVIDERS", "")
+    assert allowed_providers() == allowed_providers(case_sensitive=True) == set()

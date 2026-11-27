@@ -17,9 +17,6 @@ export const isOrgUser = (user: MaybeUser): boolean => user?.account_type === 'o
 export const isOrgAdmin = (user: MaybeUser): boolean =>
   isOrgUser(user) && (user?.org_role === 'owner' || user?.org_role === 'admin');
 
-/** Where the sidebar "Organisation" item leads. */
-export const organisationNavTarget = (user: MaybeUser): string => (isOrgUser(user) ? ORG_HUB_PATH : ORG_PORTAL_PATH);
-
 /** Where a user lands after signing in. */
 export const postSignInPath = (user: MaybeUser): string => {
   if (user?.must_change_password) return ORG_CHANGE_PASSWORD_PATH;

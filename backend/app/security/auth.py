@@ -306,13 +306,9 @@ def get_current_admin_user(current_user: User = Depends(get_current_user)) -> Us
         )
     return current_user
 
-def verify_admin_key_or_user(
-    request: Request,
-    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
-    token: Optional[str] = Depends(oauth2_scheme),
-    db: Session = Depends(get_db)
-):
-    """A valid X-Admin-Key ("admin_key") or an admin user; 403 otherwise. Key use is audited (F-25)."""
+def resolve_admin_key_or_user(request: Request, x_admin_key: Optional[str], token: Optional[str], db: Session):
+    """"admin_key" for a valid X-Admin-Key (its use is audited, F-25), the user for a signed-in administrator
+    without a pending password change, otherwise None. Shared by every admin-key-or-admin dependency (API-07)."""
     if admin_key_matches(x_admin_key):
         from backend.app.services import audit_log
         audit_log.record("admin_key_used", request=request, actor_type="admin_key", target=request.url.path)
@@ -321,7 +317,20 @@ def verify_admin_key_or_user(
         user = _user_for_token(token, db)
         if user is not None and user.is_admin and not password_change_pending(user):
             return user
-    raise HTTPException(
-        status_code=status.HTTP_403_FORBIDDEN,
-        detail="Unauthorized: Admin access required."
-    )
+    return None
+
+
+def verify_admin_key_or_user(
+    request: Request,
+    x_admin_key: Optional[str] = Header(None, alias="X-Admin-Key"),
+    token: Optional[str] = Depends(oauth2_scheme),
+    db: Session = Depends(get_db)
+):
+    """A valid X-Admin-Key ("admin_key") or an admin user; 403 otherwise."""
+    principal = resolve_admin_key_or_user(request, x_admin_key, token, db)
+    if principal is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Unauthorized: Admin access required."
+        )
+    return principal

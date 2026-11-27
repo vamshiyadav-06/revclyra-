@@ -11,7 +11,6 @@ from backend.app.main import app
 from backend.app.database import get_db
 from backend.app.api import auth as auth_api, chats as chats_api, rag as rag_api
 from backend.app.security.auth import get_current_user, create_access_token
-from backend.app.models.user import User
 from backend.app.schemas.auth import UserRegister
 
 
@@ -30,7 +29,8 @@ def audit_client(monkeypatch):
 
 def regular(**updates):
     fields = dict(id="user-1", email="u@example.com", name="User", is_admin=False,
-                  role="consultant", token_version=0, created_at=datetime.now(timezone.utc))
+                  role="consultant", token_version=0, created_at=datetime.now(timezone.utc),
+                  account_type="individual", token_balance_milli=100_000, token_refill_at=None)
     fields.update(updates)
     return SimpleNamespace(**fields)
 

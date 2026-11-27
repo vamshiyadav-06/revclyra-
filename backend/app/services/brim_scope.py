@@ -11,6 +11,7 @@ the model is unavailable, the web-search anchor, and the audit's evidence; they 
 """
 
 import re
+from functools import lru_cache
 from typing import Iterable, Set
 
 from backend.app.config import settings
@@ -35,8 +36,6 @@ BRIM_STRONG_TERMS: Set[str] = BRIM_TERMS - {
 }
 
 # Phrases that tell a question is about how another SAP area works with BRIM.
-BRIM_INTEGRATION_CUES = ("brim", "convergent", "fi-ca", "fica", "provider contract", "billable item",
-                         "subscription order", "invoicing document")
 
 # SAP areas that are NOT BRIM on their own (only in scope together with a BRIM term).
 NON_BRIM_SAP_TERMS: Set[str] = {
@@ -78,8 +77,9 @@ def brim_scope_active() -> bool:
     return bool(getattr(settings, "SAP_ONLY_SCOPE", True) and getattr(settings, "BRIM_ONLY_SCOPE", True))
 
 
-def contains_term(text: str, term: str) -> bool:
-    """Whole-term match: 'ci' matches 'CI' but not 'billing'; terms with punctuation get a flexible boundary."""
+@lru_cache(maxsize=4096)
+def _term_pattern(term: str) -> "re.Pattern[str]":
+    """Compiled once per term: the scope check runs ~200 terms per question (audit AI-22)."""
     escaped = re.escape(term.lower())
     if re.search(r"\W", term):
         pattern = rf"(?<!\w){escaped}(?!\w)"
@@ -88,7 +88,12 @@ def contains_term(text: str, term: str) -> bool:
         pattern = rf"(?<![a-z0-9/-]){escaped}(?![a-z0-9/-])"
     else:
         pattern = rf"(?<![a-z0-9]){escaped}(?![a-z0-9])"
-    return bool(re.search(pattern, text or "", re.IGNORECASE))
+    return re.compile(pattern, re.IGNORECASE)
+
+
+def contains_term(text: str, term: str) -> bool:
+    """Whole-term match: 'ci' matches 'CI' but not 'billing'; terms with punctuation get a flexible boundary."""
+    return bool(_term_pattern(term).search(text or ""))
 
 
 def _hits(text: str, terms: Iterable[str]) -> Set[str]:
@@ -98,10 +103,6 @@ def _hits(text: str, terms: Iterable[str]) -> Set[str]:
 
 def brim_terms_in(text: str) -> Set[str]:
     return _hits(text, BRIM_TERMS)
-
-
-def non_brim_terms_in(text: str) -> Set[str]:
-    return _hits(text, NON_BRIM_SAP_TERMS)
 
 
 def strong_brim_terms_in(text: str) -> Set[str]:

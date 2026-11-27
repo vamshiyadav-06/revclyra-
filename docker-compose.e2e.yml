@@ -8,6 +8,9 @@ services:
       - ./e2e/stub_llm:/stub:ro
     expose:
       - "9100"
+    # The backend is only on the internal and cache networks; without this the stub would sit on the default
+    # network and http://stub-llm:9100 would not resolve from the backend (audit INF-10).
+    networks: [internal]
     restart: unless-stopped
 
   backend:

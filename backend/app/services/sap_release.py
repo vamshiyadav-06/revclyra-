@@ -11,11 +11,19 @@ source names.
 """
 
 import re
-from typing import Optional, Set, Tuple
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 # "S/4HANA 2023", "S4HANA Cloud 2308", "ECC 6.0 EHP8". Only versioned mentions count as a release.
 _S4_RELEASE = re.compile(r"\bs/?4\s?hana(?:\s+(?:public\s+|private\s+)?cloud)?\s+(\d{4})\b", re.IGNORECASE)
 _ECC_RELEASE = re.compile(r"\b(ecc\s*6(?:\.0)?(?:\s*ehp\s?\d+)?)\b", re.IGNORECASE)
+# Web evidence keeps a human-readable release label, including an explicitly stated FPS suffix.  The normalized
+# vocabulary above remains the source of truth for ingestion and evidence comparison.
+_WEB_S4_RELEASE = re.compile(
+    r"\bS/4\s?HANA(?:\s+Cloud(?:,?\s+(?:public|private)\s+edition)?)?(?:\s+on-premise)?(?:\s+edition)?\s*,?\s*"
+    r"((?:19|20)\d{2}(?:\s+FPS\d{2})?)\b",
+    re.IGNORECASE,
+)
 
 # An applicability statement is a LINE that starts (after blanks, bullets or a table pipe) with a label, a ":" or "-"
 # separator on the same line, and the rest of that line. Anchoring at the line start rejects "Source release: ECC
@@ -41,6 +49,23 @@ def extract_releases(text: str) -> Set[str]:
     found = {f"s4hana {m.group(1)}" for m in _S4_RELEASE.finditer(text or "")}
     found |= {re.sub(r"\s+", "", m.group(1).lower()) for m in _ECC_RELEASE.finditer(text or "")}
     return found
+
+
+def display_release(text: str) -> Optional[str]:
+    """Return the source-stated release label used in web-result metadata.
+
+    This deliberately retains the historic ``release not stated`` label for a generic S/4HANA mention; it is a
+    presentation value, whereas :func:`extract_releases` intentionally returns only versioned normalized keys.
+    """
+    value = text or ""
+    match = _WEB_S4_RELEASE.search(value)
+    if match:
+        return f"SAP S/4HANA {match.group(1)}"
+    if re.search(r"\bECC\s*6\.0\b|\bSAP\s+ERP\s+6\.0\b", value, re.IGNORECASE):
+        return "SAP ECC 6.0"
+    if re.search(r"\bS/4\s?HANA\b", value, re.IGNORECASE):
+        return "SAP S/4HANA (release not stated)"
+    return None
 
 
 def _name_releases(*names: Optional[str]) -> Tuple[Set[str], bool]:
@@ -99,3 +124,22 @@ def detect_sap_release(filename: Optional[str], title: Optional[str], text: Opti
     if chosen and chosen.startswith("ecc") and not chosen.startswith("ecc6.0"):
         return None
     return chosen
+
+
+def release_for_document(filename: str, title: str, pages: List[Dict[str, Any]]) -> Optional[str]:
+    """The explicit SAP release a document is for, read from its name, title and first three pages; None if unknown.
+    Used by both ingestion paths (ingest.py and the upload queue), so they tag a document the same way."""
+    front_text = "\n".join(str(page.get("text") or "") for page in pages[:3])
+    return detect_sap_release(filename, title, front_text) or None
+
+
+def reset_document_release(doc: Any) -> None:
+    """Forget release metadata so a changed document is re-detected from its new contents."""
+    doc.sap_release = None
+    doc.release_checked_at = None
+
+
+def record_document_release(doc: Any, pages: List[Dict[str, Any]]) -> None:
+    """Detect and store the release (NULL when unknown) and mark the document as examined."""
+    doc.sap_release = release_for_document(doc.filename, doc.title, pages)
+    doc.release_checked_at = datetime.now(timezone.utc)

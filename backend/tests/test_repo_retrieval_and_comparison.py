@@ -1,22 +1,14 @@
-import os
-import re
-import json
-import hashlib
-import pytest
 from unittest.mock import MagicMock, patch
 from pathlib import Path
 
 from backend.app.config import settings
 from backend.app.retrieval.license_manager import LicenseManager
-from backend.app.retrieval.repo_registry import repo_registry, REGISTERED_REPOSITORIES
+from backend.app.retrieval.repo_registry import repo_registry
 from backend.app.retrieval.brim_relevance_gate import (
     BRIMRelevanceGate,
-    IDENTIFIER_INDEX_PATH,
-    FALSE_POSITIVE_INDICATORS
+    IDENTIFIER_INDEX_PATH
 )
-from backend.app.retrieval.repo_chunker import RepoChunker
-from backend.app.retrieval.repo_store import RepoStore
-from backend.app.retrieval.multi_source_compare import MultiSourceComparator, multi_source_comparator
+from backend.app.retrieval.multi_source_compare import MultiSourceComparator
 from backend.app.services.rag_service import rag_service
 
 

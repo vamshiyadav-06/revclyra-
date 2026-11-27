@@ -420,3 +420,6 @@ export interface IndividualUsersResponse {
   total: number;
   users: IndividualUser[];
 }
+
+/** Loading state of data a page fetches; tests pass a settled state in directly. */
+export type LoadState<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'error'; message: string };

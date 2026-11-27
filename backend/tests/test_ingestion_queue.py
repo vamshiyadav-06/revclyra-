@@ -187,8 +187,8 @@ def _ctx(worker="w-test", stop_after_checks=None):
 def test_large_pdf_resumes_from_its_checkpoint_and_is_invisible_until_complete(kb, monkeypatch):
     doc_id = kb.add("big-guide.pdf", pdf_pages=5)
     ranges = []
-    real_extract = executor_module.extract_pdf_pages
-    monkeypatch.setattr(executor_module, "extract_pdf_pages",
+    real_extract = executor_module.extract_knowledge_pdf_pages
+    monkeypatch.setattr(executor_module, "extract_knowledge_pdf_pages",
                         lambda path, first, last: ranges.append((first, last)) or real_extract(path, first, last))
     job_id, added, _ = _enqueue([doc_id])
     assert added == 1
@@ -430,14 +430,14 @@ def test_worker_shutdown_returns_running_work_to_the_queue_with_its_checkpoint(k
     monkeypatch.setattr(settings, "INGESTION_POLL_SECONDS", 0.2)
     doc_id = kb.add("shutdown.pdf", pdf_pages=6)
     started = threading.Event()
-    real_extract = executor_module.extract_pdf_pages
+    real_extract = executor_module.extract_knowledge_pdf_pages
 
     def slow_extract(path, first, last):
         started.set()
         time.sleep(0.5)
         return real_extract(path, first, last)
 
-    monkeypatch.setattr(executor_module, "extract_pdf_pages", slow_extract)
+    monkeypatch.setattr(executor_module, "extract_knowledge_pdf_pages", slow_extract)
     _enqueue([doc_id], dedicated=False)
     worker = IngestionWorker(mode="external", concurrency=1, on_index_changed=lambda: None)
     worker.start()

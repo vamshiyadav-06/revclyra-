@@ -12,7 +12,6 @@ A slot that is never released (for example a stream that was never started) is r
 garbage collected, so a bug elsewhere cannot leak capacity forever.
 """
 
-import asyncio
 import contextvars
 import functools
 import logging

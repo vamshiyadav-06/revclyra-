@@ -26,7 +26,7 @@ from typing import Dict, Iterable, List, Sequence, Tuple
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, make_url
 
-from backend.app.corpus.module_tagger import DOCUMENT_MODULE_PRIORS, MODULE_RULES
+from backend.app.corpus.module_tagger import MODULE_RULES
 from backend.app.knowledge.brim_classifier import (
     CATEGORY_IDS,
     CATEGORY_NAMES,

@@ -1,3 +1,4 @@
+import { formatBytes } from '../../services/displayFormat';
 import { ModeToggle } from './ModeToggle';
 import { shouldFocusInput } from './typeToFocus';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
@@ -221,12 +222,6 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
     } else {
       startListening();
     }
-  };
-
-  const formatFileSize = (bytes: number): string => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
   const getFileBadgeColor = (ext: string) => {
@@ -623,7 +618,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                             {isImage
                               ? `${att.analysis_method === 'ocr' ? 'Text read (OCR)' : 'Image analysed'} · `
                               : att.page_count ? `${att.page_count} ${att.page_count === 1 ? 'page' : 'pages'} · ` : ''}
-                            {formatFileSize(att.size)}
+                            {formatBytes(att.size)}
                           </span>
                         </>
                       )}

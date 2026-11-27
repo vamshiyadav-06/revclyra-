@@ -22,6 +22,7 @@ import type {
   SharedAnswerDetail,
 } from '../types';
 import { API_BASE_URL } from './apiBase';
+import { coalesceSameTurn } from './coalesce';
 
 export const TOKEN_STORAGE_KEY = 'sap_assistant_token';
 const REFRESH_REQUEST_HEADER = 'X-Refresh-Request';
@@ -288,14 +289,6 @@ export const apiUpdateProject = (
 export const apiDeleteProject = (id: string): Promise<void> =>
   projectRequest(`/${encodeURIComponent(id)}`, 'Could not delete the project', { method: 'DELETE' });
 
-export const apiGetChat = async (chatId: string): Promise<Chat & { messages: Message[] }> => {
-  const resp = await authFetch(`${API_BASE_URL}/chats/${chatId}`, {
-    headers: { ...authHeaders() },
-  });
-  if (!resp.ok) throw new Error('Chat not found');
-  return resp.json();
-};
-
 export const apiUpdateChat = async (chatId: string, title: string): Promise<Chat> => {
   const resp = await authFetch(`${API_BASE_URL}/chats/${chatId}`, {
     method: 'PATCH',
@@ -441,23 +434,6 @@ export const apiExtractUrl = async (url: string): Promise<{
     const err = await resp.json().catch(() => ({}));
     throw new Error(typeof err.detail === 'string' ? err.detail : 'That link could not be read.');
   }
-  return resp.json();
-};
-
-export const apiSendMessage = async (
-  chatId: string,
-  content: string,
-  attachments?: DocumentAttachment[]
-): Promise<Message> => {
-  const resp = await authFetch(`${API_BASE_URL}/chats/${chatId}/messages`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeaders() },
-    body: JSON.stringify({
-      content,
-      attachments: attachments && attachments.length > 0 ? attachments : undefined
-    }),
-  });
-  if (!resp.ok) throw new Error('Failed to send message');
   return resp.json();
 };
 
@@ -986,8 +962,9 @@ export const apiAdminSetRegistration = (registration_enabled: boolean): Promise<
     method: 'PUT', body: JSON.stringify({ registration_enabled }),
   });
 
-export const apiAdminListLoginLockouts = (): Promise<{ users: LoginLockout[] }> =>
-  adminSecurityRequest('/login-lockouts');
+// The header bell and the Dashboard load this in the same turn; they share one request (services/coalesce.ts).
+export const apiAdminListLoginLockouts: () => Promise<{ users: LoginLockout[] }> = coalesceSameTurn(() =>
+  adminSecurityRequest('/login-lockouts'));
 
 export const apiAdminIssueLoginUnlockKey = (userId: string): Promise<{ user_id: string; email: string; key: string; expires_at: string }> =>
   adminSecurityRequest(`/users/${encodeURIComponent(userId)}/login-unlock-key`, { method: 'POST' });
@@ -1333,8 +1310,13 @@ export const apiOrgAdminUpdateOrganisation = (changes: {
 
 // --- Super Admin: organisations and individual users ---
 
+const listAllOrganisations = coalesceSameTurn(
+  (): Promise<AdminOrganisation[]> => orgRequest('/admin/organisations', 'Could not load organisations.'),
+);
+
+/** The unfiltered list is shared by callers in the same turn (header bell and Dashboard; services/coalesce.ts). */
 export const apiAdminListOrganisations = (status?: OrganisationStatus | ''): Promise<AdminOrganisation[]> =>
-  orgRequest(withQuery('/admin/organisations', { status }), 'Could not load organisations.');
+  status ? orgRequest(withQuery('/admin/organisations', { status }), 'Could not load organisations.') : listAllOrganisations();
 
 export const apiAdminCreateOrganisation = (payload: {
   name: string;

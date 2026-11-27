@@ -1,14 +1,10 @@
-import json
 import uuid
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from backend.app.config import settings
 from backend.app.database import SessionLocal, init_db
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.schemas.grounded_generation import (
-    GroundedAnswerResponse,
-    GroundedClaim,
     ContextPackingResult
 )
 from backend.app.services.context_packing_service import (
@@ -16,8 +12,7 @@ from backend.app.services.context_packing_service import (
     context_packing_service
 )
 from backend.app.services.grounded_generator_service import (
-    GroundedGeneratorService,
-    grounded_generator_service
+    GroundedGeneratorService
 )
 
 

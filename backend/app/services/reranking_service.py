@@ -2,12 +2,9 @@ import re
 from typing import List, Dict, Any, Tuple
 from backend.app.config import settings
 from backend.app.services.rag_stages import identifier_lookup
+from backend.app.services.query_terms import BASE_STOP_WORDS, query_tokens
 
-STOP_WORDS = {
-    "what", "is", "the", "a", "an", "how", "to", "in", "of", "and", "for", "with",
-    "does", "do", "explain", "describe", "can", "you", "tell", "me", "about", "which",
-    "are", "why", "where", "when", "by", "from", "on", "at", "as", "into"
-}
+STOP_WORDS = set(BASE_STOP_WORDS)  # shared base set (services/query_terms.py)
 
 SAP_DISTINCT_PRODUCTS = {
     "ariba", "concur", "fieldglass", "hybris", "c4c", "qualtrics", "celonis",
@@ -18,8 +15,7 @@ SAP_DISTINCT_PRODUCTS = {
 class RerankingService:
     @staticmethod
     def _extract_query_tokens(query: str) -> List[str]:
-        raw_tokens = re.findall(r"\b[a-z0-9\/\-_]+\b", query.lower())
-        return [t for t in raw_tokens if t not in STOP_WORDS and len(t) > 1]
+        return query_tokens(query)
 
     def rerank_kb(
         self,
@@ -128,7 +124,6 @@ class RerankingService:
         if not web_results:
             return [], 0.0
 
-        query_lower = query.lower()
         query_tokens = self._extract_query_tokens(query)
         scored_web = []
 
@@ -179,78 +174,5 @@ class RerankingService:
         top_web = scored_web[:top_n]
         top_score = top_web[0]["rerank_score"] if top_web else 0.0
         return top_web, top_score
-
-    def compare_and_select(
-        self,
-        query: str,
-        kb_candidates: List[Dict[str, Any]],
-        web_results: List[Dict[str, Any]],
-        threshold: float = None
-    ) -> Dict[str, Any]:
-        """
-        Compares scores between Knowledge Base and Web Search:
-        1. Evaluates whether query is present in internal RAG pipeline with sufficient evidence.
-        2. Reranks KB chunks and Web snippets with objective scoring.
-        3. Selects the higher scoring source to feed to the Groq LLM.
-        """
-        thresh = threshold or settings.SIMILARITY_THRESHOLD
-        top_kb_chunks, kb_score, has_sufficient_kb = self.rerank_kb(
-            query, kb_candidates, top_n=settings.RERANK_TOP_K, threshold=thresh
-        )
-        top_web_results, web_score = self.rerank_web(
-            query, web_results, top_n=3
-        )
-
-        # Is the question present in the internal RAG knowledge base?
-        is_in_rag_pipeline = bool(has_sufficient_kb and kb_score >= thresh)
-
-        # Determine winner: which score is higher?
-        if is_in_rag_pipeline and kb_score >= web_score:
-            winner = "knowledge_base"
-            evidence = top_kb_chunks
-            winning_score = kb_score
-            reason = f"Internal Knowledge Base scored higher ({kb_score:.4f} >= {web_score:.4f})"
-        elif top_web_results and web_score >= 0.45:
-            winner = "web"
-            evidence = top_web_results
-            winning_score = web_score
-            if not is_in_rag_pipeline:
-                reason = f"Query was NOT found in internal RAG pipeline (KB score: {kb_score:.4f} < threshold {thresh:.2f}). Selected authoritative Web search (Web score: {web_score:.4f})."
-            else:
-                reason = f"Authoritative Web search scored higher ({web_score:.4f} > KB score {kb_score:.4f})."
-        elif is_in_rag_pipeline:
-            winner = "knowledge_base"
-            evidence = top_kb_chunks
-            winning_score = kb_score
-            reason = f"Internal Knowledge Base has sufficient evidence ({kb_score:.4f})."
-        else:
-            winner = "insufficient"
-            evidence = []
-            winning_score = max(kb_score, web_score)
-            reason = f"Insufficient evidence in both internal KB ({kb_score:.4f}) and Web search ({web_score:.4f})."
-
-        return {
-            "winner": winner,
-            "is_in_rag_pipeline": is_in_rag_pipeline,
-            "kb_score": round(kb_score, 4),
-            "web_score": round(web_score, 4),
-            "winning_score": round(winning_score, 4),
-            "evidence": evidence,
-            "top_kb_chunks": top_kb_chunks,
-            "top_web_results": top_web_results,
-            "reason": reason
-        }
-
-    def rerank(
-        self,
-        query: str,
-        candidates: List[Dict[str, Any]],
-        top_n: int = None,
-        threshold: float = None
-    ) -> Tuple[List[Dict[str, Any]], bool]:
-        """Backwards-compatible API for legacy callers."""
-        top_chunks, _, has_sufficient = self.rerank_kb(query, candidates, top_n, threshold)
-        return top_chunks, has_sufficient
-
 
 reranking_service = RerankingService()

@@ -1,7 +1,6 @@
 import pytest
 import uuid
 from unittest.mock import patch
-from sqlalchemy.orm import Session
 from fastapi.testclient import TestClient
 
 from backend.app.main import app

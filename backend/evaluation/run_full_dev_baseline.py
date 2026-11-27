@@ -1,11 +1,10 @@
-import os
 import sys
 import json
 import time
 import random
 import logging
 from pathlib import Path
-from typing import Dict, Any, List, Tuple, Set
+from typing import Dict, Any, List, Tuple
 from collections import defaultdict
 
 # Ensure sys.path includes project root
@@ -20,9 +19,8 @@ from backend.app.database import SessionLocal, init_db
 from backend.app.services.rag_service import rag_service
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.llm_service import llm_service
-from backend.app.services.grounding_service import grounding_service
-from backend.app.services.sap_classifier import sap_classifier
 from backend.app.config import settings
+from backend.evaluation.primary_retry import generate_with_primary_model
 from backend.evaluation.answer_quality_evaluator import answer_quality_evaluator
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -272,7 +270,7 @@ def run_full_baseline():
             # Re-run failed-over questions on primary model with backoff as requested
             if failed_over and not rag_res.get("source_type") in ("refusal", "abstention"):
                 logger.info(f"Question {qid} failed over to {model_used}. Retrying primary model with backoff...")
-                primary_ans = llm_service.generate_with_primary_model(
+                primary_ans = generate_with_primary_model(
                     query=query,
                     evidence=top_10_candidates[: settings.TOP_K],
                     source_type=rag_res.get("source_type", "knowledge_base")
@@ -407,9 +405,7 @@ def aggregate_and_summarize(records: List[Dict[str, Any]]) -> Dict[str, Any]:
     # Identifiers
     id_prec_list = [r["identifier_precision"] for r in records]
     id_rec_list = [r["identifier_recall"] for r in records]
-    total_id_prec_num = sum(r["id_precision_num"] for r in records)
     total_id_prec_den = sum(r["id_precision_den"] for r in records)
-    total_id_rec_num = sum(r["id_recall_num"] for r in records)
     total_id_rec_den = sum(r["id_recall_den"] for r in records)
 
     # Latencies

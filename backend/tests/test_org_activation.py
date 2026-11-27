@@ -17,17 +17,10 @@ from backend.app.models.audit_event import AuditEvent
 from backend.app.models.organization import OrgActivationCode, Organization
 from backend.app.models.user import User
 from backend.app.services.org_credentials import hash_activation_code, normalise_activation_code
-from backend.tests.org_helpers import OrgFixtures, headers_for, random_password, unique
+from backend.tests.org_helpers import headers_for, random_password, unique
 
 client = TestClient(app)
 GENERIC = "This activation code is not valid. Ask your Clyptus administrator for a new code."
-
-
-@pytest.fixture
-def fx():
-    fixtures = OrgFixtures()
-    yield fixtures
-    fixtures.cleanup()
 
 
 @pytest.fixture

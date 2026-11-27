@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { AlertCircle, ArrowRight, Building2, Eye, EyeOff, Lock, Mail, ShieldCheck, User } from 'lucide-react';
+import { AlertCircle, ArrowRight, Building2, Lock, Mail, ShieldCheck, User } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { BrandLogo } from '../components/navbar/BrandLogo';
 import { LoginVisual } from '../components/auth/LoginVisual';
 import { PageMeta } from '../components/ui/PageMeta';
+import { RevealButton } from '../components/ui/PasswordReveal';
+import { useSignInForm } from '../components/auth/useSignInForm';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiGetRegistrationStatus } from '../services/api';
 
@@ -17,8 +19,6 @@ export const LoginPage: React.FC = () => {
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
-  const [unlockRequired, setUnlockRequired] = useState(false);
-  const [unlockKey, setUnlockKey] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -39,13 +39,8 @@ export const LoginPage: React.FC = () => {
   }, [searchParams, registrationEnabled]);
 
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState<string | null>(() =>
-    searchParams.get('expired') ? 'Your session has expired. Please sign in again.' : null
-  );
-  const [loading, setLoading] = useState(false);
+  const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,
+    setUnlockRequired, loading, setLoading, error, setError, reveal } = useSignInForm(searchParams);
   const isRegister = mode === 'register';
   const justCreated = !isRegister && searchParams.get('created') === '1';
 
@@ -59,7 +54,7 @@ export const LoginPage: React.FC = () => {
   const switchMode = (next: 'login' | 'register') => {
     setMode(next);
     setError(null);
-    setShowPassword(false);
+    reveal.hide();
     setUnlockRequired(false);
     setUnlockKey('');
     // The "Account created" note belongs to the moment after sign-up only.
@@ -201,7 +196,7 @@ export const LoginPage: React.FC = () => {
                     <Lock aria-hidden="true" />
                     <input
                       id="auth-password"
-                      type={showPassword ? 'text' : 'password'}
+                      type={reveal.type}
                       required
                       minLength={isRegister ? PASSWORD_MIN : undefined}
                       maxLength={PASSWORD_MAX}
@@ -211,15 +206,7 @@ export const LoginPage: React.FC = () => {
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={isRegister ? `At least ${PASSWORD_MIN} characters` : 'Your password'}
                     />
-                    <button
-                      type="button"
-                      className="auth-reveal"
-                      onClick={() => setShowPassword((v) => !v)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      aria-pressed={showPassword}
-                    >
-                      {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
-                    </button>
+                    <RevealButton visible={reveal.visible} onToggle={reveal.toggle} />
                   </div>
                   {isRegister && (
                     <small id="auth-password-hint" className="auth-hint">

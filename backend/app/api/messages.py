@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 from backend.app.database import get_db, SessionLocal
 from backend.app.models.user import User
-from backend.app.models.chat import Chat
 from backend.app.models.message import Message
 from backend.app.models.citation import Citation
 from backend.app.models.web_source import WebSource
@@ -33,18 +32,17 @@ from backend.app.services.llm_service import (
 from backend.app.services.query_router import QueryRoute, query_router
 from backend.app.services.intent_analyzer import intent_analyzer
 from backend.app.services import document_generator
-from backend.app.services.retrieval_service import retrieval_service
-from backend.app.services.reranking_service import reranking_service
 from backend.app.services.grounding_service import grounding_service
 from backend.app.services.sap_identifier_validator import extract_identifiers, sap_identifier_validator
 from backend.app.services.web_search_service import web_search_service
 from backend.app.services.intelligent_query_router import intelligent_query_router
 from backend.app.services.company_info import COMPANY_ANSWER, is_company_question
-from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, looks_like_follow_up, sap_classifier
+from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, sap_classifier
 from backend.app.services.evidence_markers import strip_markers, StreamingMarkerStripper
 from backend.app.services.conversation_memory_service import MemoryIntent, conversation_memory_service
 from backend.app.services.public_payload import public_done_event
 from backend.app.services.rag_stages.thin_evidence import FREE_SOURCE_TYPES
+from backend.app.api.chats import verify_chat_ownership
 from backend.app.services import audit_log, languages, token_meter, token_wallet, user_memory
 from backend.app.services.detached_stream import detached, stream_cancellations
 from backend.app.services.capacity import answer_capacity
@@ -117,12 +115,6 @@ def source_rows(message_id: str, citations, web_sources, images) -> list:
 
 
 router = APIRouter(prefix="/chats/{chat_id}/messages", tags=["Messages"])
-
-def verify_chat_ownership(chat_id: str, user_id: str, db: Session) -> Chat:
-    chat = db.query(Chat).filter(Chat.id == chat_id, Chat.user_id == user_id).first()
-    if not chat:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found")
-    return chat
 
 
 def persist_uploaded_attachments(message: Message, attachments: List[dict]) -> None:
@@ -200,6 +192,15 @@ def _charge_tokens(db: Session, user: User, token_usage: Dict[str, Any]) -> Opti
         except Exception:
             pass
         return None
+
+
+def _answer_token_usage(meter: "token_meter.TokenMeter", source_type: Optional[str], question: str, answer: str,
+                        conversation_chars: int) -> Optional[Dict[str, int]]:
+    """The answer's token usage, or None when it is free: a declined (out-of-scope) question or an abstain (no
+    usable evidence) costs nothing. Shared by every answer endpoint so they all charge by the same rule."""
+    if source_type in FREE_SOURCE_TYPES:
+        return None
+    return meter.summary(question=question, answer=answer, conversation_chars=conversation_chars)
 
 
 @router.get("", response_model=List[MessageResponse])
@@ -306,13 +307,9 @@ def _invoke_rag_process(db: Session, query: str, chat_history, user, attachments
     kwargs.update(_accepted_optional_kwargs(
         rag_service.process_query, chat_id=chat_id, regeneration_index=regeneration_index
     ))
-    try:
-        return rag_service.process_query(db, query, **kwargs)
-    except TypeError as te:
-        if "chat_id" in str(te) and "chat_id" in kwargs:
-            kwargs.pop("chat_id", None)
-            return rag_service.process_query(db, query, **kwargs)
-        raise
+    # No retry without chat_id on TypeError: that hid genuine errors and silently dropped chat context
+    # (audit API-11). Test doubles with narrower signatures are handled by _accepted_optional_kwargs.
+    return rag_service.process_query(db, query, **kwargs)
 
 
 def _invoke_rag_stream(db: Session, query: str, chat_history, user, attachments, chat_id: Optional[str] = None, regeneration_index: Optional[int] = None):
@@ -320,13 +317,9 @@ def _invoke_rag_stream(db: Session, query: str, chat_history, user, attachments,
     kwargs.update(_accepted_optional_kwargs(
         rag_service.stream_query, chat_id=chat_id, regeneration_index=regeneration_index
     ))
-    try:
-        return rag_service.stream_query(db, query, **kwargs)
-    except TypeError as te:
-        if "chat_id" in str(te) and "chat_id" in kwargs:
-            kwargs.pop("chat_id", None)
-            return rag_service.stream_query(db, query, **kwargs)
-        raise
+    # No retry without chat_id on TypeError: that hid genuine errors and silently dropped chat context
+    # (audit API-11). Test doubles with narrower signatures are handled by _accepted_optional_kwargs.
+    return rag_service.stream_query(db, query, **kwargs)
 
 
 def _plain_chat_history(db: Session, chat_id: str, exclude_message_id: Optional[str] = None):
@@ -460,9 +453,6 @@ def _sprint_memory(
     return memory
 
 
-_looks_like_follow_up = looks_like_follow_up  # kept for callers of the old name; the rule lives in sap_classifier
-
-
 def _sprint_allowed(query: str, chat_history, attachments) -> bool:
     attachment_text = "\n".join(str(item.get("text") or "") for item in (attachments or []))
     allowed, _ = sap_classifier.classify(f"{query}\n{attachment_text}")
@@ -558,11 +548,7 @@ def _verify_sprint_web_answer(query: str, answer: str, evidence: list) -> tuple[
 
 def _sprint_document(content: str, formats: list, owner_id, request: str) -> str:
     """The chat message for a document request (links to the created files); the content itself if that fails."""
-    try:
-        return document_generator.create_documents(owner_id, content, formats, request_title=request)[0]
-    except Exception as exc:
-        logger.warning("Document creation failed (%s)", type(exc).__name__)
-        return content
+    return document_generator.documents_message(owner_id, content, formats, request)
 
 
 def _sprint_route(query: str, chat_history, attachments, memory: Dict[str, Any], analysis=None) -> str:
@@ -690,6 +676,22 @@ def send_message(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    return _send_message(chat_id, msg_in, stream, current_user, db)
+
+
+@router.post("/stream")
+@answer_capacity
+def send_message_stream(
+    chat_id: str,
+    msg_in: MessageCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Direct POST /chats/{chat_id}/messages/stream endpoint for SSE streaming."""
+    return _send_message(chat_id, msg_in, True, current_user, db)
+
+
+def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_user: User, db: Session):
     chat = verify_chat_ownership(chat_id, current_user.id, db)
     _require_tokens(db, current_user)
 
@@ -761,13 +763,19 @@ def send_message(
     # 3. Sprint makes a direct configured-LLM call; Scholar retains the existing RAG pipeline.
     llm_info: Dict[str, Any] = {}
     _gen_start_time = time.perf_counter()
+    # Metered like the streaming endpoints: the JSON answer is charged to the wallet by the same rule (API-02).
+    meter = token_meter.TokenMeter()
     with generation_context(regeneration_index, llm_info):
         if msg_in.mode == "sprint":
-            rag_result = _sprint_result(msg_in.content.strip(), chat_history, request_attachments, memory=sprint_memory, owner_id=current_user.id)
+            rag_result = token_meter.metered_call(
+                meter, _sprint_result, msg_in.content.strip(), chat_history, request_attachments,
+                memory=sprint_memory, owner_id=current_user.id,
+            )
             rag_result.update({"citations": [], "images": [], "follow_up_questions": []})
             rag_result.setdefault("web_sources", [])
         else:
-            rag_result = _invoke_rag_process(
+            rag_result = token_meter.metered_call(
+                meter, _invoke_rag_process,
                 db, msg_in.content.strip(),
                 chat_history=chat_history,
                 user=current_user,
@@ -775,6 +783,10 @@ def send_message(
                 chat_id=chat_id,
                 regeneration_index=regeneration_index,
             )
+    token_usage = _answer_token_usage(
+        meter, rag_result.get("source_type"), msg_in.content.strip(), rag_result["answer"],
+        _conversation_chars(db, chat_id, user_msg.id),
+    )
 
     used_provider, used_model = _answering_llm(rag_result, llm_info)
     _total_ms = round((time.perf_counter() - _gen_start_time) * 1000, 1)
@@ -793,6 +805,8 @@ def send_message(
         llm_provider=used_provider,
         llm_model=used_model,
         regeneration_count=regeneration_index if is_regen else 0,
+        tokens_used=token_usage["used"] if token_usage else None,
+        tokens_baseline=token_usage["baseline"] if token_usage else None,
         embedding=None if msg_in.mode == "sprint" else conversation_memory_service.embed_message_content(rag_result["answer"])
     )
     db.add(assistant_msg)
@@ -801,6 +815,8 @@ def send_message(
         db.refresh(assistant_msg, attribute_names=["id", "created_at"])
     else:
         db.refresh(assistant_msg)
+    if token_usage is not None:
+        _charge_tokens(db, current_user, token_usage)
 
     # 5. Persist citations, web sources and web images
     rows = source_rows(
@@ -877,77 +893,6 @@ def send_message(
             for image in assistant_msg.images
         ],
         follow_up_questions=rag_result.get("follow_up_questions", [])
-    )
-
-
-@router.post("/stream")
-@answer_capacity
-def send_message_stream(
-    chat_id: str,
-    msg_in: MessageCreate,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Direct POST /chats/{chat_id}/messages/stream endpoint for SSE streaming."""
-    chat = verify_chat_ownership(chat_id, current_user.id, db)
-    _require_tokens(db, current_user)
-
-    attachments_data = [att.model_dump() for att in (msg_in.attachments or [])]
-    user_content = msg_in.content.strip()
-    if attachments_data and not user_content.startswith("[Attached"):
-        doc_summary = ", ".join([f"{a.get('name', 'Document')} ({a.get('page_count', 1)} pages)" for a in attachments_data])
-        user_content = f"[Attached: {doc_summary}]\n\n{user_content}"
-
-    regeneration_index, previous_answer = _resend_regeneration(db, chat_id, user_content, bool(msg_in.is_regeneration))
-    is_regen = regeneration_index > 0
-    _log_prompt("New question received", chat_id, current_user, msg_in.mode, len(user_content),
-                regeneration_index, previous_answer)
-
-    # 1. Save user message
-    user_msg = Message(
-        chat_id=chat_id,
-        role="user",
-        content=user_content,
-        embedding=None if msg_in.mode == "sprint" else conversation_memory_service.embed_message_content(user_content)
-    )
-    persist_uploaded_attachments(user_msg, attachments_data)
-    db.add(user_msg)
-
-    if chat.title == "New SAP Chat" or not chat.title:
-        words = msg_in.content.strip().split()
-        chat.title = " ".join(words[:6]) + ("..." if len(words) > 6 else "")
-
-    chat.updated_at = datetime.now(timezone.utc)
-    db.commit()
-    if msg_in.mode == "sprint":
-        db.refresh(user_msg, attribute_names=["id", "created_at"])
-    else:
-        db.refresh(user_msg)
-
-    if msg_in.mode == "sprint":
-        chat_history = _plain_chat_history(db, chat_id, exclude_message_id=user_msg.id)
-        request_attachments = attachments_data
-        return handle_sprint_streaming_response(
-            chat_id, msg_in.content.strip(), chat_history=chat_history,
-            current_user=current_user, attachments=request_attachments, user_message_id=user_msg.id,
-            memory=_sprint_memory(
-                db, chat_id, current_user.id, msg_in.content.strip(), chat_history, user_message_id=user_msg.id
-            ),
-            conversation_chars=_conversation_chars(db, chat_id, user_msg.id),
-            is_regeneration=is_regen,
-            regeneration_index=regeneration_index,
-        )
-
-    chat_history = conversation_memory_service.get_recent_messages(
-        db, chat_id, limit=20, exclude_message_id=user_msg.id
-    )
-    rag_attachments = latest_chat_attachments(db, chat_id, user_msg.id, attachments_data)
-    return handle_streaming_response(
-        chat_id, msg_in.content.strip(), chat_history=chat_history, current_user=current_user,
-        attachments=rag_attachments, user_message_id=user_msg.id,
-        conversation_chars=_conversation_chars(db, chat_id, user_msg.id),
-        is_regeneration=is_regen,
-        regeneration_index=regeneration_index,
     )
 
 
@@ -1308,9 +1253,9 @@ def handle_streaming_response(
                     used_provider, used_model = _answering_llm(event, llm_info)
                     # A declined (out-of-scope) question or an abstain (no usable evidence) costs nothing and shows
                     # no savings figures; an evidence-limited answer is generated content and is metered.
-                    token_usage = None if source_type in FREE_SOURCE_TYPES else meter.summary(
-                        question=query, answer=full_answer,
-                        conversation_chars=_history_chars(hist) if conversation_chars is None else conversation_chars,
+                    token_usage = _answer_token_usage(
+                        meter, source_type, query, full_answer,
+                        _history_chars(hist) if conversation_chars is None else conversation_chars,
                     )
                     if last_msg and last_msg.role == "assistant" and last_msg.source_type == "interrupted":
                         # Upgrade the interrupted message to the final verified answer
@@ -1516,7 +1461,7 @@ def handle_sprint_streaming_response(
                     if visible and not web_sprint:
                         yield f"data: {json.dumps({'type': 'token', 'content': visible})}\n\n"
                 if web_sprint and not web_search_failed:
-                    accumulated_text, verification_status, grounding_score = _verify_sprint_web_answer(
+                    accumulated_text, verification_status, _ = _verify_sprint_web_answer(
                         verification_query, strip_markers(accumulated_text).strip(), web_evidence
                     )
                     for start in range(0, len(accumulated_text), 48):
@@ -1525,7 +1470,6 @@ def handle_sprint_streaming_response(
                             yield f"data: {json.dumps({'type': 'token', 'content': visible})}\n\n"
                 else:
                     verification_status = "insufficient" if web_search_failed else "unavailable" if strip_markers(accumulated_text).strip() == UNAVAILABLE_RESPONSE else "unverified"
-                    grounding_score = None
                 if doc_formats and strip_markers(accumulated_text).strip() not in ("", UNAVAILABLE_RESPONSE):
                     accumulated_text = _sprint_document(accumulated_text, doc_formats, current_user.id, query)
                     if not web_sprint:
@@ -1567,9 +1511,9 @@ def handle_sprint_streaming_response(
             # Memory answers and refusals call no LLM, so they record no provider or model.
             used_provider, used_model = llm_info.get("provider"), llm_info.get("model")
             # A declined (out-of-scope) question costs nothing and shows no savings figures.
-            token_usage = None if source_type in FREE_SOURCE_TYPES else meter.summary(
-                question=query, answer=answer,
-                conversation_chars=_history_chars(hist) if conversation_chars is None else conversation_chars,
+            token_usage = _answer_token_usage(
+                meter, source_type, query, answer,
+                _history_chars(hist) if conversation_chars is None else conversation_chars,
             )
 
             assistant_msg = Message(
@@ -1611,7 +1555,6 @@ def handle_sprint_streaming_response(
                 "llm_model": used_model,
                 "regeneration_count": regeneration,
                 "citations": [],
-                "web_sources": [],
                 "images": [],
                 "verification_status": verification_status,
                 "is_in_rag_pipeline": False,

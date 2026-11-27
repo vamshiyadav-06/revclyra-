@@ -18,28 +18,24 @@ Customer and supplier master data can be blocked when the business purpose is co
 Unrelated navigation and footer text that should not be used as evidence for the claim at all."""
 
 
-def service_with(results):
-    service = WebSearchService.__new__(WebSearchService)
-    service.api_key = "test"
-    service._cache = {}
-    service._cache_ttl = 3600
-    service.client = MagicMock()
-    service.client.search.return_value = {"results": results}
+def service_with(client, results):
+    service = WebSearchService()
+    client.search.return_value = {"results": results}
     return service
 
 
-def test_search_uses_exact_identifier_and_requests_page_content():
-    service = service_with([])
+def test_search_uses_exact_identifier_and_requests_page_content(tavily_client):
+    service = service_with(tavily_client, [])
     with patch.object(settings, "WEB_FALLBACK_ENABLED", True):
         service.search_sap_authoritative("What does CVP_XBLCK_B mean for a blocked business partner?")
-    kwargs = service.client.search.call_args_list[0].kwargs
+    kwargs = tavily_client.search.call_args_list[0].kwargs
     assert '"CVP_XBLCK_B"' in kwargs["query"]
     assert kwargs["include_raw_content"] is True
     assert kwargs["include_domains"] == ["help.sap.com"]
 
 
-def test_relevant_page_passage_replaces_snippet_as_evidence():
-    service = service_with([{
+def test_relevant_page_passage_replaces_snippet_as_evidence(tavily_client):
+    service = service_with(tavily_client, [{
         "url": "https://help.sap.com/docs/SAP_S4HANA_ON-PREMISE/bp/blocking.html",
         "title": "Blocking Business Partner Data",
         "content": "Customer and supplier master data can be blocked...",
@@ -60,8 +56,8 @@ def test_relevant_page_passage_replaces_snippet_as_evidence():
     assert "CVP_XBLCK_B is set" in ranked[0]["chunk_text"]
 
 
-def test_hostnames_are_reported_and_classified_without_borrowing_help_portal_authority():
-    service = service_with([
+def test_hostnames_are_reported_and_classified_without_borrowing_help_portal_authority(tavily_client):
+    service = service_with(tavily_client, [
         {"url": "https://news.sap.com/2024/01/x", "title": "News", "content": "SAP news about partners."},
         {"url": "https://community.sap.com/t5/x", "title": "Forum", "content": "Try SE16N to unblock."},
         {"url": "https://me.sap.com/notes/2502552", "title": "SAP Note 2502552", "content": "Simplification item check."},
@@ -110,11 +106,11 @@ def test_internal_and_external_conflict_is_detected_in_comparison():
     assert conflict["cross_source"] is True
 
 
-def test_raw_content_can_be_disabled_without_changing_other_behavior():
-    service = service_with([{"url": "https://help.sap.com/x", "title": "T", "content": "Snippet text here.",
+def test_raw_content_can_be_disabled_without_changing_other_behavior(tavily_client):
+    service = service_with(tavily_client, [{"url": "https://help.sap.com/x", "title": "T", "content": "Snippet text here.",
                              "raw_content": RAW_HELP_PAGE}])
     with patch.object(settings, "WEB_FALLBACK_ENABLED", True), patch.object(settings, "WEB_RAW_CONTENT_ENABLED", False):
         result = service.search_sap_authoritative("CVP_XBLCK_B")[0]
     assert result["content_extracted"] is False
     assert result["chunk_text"] == "T\nSnippet text here."
-    assert service.client.search.call_args.kwargs["include_raw_content"] is False
+    assert tavily_client.search.call_args.kwargs["include_raw_content"] is False

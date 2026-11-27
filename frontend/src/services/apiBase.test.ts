@@ -36,7 +36,7 @@ describe('API base URL (deployment)', () => {
   });
 
   it('no source file hard-codes the development backend address any more', () => {
-    for (const file of ['./api.ts', './apiBase.ts', '../components/chat/RAGInspectorPanel.tsx']) {
+    for (const file of ['./api.ts', './apiBase.ts']) {
       const source = readFileSync(new URL(file, import.meta.url), 'utf-8');
       expect(source, file).not.toContain('localhost:8000');
     }

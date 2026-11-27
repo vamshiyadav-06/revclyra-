@@ -289,7 +289,6 @@
 .org-like-btn[aria-pressed="true"] svg{fill:currentColor}
 .org-like-btn:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
 .org-like-btn:disabled{opacity:.6;cursor:wait}
-.org-count{display:inline-flex;align-items:center;gap:6px}
 .org-load-more{display:flex;justify-content:center;margin-top:18px}
 .org-empty{display:grid;justify-items:center;text-align:center;gap:10px;padding:44px 22px;margin-top:16px;border-radius:16px;border:1px dashed var(--line);background:var(--surface)}
 .org-empty-icon{width:52px;height:52px;border-radius:14px;display:grid;place-items:center;background:var(--orange-soft);color:var(--orange)}
@@ -353,8 +352,6 @@
 .dark .org-console .org-badge-warn,.dark .org-console .org-warning{color:#fcd34d}
 .dark .org-console .org-badge-danger,.dark .org-console .org-btn-danger{color:#fda4af}
 .dark .org-console .org-btn-danger{border-color:rgba(253,164,175,.4)}
-.org-console-tabs-label{font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding-right:4px;white-space:nowrap}
-.org-console-tabs-sep{width:1px;align-self:stretch;background:var(--line);margin:0 6px;flex:none}
 .org-filter-pills{display:flex;gap:6px;flex-wrap:wrap}
 .org-filter-pills button{min-height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--muted);font-size:12px;font-weight:600;cursor:pointer}
 .org-filter-pills button:hover{color:var(--ink);border-color:var(--faint)}

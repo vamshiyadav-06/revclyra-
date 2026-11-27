@@ -154,3 +154,12 @@ def test_f27_parity_holds_when_repair_and_guard_change_the_draft():
     for key in PARITY_KEYS:
         assert sync_result[key] == done[key], key
     assert "ZQQ_FAKE_UNBLOCK" not in sync_result["answer"]
+
+def test_verified_tokens_reconstruct_memory_formatting_exactly():
+    from backend.app.services.rag_service import rag_service
+
+    answer = "  FI-CA posts the invoice.\n\n" + "Posting area  " * 10 + "\t"
+    events = list(rag_service._verified_token_events(answer))
+    assert "".join(event["content"] for event in events) == answer
+    assert all(event["type"] == "token" for event in events)
+    assert 1 < len(events) < len(answer.split())

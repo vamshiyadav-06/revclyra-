@@ -20,7 +20,6 @@ frontend/playwright-report/
 # Database files (>100MB, generated via ingest script)
 *.db
 *.db.bak
-backend/sap_assistant.db
 
 # Knowledge base documents are never committed (owner decision 2026-11-26): only the empty folder is kept
 # (.gitkeep). Everything uploaded through the admin portal, including nested folders and every file type,
@@ -30,6 +29,11 @@ knowledge_base/documents/*
 
 # Cloned GitHub repository snapshots (>500MB)
 backend/data/github_snapshots/
+
+# Generated SAP web-doc ingestion outputs (sap_web_doc_ingest.py); only the folder is kept (.gitkeep),
+# because WEB_DOC_SNAPSHOTS_DIR points there.
+backend/data/web_doc_snapshots/*
+!backend/data/web_doc_snapshots/.gitkeep
 
 # Scratch & test outputs
 scratch/
@@ -69,4 +73,6 @@ Thumbs.db
 
 .superpowers/tmp/
 
-.superpowers/tmp/
+# Generated reports and run outputs (evaluation runs, GitHub repository discovery); regenerate them locally.
+backend/evaluation/results/
+REPO_CANDIDATE_DISCOVERY_REPORT.md

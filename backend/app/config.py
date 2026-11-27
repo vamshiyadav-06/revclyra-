@@ -200,7 +200,6 @@ class Settings(BaseSettings):
     # thread, instead of inside the next user request (about 10 s for 31k chunks).
     RETRIEVAL_CACHE_WARMUP: bool = os.getenv("RETRIEVAL_CACHE_WARMUP", "True").lower() in ("true", "1")
     SIMILARITY_THRESHOLD: float = float(os.getenv("SIMILARITY_THRESHOLD", "0.60"))
-    GROUNDING_THRESHOLD: float = float(os.getenv("GROUNDING_THRESHOLD", "0.65"))
 
     # Evidence Confidence & Grounding Verification Settings (v2)
     INTERNAL_EVIDENCE_THRESHOLD: float = float(os.getenv("INTERNAL_EVIDENCE_THRESHOLD", "0.70"))
@@ -267,8 +266,6 @@ class Settings(BaseSettings):
     ROUTER_WEB_FOR_TCODES: bool = os.getenv("ROUTER_WEB_FOR_TCODES", "True").lower() in ("true", "1")
     ROUTER_WEB_FOR_RECENT_INFO: bool = os.getenv("ROUTER_WEB_FOR_RECENT_INFO", "True").lower() in ("true", "1")
     ROUTER_IDENTIFIER_VERIFICATION: bool = os.getenv("ROUTER_IDENTIFIER_VERIFICATION", "True").lower() in ("true", "1")
-    ROUTER_PROVIDER: str = os.getenv("ROUTER_PROVIDER", "existing")
-    ROUTER_JEV_ENABLED: bool = os.getenv("ROUTER_JEV_ENABLED", "False").lower() in ("true", "1")
     # SAP-only scope: a question the intent analysis judges to be unrelated to SAP is declined with a short
     # message (greetings and thanks are still answered). False lets the assistant answer any topic.
     SAP_ONLY_SCOPE: bool = os.getenv("SAP_ONLY_SCOPE", "True").lower() in ("true", "1")
@@ -307,7 +304,6 @@ class Settings(BaseSettings):
     CRITICAL_FAILURE_CONFIDENCE_CAP: float = float(os.getenv("CRITICAL_FAILURE_CONFIDENCE_CAP", "0.49"))
 
     # Generation Contract & Context Packing Flags (Grounded RAG)
-    GROUNDED_CONTRACT_ENABLED: bool = os.getenv("GROUNDED_CONTRACT_ENABLED", "True").lower() in ("true", "1")
     GROUNDED_GENERATOR_MODEL: str = os.getenv("GROUNDED_GENERATOR_MODEL", "qwen/qwen3.8-27b")
     GROUNDED_TEMPERATURE: float = float(os.getenv("GROUNDED_TEMPERATURE", "0.15"))
     ANSWER_TEMPERATURE: float = float(os.getenv("ANSWER_TEMPERATURE", "0.10"))
@@ -331,10 +327,8 @@ class Settings(BaseSettings):
     ENABLE_SENTENCE_COMPRESSION: bool = os.getenv("ENABLE_SENTENCE_COMPRESSION", "False").lower() in ("true", "1")
 
     # Phase 1 & Advanced Architecture Feature Flags (Default OFF)
-    SHADOW_MODE_ENABLED: bool = os.getenv("SHADOW_MODE_ENABLED", "False").lower() in ("true", "1")
     EXCLUDE_OFF_DOMAIN_DOCS: bool = os.getenv("EXCLUDE_OFF_DOMAIN_DOCS", "False").lower() in ("true", "1")
     INCLUDE_SELF_AUTHORED_DOCS: bool = os.getenv("INCLUDE_SELF_AUTHORED_DOCS", "False").lower() in ("true", "1")
-    USE_CORPUS_METADATA_V2: bool = os.getenv("USE_CORPUS_METADATA_V2", "False").lower() in ("true", "1")
 
     # GitHub Repository Retrieval & Multi-Source Comparison Feature Flags (Strictly Default FALSE)
     REPO_SOURCE_ENABLED: bool = os.getenv("REPO_SOURCE_ENABLED", "False").lower() in ("true", "1")
@@ -346,9 +340,6 @@ class Settings(BaseSettings):
 
     # Extended Official SAP Web & Community Sources Feature Flags (Strictly Default FALSE)
     SAP_WEB_SOURCES_ENABLED: bool = os.getenv("SAP_WEB_SOURCES_ENABLED", "False").lower() in ("true", "1")
-    TIER_WEIGHT_OFFICIAL_DEV_DOCS: float = float(os.getenv("TIER_WEIGHT_OFFICIAL_DEV_DOCS", "0.75"))
-    TIER_WEIGHT_OFFICIAL_HELP_DOCS: float = float(os.getenv("TIER_WEIGHT_OFFICIAL_HELP_DOCS", "0.75"))
-    TIER_WEIGHT_SAP_COMMUNITY: float = float(os.getenv("TIER_WEIGHT_SAP_COMMUNITY", "0.50"))
     WEB_DOC_SNAPSHOTS_DIR: Path = BASE_DIR / "data" / "web_doc_snapshots"
 
     # Rate Limiting & Backoff Settings
@@ -364,7 +355,6 @@ class Settings(BaseSettings):
     # Canonical knowledge-base source directory (at repo root if present).
     # Keep exactly one source location so ingestion results can be reconciled with
     # the on-disk inventory and an operator never has to guess which folder is live.
-    KNOWLEDGE_BASE_DIR: Path = (ROOT_DIR / "knowledge_base") if (ROOT_DIR / "knowledge_base").exists() else (BASE_DIR / "knowledge_base")
     DOCUMENTS_DIR: Path = (ROOT_DIR / "knowledge_base" / "documents") if (ROOT_DIR / "knowledge_base" / "documents").exists() else (BASE_DIR / "knowledge_base" / "documents")
 
     # One settings file for the whole project: the repository-root .env, which Docker Compose
@@ -375,6 +365,9 @@ class Settings(BaseSettings):
     )
 
 settings = Settings()
+
+# The one version string the API reports (root route, OpenAPI, admin system health) (audit API-19).
+APP_VERSION = "1.0.0"
 
 # SHA-256 of credentials that were committed to this repository (so anyone can read them). Only the hashes
 # are kept here: the startup check refuses these values without publishing them a second time.

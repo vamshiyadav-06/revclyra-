@@ -34,6 +34,7 @@ from backend.app.models.chunk import DocumentChunk
 from backend.app.models.document import Document
 from backend.app.models.document_category import DocumentCategory, DocumentModuleMapping, DocumentTopicEvidence
 from backend.app.services import audit_log
+from backend.app.services.organisations import iso  # UTC with an explicit offset (audit API-09)
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,6 @@ def duplicate_rank(tier: Optional[str]) -> int:
     return _TIER_RANK.get(tier or "", 3)
 EVIDENCE_KIND = "keyword"
 CHUNK_BATCH = 500
-FOLDERS_WITH_CHECKLIST = tuple(c for c in CATEGORY_IDS if c != "unclassified")
 
 OnPending = Optional[Callable[[List[str]], Any]]
 
@@ -57,8 +57,6 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _iso(value: Optional[datetime]) -> Optional[str]:
-    return value.replace(tzinfo=timezone.utc).isoformat() if value else None
 
 
 def _signature(status: Optional[str], count: int, low: Optional[int], high: Optional[int]) -> str:
@@ -256,7 +254,7 @@ def _snapshot(db: Session) -> Dict[str, Any]:
             "last_error": r.last_error if r else None,
             "awaiting_classification": not current and not failed_unchanged,
             "duplicate_of": None,
-            "classified_at": _iso(r.classified_at) if r else None,
+            "classified_at": iso(r.classified_at) if r else None,
             "_current": current,
             "_countable": current and chunked and category != "unclassified",
             "_rank": (duplicate_rank(d.source_tier), d.created_at or datetime.min, d.id),

@@ -832,3 +832,13 @@ def create_documents(owner_id: Optional[str], markdown: str, formats: List[str],
     if outline:
         lines.append("**Includes:** " + ", ".join(outline))
     return "\n\n".join(lines), files
+
+
+def documents_message(owner_id: Optional[str], content: str, formats: List[str], request: str) -> str:
+    """The chat message for a document request (links to the created files); the content itself if creating them
+    fails. Shared by the Sprint route and the RAG pipeline (audit AI-36)."""
+    try:
+        return create_documents(owner_id, content, formats, request_title=request)[0]
+    except Exception as exc:
+        logger.warning("Document creation failed (%s)", type(exc).__name__)
+        return content

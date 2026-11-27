@@ -9,17 +9,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
-from backend.app.config import settings
+from backend.app.config import APP_VERSION, settings
 from backend.app.models.audit_event import AuditEvent
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.document import Document
-from backend.app.models.security_setting import SecuritySetting
+from backend.app.services import security_controls
 from backend.app.models.user import User
 from backend.app.schemas.auth import UserResponse
 from backend.app.security.access import normalize_groups
 from backend.app.security.auth import get_current_admin_user, verify_admin_key_or_user
 from backend.app.ingestion.ingest import run_ingestion
 from backend.app.services import audit_log
+from backend.app.services.organisations import escape_like, iso  # iso: UTC with an explicit offset (audit API-09)
 
 router = APIRouter(prefix="/admin", tags=["Admin / Developer Ingestion"])
 
@@ -35,9 +36,8 @@ class RegistrationControlUpdate(BaseModel):
 @router.get("/security-controls")
 def get_security_controls(admin: User = Depends(get_current_admin_user), db: Session = Depends(get_db)):
     """Current authentication controls; registration is persisted so it takes effect immediately."""
-    saved = db.query(SecuritySetting).filter(SecuritySetting.id == 1).first()
     return {
-        "registration_enabled": bool(saved.registration_enabled) if saved is not None else bool(settings.REGISTRATION_ENABLED),
+        "registration_enabled": security_controls.registration_enabled(db),
         "login_max_failures": settings.LOGIN_MAX_FAILURES,
         "unlock_key_ttl_minutes": settings.LOGIN_UNLOCK_KEY_TTL_MINUTES,
     }
@@ -50,13 +50,7 @@ def update_registration_control(
     admin: User = Depends(get_current_admin_user),
     db: Session = Depends(get_db),
 ):
-    saved = db.query(SecuritySetting).filter(SecuritySetting.id == 1).first()
-    if saved is None:
-        saved = SecuritySetting(id=1, registration_enabled=update.registration_enabled)
-        db.add(saved)
-    else:
-        saved.registration_enabled = update.registration_enabled
-    db.commit()
+    security_controls.set_registration_enabled(db, update.registration_enabled)
     audit_log.record(
         "registration_setting_change",
         request=request,
@@ -85,8 +79,8 @@ def list_login_lockouts(
                 "name": user.name,
                 "email": user.email,
                 "account_type": user.account_type,
-                "locked_at": user.login_locked_at.isoformat() if user.login_locked_at else None,
-                "key_expires_at": user.login_unlock_key_expires_at.isoformat() if user.login_unlock_key_expires_at else None,
+                "locked_at": iso(user.login_locked_at),
+                "key_expires_at": iso(user.login_unlock_key_expires_at),
             }
             for user in rows
         ]
@@ -116,9 +110,9 @@ def issue_login_unlock_key(
         request=request,
         principal=admin,
         target=user.id,
-        details={"expires_at": expires_at.isoformat()},
+        details={"expires_at": iso(expires_at)},
     )
-    return {"user_id": user.id, "email": user.email, "key": key, "expires_at": expires_at.isoformat()}
+    return {"user_id": user.id, "email": user.email, "key": key, "expires_at": iso(expires_at)}
 
 
 @router.post("/documents/ingest")
@@ -150,8 +144,9 @@ def list_users(
 ):
     """Accounts with their access groups (AUDIT_REPORT F-01)."""
     query = db.query(User)
-    if search:
-        query = query.filter(User.email.ilike(f"%{search.strip()}%"))
+    if search and search.strip():
+        # "%" and "_" in the search text are literal characters, as in /admin/individual-users (audit API-16).
+        query = query.filter(User.email.ilike(f"%{escape_like(search.strip())}%", escape="\\"))
     users = query.order_by(User.created_at.desc()).offset(offset).limit(limit).all()
     return [UserResponse.model_validate(u) for u in users]
 
@@ -210,7 +205,7 @@ def list_audit_events(
         "events": [
             {
                 "id": e.id,
-                "created_at": e.created_at.isoformat(),
+                "created_at": iso(e.created_at),
                 "actor_id": e.actor_id,
                 "actor_type": e.actor_type,
                 "action": e.action,
@@ -231,7 +226,7 @@ def system_health(admin: User = Depends(get_current_admin_user), db: Session = D
     return {
         "status": "healthy",
         "service": settings.PROJECT_NAME,
-        "version": "1.0.0",
+        "version": APP_VERSION,
         "environment": settings.ENVIRONMENT,
         "database": {"engine": "postgresql+pgvector", "status": "connected"},
         "knowledge_base": {

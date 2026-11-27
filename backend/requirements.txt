@@ -36,4 +36,7 @@ markdown-it-py>=3.0.0
 Pillow>=10.0.0
 rapidocr>=3.10.0
 onnxruntime>=1.24.0
-pytest>=8.0.0
+# Imported directly by the app (retrieval/embeddings, repo_chunker.py); already pinned in requirements.lock,
+# where they used to appear only as transitive dependencies (audit INF-06).
+numpy>=1.26
+PyYAML>=6.0

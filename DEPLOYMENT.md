@@ -39,7 +39,7 @@ How to run Clyptus.AI (SAP BRIM Knowledge Assistant) on a Linux server with Dock
 | `web` | `frontend/Dockerfile` + `frontend/Caddyfile` | ports 80 and 443 | volumes `caddy_data`, `caddy_config` (certificates) |
 | `backend` | `backend/Dockerfile` | no (only reachable through `web`) | bind mount `./knowledge_base` (source documents, admin uploads) |
 | `ingest-worker` | same image as `backend`, command `python -m backend.app.ingestion.worker` | no | bind mount `./knowledge_base`; its queue is in `pgdata` |
-| `postgres` | `pgvector/pgvector:pg16` | no | volume `pgdata` (users, chats, documents, embeddings) |
+| `postgres` | `pgvector/pgvector:0.8.7-pg16` | no | volume `pgdata` (users, chats, documents, embeddings) |
 
 The browser only ever talks to `https://<your domain>`: the app is served at `/` and the API at `/api`, so no CORS or API address has to be configured.
 
@@ -366,7 +366,7 @@ Order: the normal key first, then fallback 1, 2, 3. The next key is tried **only
 
 ### RAG stage flags
 
-The answer pipeline has seven switches for the staged-RAG changes (`docs/superpowers/specs/2026-11-14-rag-stage-architecture-design.md`, and `docs/superpowers/specs/2026-11-16-rag-gap-closure-design.md` for the gap-closure round). Set them in `.env`; a flag set to false restores the previous behavior of that stage, so the four default-on flags set to false give the pipeline as it was before, apart from the always-on pieces listed under "Gap-closure round" below.
+The answer pipeline has seven switches for the staged-RAG changes (`docs/superpowers/specs/2026-11-14-rag-stage-architecture-design.md`, and, for the gap-closure round, a 2026-11-16 design document that is not in this repository). Set them in `.env`; a flag set to false restores the previous behavior of that stage, so the four default-on flags set to false give the pipeline as it was before, apart from the always-on pieces listed under "Gap-closure round" below.
 
 | Setting (`.env`) | Default | Meaning |
 | --- | --- | --- |
@@ -408,6 +408,14 @@ None of this has been run against a database, a live provider or a Docker image,
 - Test hygiene: during the final review a flags-forced-on run of a legacy test made one live Groq call, because `test_reference_mode::test_pipeline_publishes_the_experts_answer_without_notice_or_web_retry` never stubs `repair_answer` under the strict path. Fixed on 2026-11-16: `backend/tests/conftest.py` now blanks every provider and web-search key (and removes them from the process environment) before any service is imported, so no test can reach a live provider; `test_no_live_provider_keys.py` pins it. Tests that need a key set a sentinel with `monkeypatch`.
 
 **Cross-encoder (owner action).** The flag stays off until the model is in the image. The backend loads it with `HF_HUB_OFFLINE=1` semantics (`local_files_only=True`) and never downloads at request time, so bake `cross-encoder/ms-marco-MiniLM-L-6-v2` into the backend image (download it during the image build into the Hugging Face cache the container user reads, and set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` in the container). If the model cannot be loaded, the reranker keeps its old order and logs one warning, but **a failed load is remembered for the life of the process**: after baking the model, restart the backend (`docker compose up -d --force-recreate backend`) before expecting it to work. Inference runs synchronously on the request thread and its latency is unmeasured: measure it on the real corpus before enabling the flag. When enabled it runs on EVERY `rerank_kb` call (each question part, the extra hop, the corrective round, the restriction-scope retrieval and the simple-question probe): up to about 15 calls of 20 pairs for a multi-part question; that latency is unmeasured too. A model that returns a different number of scores than candidates counts as an inference failure (old order kept, one warning).
+
+### Dependencies
+
+`backend/requirements.txt` lists the direct dependencies; `backend/requirements.lock` pins every package (Linux, Python 3.12) with hashes and is what the backend image and CI install (`pip install --require-hashes --no-deps --only-binary :all: --extra-index-url https://download.pytorch.org/whl/cpu -r backend/requirements.lock`). It uses the CPU-only PyTorch build.
+
+CI additionally installs the hashed test packages in `backend/requirements-test.lock`. Local development uses `backend/requirements-dev.txt`. Keep the test lock aligned with the runtime pins when regenerating either lock.
+
+After changing `requirements.txt`, regenerate the lock on Linux with Python 3.12 so its `# via` comments and hashes are rebuilt, for example `pip-compile --generate-hashes --extra-index-url https://download.pytorch.org/whl/cpu -o backend/requirements.lock backend/requirements.txt` (pip-tools). The command that produced the current lock was not recorded, so check the result before committing: `backend/tests/test_deployment_config.py` requires every name in `requirements.txt` to be pinned in the lock and no `nvidia-*` or known-vulnerable packages, and CI runs `pip check` on the installed lock.
 
 ## 10. Troubleshooting
 

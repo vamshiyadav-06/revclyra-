@@ -30,6 +30,12 @@ def test_strip_markers_removes_legacy_markers():
     assert not LEAK.search(strip_markers(ANSWER))
 
 
+def _regular_user(user_id):
+    """A regular individual account with tokens left (the direct RAG routes check the wallet like chats do)."""
+    return SimpleNamespace(id=user_id, is_admin=False, role="consultant", account_type="individual",
+                           token_balance_milli=100_000, token_refill_at=None)
+
+
 def test_rag_stream_endpoint_never_sends_markers_to_regular_user(monkeypatch):
     def fake_stream(*args, **kwargs):
         for i in range(0, len(ANSWER), 3):
@@ -38,7 +44,7 @@ def test_rag_stream_endpoint_never_sends_markers_to_regular_user(monkeypatch):
                "citations": [{"document": "x"}], "follow_up_questions": []}
 
     monkeypatch.setattr(rag_api.rag_service, "stream_query", fake_stream)
-    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id="u1", is_admin=False, role="consultant")
+    app.dependency_overrides[get_current_user] = lambda: _regular_user("u1")
     app.dependency_overrides[get_db] = lambda: MagicMock()
     with TestClient(app) as client:
         response = client.post("/api/rag/query/stream", json={"query": "How is the posting area configured?"},
@@ -74,7 +80,7 @@ def test_rag_stream_done_hides_diagnostics_and_model_names_from_regular_user(mon
         yield {"type": "done", "answer": "ok", **{key: "secret" for key in INTERNAL_KEYS}}
 
     monkeypatch.setattr(rag_api.rag_service, "stream_query", fake_stream)
-    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id="u2", is_admin=False, role="consultant")
+    app.dependency_overrides[get_current_user] = lambda: _regular_user("u2")
     app.dependency_overrides[get_db] = lambda: MagicMock()
     with TestClient(app) as client:
         response = client.post("/api/rag/query/stream", json={"query": "q"}, headers={"Authorization": "Bearer f27-test"})

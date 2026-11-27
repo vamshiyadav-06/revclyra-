@@ -1,7 +1,8 @@
+from backend.app.services.greeting_patterns import REWRITER_GREETINGS
 import re
 import logging
 from typing import List, Dict, Any, Tuple
-from groq import Groq
+from backend.app.services import provider_clients
 from backend.app.config import settings
 from backend.app.services.data_redaction import redact_external_text
 from backend.app.services import token_meter
@@ -25,12 +26,12 @@ class QueryRewriter:
         # The normal Groq key, or the first fallback key when only fallback keys were configured.
         self.api_key = settings.GROQ_API_KEY or next(iter(provider_keys.fallback_keys("groq")), "")
         self.client = None
-        allowed = {p.strip().lower() for p in settings.LLM_ALLOWED_PROVIDERS.split(",") if p.strip()}
+        allowed = provider_clients.allowed_providers()
         if self.api_key and "groq" in allowed:
             try:
                 # No silent SDK retries: a rate-limited model would sleep through its retry-after on the
                 # request path; the loop below moves to the next model instead.
-                self.client = Groq(api_key=self.api_key, timeout=REWRITE_TIMEOUT_SECONDS, max_retries=0)
+                self.client = provider_clients.groq_client(self.api_key, REWRITE_TIMEOUT_SECONDS)
             except Exception as e:
                 logger.warning(f"Could not initialize Groq client for query rewriter: {e}")
                 self.client = None
@@ -53,18 +54,6 @@ class QueryRewriter:
             return False, "conversation_memory_inquiry"
 
         # 1. Sentimental questions, greetings, and chit-chat (Never rewrite as follow-up!)
-        greeting_patterns = [
-            r"^(hi+|hey+|hello+|howdy|hola|namaste|greetings)\b",
-            r"^(good\s+(morning|afternoon|evening|night|day))\b",
-            r"\b(how\s+are\s+you|how're\s+you|how\s+is\s+it\s+going|how\s+do\s+you\s+feel)\b",
-            r"\b(what\s+are\s+you\s+doing|what're\s+you\s+doing|what\s+are\s+u\s+doing|what\s+r\s+u\s+doing)\b",
-            r"\b(who\s+are\s+you|what\s+is\s+your\s+name|what's\s+your\s+name|introduce\s+yourself)\b",
-            r"\b(what\s+can\s+you\s+do|what\s+do\s+you\s+do|tell\s+me\s+about\s+yourself|how\s+to\s+use\s+you|use\s+me)\b",
-            r"\b(thank\s+you|thanks|thx|thank\s+u)\b",
-            r"\b(bye|goodbye|see\s+you|cya)\b",
-            r"\b(love\s+you|hate\s+you|are\s+you\s+(happy|sad|real|human|ai|bot))\b",
-            r"^(ok|okay|cool|nice|great|awesome|fine|alright|sure)\b",
-        ]
         sap_mentions = [
             "sap", "brim", "convergent", "charging", "invoicing", "fi-ca", "fica",
             "som", "hana", "bapi", "idoc", "abap", "fiori", "billable item", "bit", "cit",
@@ -74,7 +63,7 @@ class QueryRewriter:
 
         from backend.app.services.sap_classifier import asks_for_more, looks_like_follow_up, sap_classifier
 
-        for pat in greeting_patterns:
+        for pat in REWRITER_GREETINGS:
             # "ok cool, give me some examples" is a request about the topic, not a greeting.
             if re.search(pat, q, re.IGNORECASE) and not has_sap and not asks_for_more(q):
                 return False, "sentimental_or_greeting"

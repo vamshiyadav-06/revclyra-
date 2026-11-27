@@ -2,22 +2,14 @@
 
 import importlib
 
-import pytest
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
 from backend.app.services import languages
-from backend.tests.org_helpers import OrgFixtures, headers_for
+from backend.tests.org_helpers import headers_for
 
 client = TestClient(app)
 llm_module = importlib.import_module("backend.app.services.llm_service")
-
-
-@pytest.fixture
-def fx():
-    fixtures = OrgFixtures()
-    yield fixtures
-    fixtures.cleanup()
 
 
 def test_the_user_picks_an_answer_language_in_settings(fx):
@@ -99,7 +91,6 @@ def test_question_language_of_prefers_the_explicit_choice():
 
 # ---- the language follows the message, not only Settings ----------------------------------------------------
 
-import json
 from types import SimpleNamespace
 
 from backend.app.api import messages as messages_api

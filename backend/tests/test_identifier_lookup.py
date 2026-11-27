@@ -12,7 +12,6 @@ No test names a code in production behaviour: the codes below are fixture data o
 
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 
 from backend.app.config import settings

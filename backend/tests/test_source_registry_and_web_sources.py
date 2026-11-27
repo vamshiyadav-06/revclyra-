@@ -3,19 +3,16 @@ Unit and Integration Tests for Source Registry, Discovery Guardrails,
 and Extended Official SAP & Community Sources.
 """
 
-import pytest
-from unittest.mock import MagicMock, patch
+import json
 
-from backend.app.config import settings
+
 from backend.app.retrieval.source_registry import (
     source_registry,
-    normalize_canonical_url,
-    RegisteredSourceEntry
+    normalize_canonical_url
 )
 from backend.app.retrieval.repo_registry import repo_registry, REGISTERED_REPOSITORIES
 from backend.app.retrieval.sap_web_doc_ingest import (
-    sap_web_doc_ingest_service,
-    StructuredTextHTMLParser
+    sap_web_doc_ingest_service
 )
 from backend.app.retrieval.multi_source_compare import multi_source_comparator
 from backend.app.services.confidence_scoring import passage_authority, WEB_AUTHORITY
@@ -251,3 +248,19 @@ def test_web_sources_feature_flag_defaults_to_false(monkeypatch):
     assert defaults.SAP_WEB_SOURCES_ENABLED is False
     assert defaults.REPO_SOURCE_ENABLED is False
     assert defaults.MULTI_SOURCE_COMPARE_ENABLED is False
+
+
+def test_ingestion_summary_records_no_machine_specific_path(tmp_path):
+    """The run summary is a shareable report: it must not carry the operator's absolute folder layout (INF-20)."""
+    from types import SimpleNamespace
+    from backend.app.retrieval.sap_web_doc_ingest import SAPWebDocIngestService
+
+    service = SAPWebDocIngestService()
+    service.snapshots_dir = tmp_path
+    service.registry = SimpleNamespace(get_all=lambda: [])
+    summary = service.run_full_registry_ingestion(dry_run=True)
+
+    written = json.loads((tmp_path / "ingestion_summary.json").read_text(encoding="utf-8"))
+    for report in (summary, written):
+        assert report["snapshot_path"] == "web_doc_chunks.json"
+        assert str(tmp_path) not in json.dumps(report)

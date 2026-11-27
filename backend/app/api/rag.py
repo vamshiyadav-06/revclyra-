@@ -1,4 +1,7 @@
 import json
+import logging
+from typing import Any, Dict
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse, JSONResponse
 from sqlalchemy.orm import Session
@@ -9,15 +12,24 @@ from backend.app.schemas.rag import RAGQueryRequest, RAGQueryResponse
 from backend.app.services.rag_service import rag_service
 from backend.app.services.conversation_memory_service import conversation_memory_service
 from backend.app.models.user import User
-from backend.app.models.chat import Chat
 from backend.app.models.message import Message
 from backend.app.security.auth import get_current_user
+from backend.app.services import token_meter
 from backend.app.services.evidence_markers import StreamingMarkerStripper, strip_markers
 from backend.app.services.public_payload import public_done_event
-from backend.app.services.llm_service import RequestDeadline, current_deadline, deadline_scope
+from backend.app.services.llm_service import (
+    RequestDeadline, current_deadline, deadline_scope, generation_context, with_generation_context,
+)
 from backend.app.config import settings
 from backend.app.services.capacity import answer_capacity
+# The chat endpoints own the answer rules (ownership, token wallet, source persistence); the direct RAG
+# endpoints use the same functions so the three answer pipelines cannot drift (audit API-01/05/06). They are
+# looked up on the module at call time, so tests that patch messages._charge_tokens cover these routes too.
+from backend.app.api import messages as messages_api
+from backend.app.api.chats import verify_chat_ownership
 
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/rag", tags=["RAG"])
 
@@ -35,29 +47,11 @@ def _public_result(result: dict, is_admin: bool) -> dict:
     return safe
 
 
-@router.post("/query", response_model=RAGQueryResponse)
-@answer_capacity
-def query_rag(
-    request: RAGQueryRequest,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    # 1. Verify that the chat belongs to the logged-in user
-    chat = None
+def _start_turn(request: RAGQueryRequest, current_user: User, db: Session):
+    """Ownership, the token wallet and the user's message: the same preamble as the chat endpoints."""
+    chat = verify_chat_ownership(request.chat_id, current_user.id, db) if request.chat_id else None
+    messages_api._require_tokens(db, current_user)
 
-    if request.chat_id:
-        chat = db.query(Chat).filter(
-            Chat.id == request.chat_id,
-            Chat.user_id == current_user.id
-        ).first()
-
-        if not chat:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Chat not found"
-            )
-
-    # 2. Save the user's message
     user_message = None
     if chat:
         user_message = Message(
@@ -66,37 +60,83 @@ def query_rag(
             content=request.query,
             embedding=conversation_memory_service.embed_message_content(request.query)
         )
-
         db.add(user_message)
         db.commit()
         db.refresh(user_message)
 
-    # 3. Run RAG with chat history (max 20 messages) if available
     chat_history = []
     if chat and user_message:
         chat_history = conversation_memory_service.get_recent_messages(
             db, chat.id, limit=20, exclude_message_id=user_message.id
         )
+    return chat, chat_history
+
+
+def _save_answer(db: Session, chat, query: str, answer: str, result: Dict[str, Any], llm_info: Dict[str, Any],
+                 token_usage) -> str:
+    """Stores the assistant answer with its sources, model and token usage, as the chat endpoints do."""
+    used_provider, used_model = messages_api._answering_llm(result, llm_info)
+    assistant_message = Message(
+        chat_id=chat.id,
+        role="assistant",
+        content=answer,
+        source_type=result.get("source_type", "knowledge_base"),
+        grounding_score=result.get("grounding_score", 0.0),
+        llm_provider=used_provider,
+        llm_model=used_model,
+        tokens_used=token_usage["used"] if token_usage else None,
+        tokens_baseline=token_usage["baseline"] if token_usage else None,
+        embedding=conversation_memory_service.embed_message_content(answer)
+    )
+    db.add(assistant_message)
+    chat.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(assistant_message)
+
+    rows = messages_api.source_rows(
+        assistant_message.id, result.get("citations", []), result.get("web_sources", []), result.get("images")
+    )
+    if rows:
+        db.add_all(rows)
+        db.commit()
 
     try:
-        if current_deadline() is None:
-            seconds = max(1.0, float(getattr(settings, "LLM_REQUEST_DEADLINE_SECONDS", 120)))
-            with deadline_scope(RequestDeadline(seconds=seconds)):
-                result = rag_service.process_query(
-                    db,
-                    request.query,
-                    chat_history=chat_history,
-                    user=current_user,
-                    chat_id=chat.id if chat else None
-                )
-        else:
-            result = rag_service.process_query(
+        conversation_memory_service.update_rolling_summary(db, chat.id, query, answer)
+    except Exception as exc:  # the answer is already saved; a lost summary step is logged, not raised
+        logger.warning("Failed to update rolling summary for chat %s (%s)", chat.id, type(exc).__name__)
+    return assistant_message.id
+
+
+@router.post("/query", response_model=RAGQueryResponse)
+@answer_capacity
+def query_rag(
+    request: RAGQueryRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    chat, chat_history = _start_turn(request, current_user, db)
+
+    meter = token_meter.TokenMeter()
+    llm_info: Dict[str, Any] = {}
+
+    def run_query():
+        with generation_context(0, llm_info):
+            return token_meter.metered_call(
+                meter, rag_service.process_query,
                 db,
                 request.query,
                 chat_history=chat_history,
                 user=current_user,
                 chat_id=chat.id if chat else None
             )
+
+    try:
+        if current_deadline() is None:
+            seconds = max(1.0, float(getattr(settings, "LLM_REQUEST_DEADLINE_SECONDS", 120)))
+            with deadline_scope(RequestDeadline(seconds=seconds)):
+                result = run_query()
+        else:
+            result = run_query()
 
     except Exception:
         db.rollback()
@@ -106,36 +146,16 @@ def query_rag(
             detail="An error occurred while processing the SAP query."
         )
 
-    # 4. Save assistant response
+    token_usage = messages_api._answer_token_usage(
+        meter, result.get("source_type"), request.query, result["answer"], messages_api._history_chars(chat_history),
+    )
+
     assistant_message_id = None
-
     if chat:
-        assistant_message = Message(
-            chat_id=chat.id,
-            role="assistant",
-            content=result["answer"],
-            source_type=result["source_type"],
-            grounding_score=result["grounding_score"],
-            embedding=conversation_memory_service.embed_message_content(result["answer"])
-        )
+        assistant_message_id = _save_answer(db, chat, request.query, result["answer"], result, llm_info, token_usage)
+    if token_usage is not None:
+        messages_api._charge_tokens(db, current_user, token_usage)
 
-        db.add(assistant_message)
-
-        chat.updated_at = datetime.now(timezone.utc)
-
-        db.commit()
-        db.refresh(assistant_message)
-
-        try:
-            conversation_memory_service.update_rolling_summary(
-                db, chat.id, request.query, result["answer"]
-            )
-        except Exception:
-            pass
-
-        assistant_message_id = assistant_message.id
-
-    # 5. Return response
     is_admin = bool(getattr(current_user, "is_admin", False))
     if not is_admin:
         return JSONResponse(content={
@@ -181,44 +201,19 @@ def query_rag_stream(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    chat = None
-    if request.chat_id:
-        chat = db.query(Chat).filter(
-            Chat.id == request.chat_id,
-            Chat.user_id == current_user.id
-        ).first()
-        if not chat:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Chat not found"
-            )
-
-    user_message = None
-    if chat:
-        user_message = Message(
-            chat_id=chat.id,
-            role="user",
-            content=request.query,
-            embedding=conversation_memory_service.embed_message_content(request.query)
-        )
-        db.add(user_message)
-        db.commit()
-        db.refresh(user_message)
-
-    chat_history = []
-    if chat and user_message:
-        chat_history = conversation_memory_service.get_recent_messages(
-            db, chat.id, limit=20, exclude_message_id=user_message.id
-        )
+    chat, chat_history = _start_turn(request, current_user, db)
 
     def event_stream():
         accumulated_text = ""
+        meter = token_meter.TokenMeter()
+        llm_info: Dict[str, Any] = {}
         # Markers can be split across tokens; the shared stripper holds a possible marker back
         # until it is complete, so none ever reaches a regular user (AUDIT_REPORT F-38).
         stripper = None if getattr(current_user, "is_admin", False) else StreamingMarkerStripper()
-        for event in rag_service.stream_query(
+        events = with_generation_context(rag_service.stream_query(
             db, request.query, chat_history=chat_history, user=current_user, chat_id=chat.id if chat else None
-        ):
+        ), 0, llm_info)
+        for event in token_meter.metered(events, meter):
             if event.get("type") == "token":
                 token_text = event.get("content", "")
                 accumulated_text += token_text
@@ -230,27 +225,21 @@ def query_rag_stream(
                 leftover = stripper.flush()
                 if leftover:
                     yield f"data: {json.dumps({'type': 'token', 'content': leftover})}\n\n"
-            if event.get("type") == "done" and chat:
+            if event.get("type") == "done":
                 full_answer = event.get("answer", accumulated_text)
-                assistant_message = Message(
-                    chat_id=chat.id,
-                    role="assistant",
-                    content=full_answer,
-                    source_type=event.get("source_type", "knowledge_base"),
-                    grounding_score=event.get("grounding_score", 0.0),
-                    embedding=conversation_memory_service.embed_message_content(full_answer)
+                token_usage = messages_api._answer_token_usage(
+                    meter, event.get("source_type"), request.query, full_answer,
+                    messages_api._history_chars(chat_history),
                 )
-                db.add(assistant_message)
-                chat.updated_at = datetime.now(timezone.utc)
-                db.commit()
-                db.refresh(assistant_message)
-                try:
-                    conversation_memory_service.update_rolling_summary(
-                        db, chat.id, request.query, full_answer
+                if chat:
+                    event["message_id"] = _save_answer(
+                        db, chat, request.query, full_answer, event, llm_info, token_usage
                     )
-                except Exception:
-                    pass
-                event["message_id"] = assistant_message.id
+                if token_usage is not None:
+                    event["token_usage"] = token_usage
+                    balance = messages_api._charge_tokens(db, current_user, token_usage)
+                    if balance is not None:
+                        event["token_balance"] = balance
             if event.get("type") == "done" and not getattr(current_user, "is_admin", False):
                 # Allowlist: diagnostics, model names, scores and audits stay admin-only.
                 event = public_done_event(event)

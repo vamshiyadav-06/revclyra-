@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
-/** Same storage key, values and event as SettingsPage / AppLayout, so every screen stays in sync. */
+/** The one appearance implementation (storage key, values and event shared with public/theme-init.js); every
+ * layout and the Settings page use it, so all screens stay in sync. */
 export type Appearance = 'light' | 'dark' | 'system';
 
 const STORAGE_KEY = 'clyptus-appearance';
@@ -9,9 +10,9 @@ const CHANGE_EVENT = 'theme-change';
 const hasWindow = () => typeof window !== 'undefined';
 
 export function readAppearance(): Appearance {
-  if (!hasWindow()) return 'light';
   try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
+    // globalThis is window in the browser; it also lets server-side renders and tests read the preference.
+    const saved = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
     return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'light';
   } catch {
     return 'light';

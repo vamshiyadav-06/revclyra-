@@ -12,7 +12,6 @@ from backend.app.models.message import Message
 from backend.app.services.conversation_memory_service import (
     conversation_memory_service,
     MemoryIntent,
-    sanitize_for_memory,
 )
 from backend.app.services.rag_service import rag_service
 

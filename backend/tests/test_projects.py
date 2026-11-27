@@ -8,17 +8,10 @@ from sqlalchemy import inspect
 from backend.app.database import SessionLocal, engine
 from backend.app.main import app
 from backend.app.models.chat import Chat
-from backend.tests.org_helpers import OrgFixtures, headers_for
+from backend.tests.org_helpers import headers_for
 
 client = TestClient(app)
 PROJECT_FIELDS = {"id", "name", "description", "is_pinned", "created_at", "updated_at", "chat_count"}
-
-
-@pytest.fixture
-def fx():
-    fixtures = OrgFixtures()
-    yield fixtures
-    fixtures.cleanup()
 
 
 def _create(user, **body):

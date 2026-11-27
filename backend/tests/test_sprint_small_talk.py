@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.app.api import messages as messages_api
+from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.llm_service import EMOTIONAL_CASUAL_FALLBACKS, EMOTIONAL_CASUAL_SYSTEM_PROMPT, llm_service
 from backend.app.services.conversation_memory_service import conversation_memory_service
 from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE
@@ -28,7 +29,7 @@ def _forbid(*_args, **_kwargs):
 def _offline(monkeypatch):
     monkeypatch.setattr(messages_api.rag_service, "process_query", _forbid)
     monkeypatch.setattr(messages_api.rag_service, "stream_query", _forbid)
-    monkeypatch.setattr(messages_api.retrieval_service, "retrieve", _forbid)
+    monkeypatch.setattr(retrieval_service, "retrieve", _forbid)
     monkeypatch.setattr(conversation_memory_service, "embed_message_content", _forbid)
     monkeypatch.setattr(conversation_memory_service, "update_rolling_summary", lambda *_a, **_k: None)
 

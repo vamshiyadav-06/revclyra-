@@ -7,8 +7,8 @@ import { TokenSavingsCard, type TokenSavingsState } from '../components/chat/Tok
 import { SavedMemoryCard } from '../components/chat/SavedMemoryCard';
 import { LanguageCard } from '../components/chat/LanguageCard';
 import { apiGetTokenSavings } from '../services/api';
+import { useAppearance } from '../hooks/useAppearance';
 
-type Appearance = 'light' | 'dark' | 'system';
 
 interface SettingsPageProps {
   /** Where Sign out goes. Defaults to the account's own sign-in page; the Super Admin portal passes '/admin/login'. */
@@ -30,28 +30,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ signOutPath }) => {
     };
   }, []);
 
-  const [appearance, setAppearance] = useState<Appearance>(() => {
-    const saved = localStorage.getItem('clyptus-appearance');
-    return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'light';
-  });
-
-  useEffect(() => {
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const updateTheme = () =>
-      document.documentElement.classList.toggle(
-        'dark',
-        appearance === 'dark' || (appearance === 'system' && media.matches)
-      );
-    updateTheme();
-    media.addEventListener('change', updateTheme);
-    return () => media.removeEventListener('change', updateTheme);
-  }, [appearance]);
-
-  const chooseAppearance = (value: Appearance) => {
-    setAppearance(value);
-    localStorage.setItem('clyptus-appearance', value);
-    window.dispatchEvent(new Event('theme-change'));
-  };
+  const [appearance, chooseAppearance] = useAppearance();
 
   const handleLogout = () => {
     // Decided before logout() clears the user: organisation members return to the organisation sign-in.

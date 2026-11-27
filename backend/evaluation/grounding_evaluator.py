@@ -1,5 +1,5 @@
 import re
-from typing import List, Dict, Any
+from typing import Dict, Any
 
 from backend.app.services.sap_entity_service import sap_entity_service
 

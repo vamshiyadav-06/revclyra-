@@ -110,7 +110,7 @@ No chunk text, file path, `.env` value or retrieval metadata is returned.
 
 ## 5. Real-library classification (read-only)
 
-`backend/scripts/brim_classification_report.py` reads `documents` and `document_chunks` from `sap_brim_dev`. The connection is opened with `default_transaction_read_only=on`, and the transaction is also `SET TRANSACTION READ ONLY`. The full report, with the evidence for every document, is in `classification-report.md` / `.json` (classifier v4, taxonomy v3).
+`backend/scripts/brim_classification_report.py` reads `documents` and `document_chunks` from `sap_brim_dev`. The connection is opened with `default_transaction_read_only=on`, and the transaction is also `SET TRANSACTION READ ONLY`. The full report, with the evidence for every document, was written to `classification-report.md` / `.json` (classifier v4, taxonomy v3). Those files listed every knowledge-base file name and document id, so they were removed from the repository on 2026-11-27 (knowledge-base documents are never committed; audit INF-19). Regenerate them outside the repository with `BRIM_REPORT_DB_URL=... python -m backend.scripts.brim_classification_report --out <folder>`.
 
 - **64 documents, 54 with chunks.** Checks: 18 PASS and 1 REVIEW.
 - **SAP CI1–CI4**, each inspected from its own text:
@@ -245,7 +245,7 @@ Five checkpoints, each a fresh reviewer.
 
 ## 12. Rollback
 
-- **Code:** `git apply -R docs/superpowers/specs/2026-11-24-brim-knowledge-folders/brim-knowledge-folders.patch` (37 files; `git apply -R --check` passes). In the shared admin files it removes only the BRIM edits and leaves your uncommitted admin redesign in place.
+- **Code:** the work is now committed, so roll it back with `git revert` of the commits that introduced it. The `brim-knowledge-folders.patch` this section used to name was removed on 2026-11-27: after later commits it no longer reverse-applied (`git apply -R --check` failed; audit INF-17).
 - **Database:** downgrade before reverting the code, on any database where 0020 was applied (`sap_brim_redesign_test`, and `sap_brim_dev` by your backend):
 
   ```

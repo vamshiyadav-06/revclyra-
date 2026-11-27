@@ -12,7 +12,7 @@ import re
 import json
 import yaml
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 
 MAX_CHUNK_CHARS = 1200
 MIN_CHUNK_CHARS = 80
@@ -26,7 +26,6 @@ class RepoChunker:
         """Splits markdown by headings while preserving hierarchy breadcrumbs."""
         lines = content.splitlines()
         chunks = []
-        current_heading = "Overview"
         current_lines: List[str] = []
         heading_stack: List[str] = ["Document"]
 
@@ -53,7 +52,6 @@ class RepoChunker:
                 if level <= len(heading_stack):
                     heading_stack = heading_stack[:level - 1]
                 heading_stack.append(title)
-                current_heading = title
                 current_lines.append(line)
             else:
                 current_lines.append(line)
