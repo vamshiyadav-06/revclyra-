@@ -1,3 +1,65 @@
+## 2026-11-26 - Organisation Admin shortcut in the chatbot footer
+
+* Move the existing organisation console link below SAP + BRIM Guide and above Settings in the chatbot sidebar footer. The existing link styling, destination and role checks carry over.
+
+## 2026-11-26 - Workspace link above the profile divider
+
+* Place the existing User workspace row immediately before the fixed profile footer so its divider separates the link and account.
+
+## 2026-11-26 - Organisation console workspace link placement
+
+* Move User workspace from the console header to the fixed sidebar footer directly above the account profile. It uses the shared navigation row styles and retains the existing `/app` destination.
+
+## 2026-11-26 - Organisation console parent and submenu selection
+
+* Parent labels select the orange icon, and their chevrons independently toggle expansion. Submenu rows use the shared admin hover and selected fills. Knowledge Hub yields its selected fill to the explicitly chosen topic filter.
+
+## 2026-11-26 - Knowledge Hub and All topics hover precedence
+
+* Apply the shared grey hover fill to Knowledge Hub and All topics even while selected. Their existing selected fill returns when the pointer leaves, and deselected rows return to neutral immediately.
+
+## 2026-11-26 - Distinct Knowledge & AI hover and selection
+
+* Let Knowledge & AI inherit the Admin Dashboard's distinct hover and selected fills, with the existing orange icon treatment. Expanded menus keep their existing selection rules.
+
+## 2026-11-26 - Knowledge & AI topic row styling
+
+* Use the shared admin hover styles on Knowledge Hub, All topics and individual topics. The existing current page and category states use the same neutral grey fill and orange icons.
+
+## 2026-11-26 - Knowledge & AI hover and selection
+
+* Reuse the Admin Dashboard row styles for Knowledge & AI. Hover and expanded click focus use the neutral sidebar fill and orange Brain Circuit icon.
+
+## 2026-11-26 - Knowledge & AI highlight rollback
+
+* Restore the transparent heading and muted icon when Knowledge & AI expands, preserving the earlier heading typography and navigation.
+
+## 2026-11-26 - Knowledge & AI heading text
+
+* Match the heading text colour, size, weight and line height to the Admin Dashboard row while keeping the uppercase label and grey Brain Circuit icon.
+
+## 2026-11-26 - Knowledge & AI heading icon
+
+* Add a muted Brain Circuit icon to the console heading using the Admin Dashboard icon dimensions and the existing heading typography and spacing.
+
+## 2026-11-26 - Knowledge & AI sidebar colours
+
+* Use shared admin grey tokens for Knowledge & AI icons, chevrons and topic counts. Keep navigation backgrounds transparent across interaction states.
+
+## 2026-11-26 - Knowledge Hub navigation alignment
+
+* Knowledge & AI uses the existing admin group chevron. Knowledge Hub opens the existing route and shows All topics. The Hub row can hide or reveal its topics while the current results stay visible. Nested rows use the Admin Dashboard navigation metrics and preserve topic counts and selections.
+
+## 2026-11-26 - Knowledge Hub sidebar topics
+
+* The Organisation Admin Console nests the existing topic controls beneath Knowledge Hub. All topics clears the category selection and expands or collapses the list. Counts and topic labels come from the existing page state. The sidebar scrolls independently of the results.
+
+## 2026-11-26 - Organisation Admin Console layout
+
+* Owners and admins use a dedicated console sidebar and header styled with the existing Super Admin shell. Admin Dashboard expands to Members, Activity and Settings. Knowledge Hub has its own entry.
+* The User workspace link opens `/app`. The chatbot's upper Admin Dashboard link returns to `/app/organisation/admin`. Both run under the same authentication provider. The console footer keeps access to workspace profile, theme settings and organisation sign-out.
+* The existing organisation panels and their API handling carry over. Regular members keep their existing Knowledge Hub layout and shortcuts. Super Admin retains its layout and account menu destinations.
+
 ## 2026-11-26 - Scalable, fault-tolerant document ingestion queue (Super Admin)
 
 * Owner request: upload any number of folders and documents (nested folders too). "Process all documents" runs a managed queue with workload balancing, page segmentation of large documents, controlled concurrency, retries, live per-document progress, checkpoint resume, duplicate detection, fault isolation and restart survival. The chatbot must stay available, and a Pause / Resume (continue where stopped) button was requested. Design and reasons: DECISIONS 2026-11-26.

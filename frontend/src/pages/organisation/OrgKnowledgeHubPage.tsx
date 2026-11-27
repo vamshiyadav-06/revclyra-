@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import { PageMeta } from '../../components/ui/PageMeta';
-import { KnowledgeHubView } from '../../components/organisation/KnowledgeHubView';
+import { KnowledgeHubView, type KnowledgeTopicSidebar } from '../../components/organisation/KnowledgeHubView';
 import { KnowledgeAnswerDrawer } from '../../components/organisation/KnowledgeAnswerDrawer';
 import { useAuth } from '../../context/AuthContext';
 import { isOrgAdmin } from '../../layouts/accountRouting';
@@ -23,6 +24,7 @@ const listKeyOf = (category: string, query: string) => `${category}\u0000${query
 /** /app/organisation: organisation header, topic navigation, search and the shared answers. */
 export const OrgKnowledgeHubPage: React.FC = () => {
   const { user } = useAuth();
+  const topicSidebar = useOutletContext<KnowledgeTopicSidebar | undefined>();
   const [me, setMe] = useState<OrgMe | null>(null);
   const [categories, setCategories] = useState<KnowledgeCategory[]>([]);
   const [category, setCategory] = useState('');
@@ -171,6 +173,7 @@ export const OrgKnowledgeHubPage: React.FC = () => {
         categories={categories}
         activeCategory={category}
         onSelectCategory={setCategory}
+        topicSidebar={topicSidebar}
         search={search}
         onSearchChange={setSearch}
         items={current && !current.error ? current.items : null}

@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { KnowledgeHubView, type KnowledgeHubViewProps } from './KnowledgeHubView';
+import { KnowledgeTopics } from './KnowledgeTopics';
 import { likersSummary } from './orgFormat';
 import type { KnowledgeCategory, OrgMe, SharedAnswerSummary } from '../../types';
 
@@ -81,6 +82,25 @@ describe('KnowledgeHubView', () => {
     expect(html).toMatch(/aria-current="true"[^>]*><span>All topics<\/span><span class="org-topic-count">3<\/span>/);
     expect(html).toMatch(/<span>Convergent Invoicing \(CI\)<\/span><span class="org-topic-count">2<\/span>/);
     expect(html).toMatch(/<span>Convergent Charging \(CC\)<\/span><span class="org-topic-count">0<\/span>/);
+  });
+
+  it('nests the same topics and counts below a collapsed All topics control in the console', () => {
+    const html = renderToStaticMarkup(
+      <KnowledgeTopics nested categories={categories} allCount={3} activeCategory="" onSelectCategory={() => {}} />,
+    );
+    expect(html).toMatch(/class="adm-nav-link org-console-disclosure" aria-current="true" aria-expanded="false" aria-controls="org-console-topic-list">.*<span class="adm-nav-label">All topics<\/span><span class="org-topic-count">3<\/span>/);
+    expect(html).toMatch(/<div id="org-console-topic-list" class="org-console-subnav" hidden="">.*Convergent Charging \(CC\)<\/span><span class="org-topic-count">0<\/span>.*Convergent Invoicing \(CI\)<\/span><span class="org-topic-count">2<\/span>/);
+    expect(html).not.toContain('data-active');
+  });
+
+  it('marks only the explicitly selected filter row for sidebar highlighting', () => {
+    for (const category of ['', 'ci']) {
+      const html = renderToStaticMarkup(
+        <KnowledgeTopics nested topicSelected categories={categories} allCount={3} activeCategory={category} onSelectCategory={() => {}} />,
+      );
+      expect(html.match(/data-active="true"/g)).toHaveLength(1);
+      expect(html).toContain('aria-current="true" data-active="true"');
+    }
   });
 
   it('renders answer cards with sharer, counts and the liked-by-me state', () => {

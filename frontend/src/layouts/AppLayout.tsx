@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
   Building2,
   FolderPlus,
@@ -29,6 +29,7 @@ import { BrandLogo } from '../components/navbar/BrandLogo';
 import { ProjectModal } from '../components/projects/ProjectModal';
 import { AssistantGuideModal } from '../components/ui/AssistantGuideModal';
 import { useAuth } from '../context/AuthContext';
+import { OrgConsoleLayout } from '../pages/organisation/OrgConsoleLayout';
 import { ORG_ADMIN_PATH, ORG_HUB_PATH, isOrgAdmin, isOrgUser, postSignInPath, signOutPathFor } from './accountRouting';
 import { apiGetChats, apiCreateChat, apiDeleteChat, apiUpdateChat } from '../services/api';
 import { PROJECTS_CHANGED, projectService } from '../services/projectService';
@@ -614,9 +615,18 @@ const AccountWorkspace: React.FC = () => {
             </span>
           </button>
 
-          {/* Organisation accounts: the shared Knowledge Hub; owners and admins also get their dashboard.
-              Individual users have no organisation shortcut (removed 2026-11-03). */}
-          {isOrgUser(user) && (
+          {isOrgAdmin(user) && (
+            <NavLink
+              to={ORG_ADMIN_PATH}
+              className="chatgpt-bottom-row-btn"
+              title="Manage members, activity and organisation settings"
+            >
+              <LayoutDashboard size={16} strokeWidth={2.2} className="text-orange-500 shrink-0" />
+              <span className="font-bold text-xs text-slate-800 dark:text-zinc-200 truncate">Admin Dashboard</span>
+            </NavLink>
+          )}
+
+          {isOrgUser(user) && !isOrgAdmin(user) && (
             <NavLink
               to={ORG_HUB_PATH}
               end
@@ -625,16 +635,6 @@ const AccountWorkspace: React.FC = () => {
             >
               <Building2 size={16} strokeWidth={2.2} className="text-orange-500 shrink-0" />
               <span className="font-bold text-xs text-slate-800 dark:text-zinc-200 truncate">Knowledge Hub</span>
-            </NavLink>
-          )}
-          {isOrgAdmin(user) && (
-            <NavLink
-              to={ORG_ADMIN_PATH}
-              className={({ isActive }) => `chatgpt-bottom-row-btn ${isActive ? 'active-bottom-btn' : ''}`}
-              title="Manage members, activity and organisation settings"
-            >
-              <LayoutDashboard size={16} strokeWidth={2.2} className="text-orange-500 shrink-0" />
-              <span className="font-bold text-xs text-slate-800 dark:text-zinc-200 truncate">Admin Dashboard</span>
             </NavLink>
           )}
 
@@ -696,16 +696,10 @@ const AccountWorkspace: React.FC = () => {
                   <UserRound size={15} strokeWidth={2} />
                   <span className="font-semibold text-xs">Your Profile</span>
                 </NavLink>
-                {isOrgUser(user) && (
+                {isOrgUser(user) && !isOrgAdmin(user) && (
                   <NavLink to={ORG_HUB_PATH} end onClick={() => setMenuOpen(false)}>
                     <Building2 size={15} strokeWidth={2} />
                     <span className="font-semibold text-xs">Knowledge Hub</span>
-                  </NavLink>
-                )}
-                {isOrgAdmin(user) && (
-                  <NavLink to={ORG_ADMIN_PATH} onClick={() => setMenuOpen(false)}>
-                    <LayoutDashboard size={15} strokeWidth={2} />
-                    <span className="font-semibold text-xs">Admin Dashboard</span>
                   </NavLink>
                 )}
                 {user?.is_admin && (
@@ -788,9 +782,7 @@ const AccountWorkspace: React.FC = () => {
                 <strong className="font-bold text-sm text-slate-900 dark:text-white">
                   {location.pathname === ORG_HUB_PATH
                     ? 'Knowledge Hub'
-                    : location.pathname === ORG_ADMIN_PATH
-                      ? 'Admin Dashboard'
-                      : location.pathname.split('/').pop()?.replace(/^\w/, (c) => c.toUpperCase()) || 'Workspace'}
+                    : location.pathname.split('/').pop()?.replace(/^\w/, (c) => c.toUpperCase()) || 'Workspace'}
                 </strong>
               </div>
             </div>
@@ -828,6 +820,11 @@ const AccountWorkspace: React.FC = () => {
 
 export const AppLayout: React.FC = () => {
   const { user } = useAuth();
+  const hub = useMatch(ORG_HUB_PATH);
+  const admin = useMatch(`${ORG_ADMIN_PATH}/:section?`);
+  if (isOrgAdmin(user) && (hub || admin)) {
+    return <OrgConsoleLayout key={user?.id} />;
+  }
   // Remount the workspace and its routes when accounts change, discarding the
   // previous account's in-memory projects, pins and pending chat-list results.
   return <AccountWorkspace key={user?.id ?? 'signed-out'} />;

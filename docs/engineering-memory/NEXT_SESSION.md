@@ -5,6 +5,84 @@
 > - Before schema work, ask the owner to stop that backend, or to set `AUTO_MIGRATE=false`.
 > - This happened with BRIM migration 0020 on 2026-11-24.
 
+## Organisation Admin shortcut in the chatbot footer (2026-11-26)
+
+* Moved the existing owner/admin shortcut below the chatbot sidebar divider. The order is SAP + BRIM Guide, Admin Dashboard, Settings and account profile. The same row class, icon and `/app/organisation/admin` destination carry over. The in-repo Super Admin sidebar served as the positioning reference.
+* Verified 402 frontend tests, the production build and `git diff --check`. Chrome confirmed the divider and row order, unique shortcut, hover styling, and same-session console navigation for a desktop owner and mobile admin using intercepted API responses.
+
+## Workspace link above the profile divider (2026-11-26)
+
+* Moved the same User workspace link immediately before the existing profile footer. The footer keeps its divider and pinned profile, and the link stays outside the scrolling navigation. No styling or routing code changed.
+* Verified 402 frontend tests, the production build and `git diff --check`. Chrome verified the link, divider and profile order and scroll anchoring, hover styling and same-session navigation in desktop light and mobile dark using intercepted API responses.
+
+## Organisation console workspace link placement (2026-11-26)
+
+* User workspace sits directly above the existing account profile in the non-scrolling sidebar footer. The single link uses the shared admin navigation row styles and keeps its `/app` destination.
+* Verified 402 frontend tests, the production build and `git diff --check`. Chrome verified the unique link, footer placement while scrolling, default and hover colours, and chatbot navigation in the same session without another document or auth profile request. Browser checks used desktop light and mobile dark with intercepted API responses.
+
+## Organisation console parent and submenu selection (2026-11-26)
+
+* Parent label buttons control icon-only selection. Separate, keyboard-operable chevrons use the existing Admin Dashboard and Knowledge & AI expansion state. The rows reuse the existing Super Admin sidebar classes and colour tokens.
+* Existing route selection highlights Members, Activity, Settings or Knowledge Hub. Selecting All topics or an individual topic hands the highlight from the Hub link to that filter without changing filtering. Opening a menu adds no submenu selection. Scoped submenu hover temporarily uses the shared grey fill and restores the selected fill on pointer leave.
+* Verified 402 frontend tests, the production build, targeted lint and `git diff --check`. Chrome checked independent parent selection and chevrons, single submenu highlight, palette and hover restoration, topic filtering and switching back to Activity in desktop light, desktop dark and the mobile drawer. Browser checks used intercepted API responses. The in-repo Super Admin stylesheet served as the visual reference.
+
+## Knowledge Hub and All topics hover precedence (2026-11-26)
+
+* Scoped the shared hover fill to Knowledge Hub and All topics so it takes precedence even on selected rows. Hover entry uses the grey fill immediately and unselected rows return immediately to their neutral colour and icon. The existing route and filter selectors still determine selection independently of expansion.
+* Verified 401 frontend tests, the production build and `git diff --check`. Chrome covered both themes, including selected hover using the grey fill with no background transition, mouse-leave restoration, neutral styling while All topics remains expanded under an individual filter, and unchanged individual-topic styling. Browser checks used intercepted API responses.
+
+## Distinct Knowledge & AI hover and selection (2026-11-26)
+
+* Removed the Knowledge & AI alias that made hover and selection use the same fill. The section now inherits the theme's shared `--adm-sidebar-hover` and `--adm-sidebar-active` values. The heading uses pointer focus when expanded, the Hub uses its current route, and topic rows use their current filter. Expansion alone adds no selection.
+* Verified 400 frontend tests, the production build and `git diff --check`. Chrome matched both hover and selected colours to Admin Dashboard in light and dark mode. It verified that expanding the topic list leaves inactive topics neutral and that changing filters restores the previous row. Browser checks used intercepted API responses.
+
+## Knowledge & AI topic row styling (2026-11-26)
+
+* Knowledge Hub and topic rows use the shared admin hover styles. The current Hub route and the current topic filter use the neutral hover grey for selection and the shared orange icon. The selected fill is scoped to Knowledge & AI and the count badges stay grey. This is a CSS-only application change.
+* Verified 400 frontend tests, the production build and `git diff --check`. Chrome checked hover, selection and deselection for the heading, Hub, All topics and all eight topics in both themes. It also checked topic filtering and returning to the Members section using intercepted API responses.
+
+## Knowledge & AI hover and selection (2026-11-26)
+
+* The heading adopts the existing Admin Dashboard row classes for typography, sizing, transitions and hover. The expanded heading's pointer focus reuses the disclosure selection rules with the neutral hover fill, so it keeps the highlight as the pointer leaves and clears it on collapse or focus moving elsewhere. Existing event handlers and topic styles were retained.
+* Verified 400 frontend tests, the production build and `git diff --check`. Chrome verified matching row metrics and hover, persistent pointer focus, collapse, deselection and neutral topic rows with intercepted API responses. Other browsers were outside the verification run.
+
+## Knowledge & AI highlight rollback (2026-11-26)
+
+* At the owner's request, restored the version immediately before the click-based selection highlight. The heading keeps the matching Admin Dashboard text and muted Brain Circuit icon with a transparent background. Existing navigation and topic styling were retained.
+* Verified all 400 frontend tests, the production build and `git diff --check`. The generated CSS and JavaScript hash names match the pre-highlight build. Browser verification was not rerun for the rollback.
+
+## Knowledge & AI heading text (2026-11-26)
+
+* The heading uses the Admin Dashboard row's `--adm-sidebar-text` colour token, size, weight, line height and letter spacing, with the uppercase display and existing alignment retained. The scoped rule affects the heading text. The icon uses the shared muted icon colour.
+* Verified 400 frontend tests, the production build and `git diff --check`. Chrome in both themes confirmed the computed text styles match Admin Dashboard and checked icon alignment, transparent backgrounds, and keyboard and pointer expansion with intercepted API responses.
+
+## Knowledge & AI heading icon (2026-11-26)
+
+* Added a decorative 16 px Brain Circuit icon with a 2 px stroke to the Knowledge & AI heading. The heading uses the shared muted icon and heading colours. Its text fills the gap between the left icon and right chevron within the existing padding.
+* Verified all 399 frontend tests, the production build and `git diff --check`. Chrome in both themes matched the heading's typography, padding and height to Organisation Management and matched icon colour, dimensions, stroke and horizontal alignment to Admin Dashboard. The heading stayed transparent and toggled with keyboard and pointer. Browser checks used intercepted API responses.
+
+## Knowledge & AI sidebar colours (2026-11-26)
+
+* Scoped the styling to Knowledge & AI in `org-console.css`. Navigation rows stay transparent, icons and chevrons use the shared admin greys, and count badges use a neutral grey fill and text. Selected text and keyboard focus cues remain.
+* Verified 398 frontend tests, the production build and `git diff --check`. Chrome checked computed light and dark colours for Knowledge Hub, All topics and all eight individual topics, including hover, selected and expanded states. It also checked that the Admin Dashboard retained its hover styling and that topic filtering worked against intercepted API responses. Live API responses were outside the browser run.
+
+## Knowledge Hub navigation alignment (2026-11-26)
+
+* The dashboard starts with Knowledge & AI collapsed. It opens to Knowledge Hub, which opens the existing Hub route and shows All topics. Direct Hub entries reveal the parent rows and keep individual topics collapsed. Collapsing either parent on the Hub hides its descendants while preserving the current results, active topic and search. The console reuses the admin group, row, icon, chevron and indentation styles.
+* Verified 397 frontend Vitest tests, the production build, targeted lint and `git diff --check`. Chrome with intercepted API responses passed the three-level disclosure sequence, keyboard and compact navigation, desktop row metric and chevron alignment checks, active counts, filtering with search, and mobile scrolling. Desktop light and mobile dark screenshots were inspected. Live API responses were outside the browser run.
+
+## Organisation Admin Knowledge Hub sidebar topics (2026-11-26)
+
+* The Knowledge Hub route places `KnowledgeTopics` under the existing Knowledge Hub link in the console's scrollable sidebar. All topics starts collapsed, selects the unfiltered category and toggles the topic list. The existing page state supplies API category labels, order, counts and selection via a sidebar portal. The content uses the full console column. Regular organisation members continue to see the inline topic controls.
+* Verified 396 frontend Vitest tests, the production build, targeted lint and `git diff --check`. Chrome with intercepted API responses passed desktop light and mobile dark checks for all eight topics in API order, zero and nonzero counts, active highlighting, keyboard expansion, filtering together with search, short-viewport scrolling, compact navigation and the regular-member view. Live API responses were outside the browser run.
+
+## Organisation Admin Console layout (2026-11-26)
+
+* The console reuses the implemented Super Admin shell as the visual reference. The Admin Dashboard disclosure links to Members (`/app/organisation/admin`), Activity (`/app/organisation/admin/activity`) and Settings (`/app/organisation/admin/settings`). Knowledge Hub keeps `/app/organisation`, including links from chat sharing and existing organisation sign-in redirects.
+* `AppLayout` mounts the console on these routes for organisation owners and admins using the existing role predicate. It renders the existing chat layout for regular members. The top-bar User workspace and the chatbot's upper Admin Dashboard link switch views inside the shared session. The console account menu uses the existing workspace profile and theme destinations and organisation sign-out destination.
+* Verified all 394 frontend Vitest tests (63 files), the production build and `git diff --check`. Targeted lint reports five pre-existing warnings in `AppLayout.tsx` and no errors.
+* Chrome against the production bundle with intercepted API responses passed desktop light and mobile dark navigation, disclosure and drawer keyboard controls, active states, browser history, protected member redirects, and the session-preserving workspace round trip. It exercised member creation, role changes, deactivation, reactivation and password reset, Activity, settings saves, and Knowledge Hub search, topic filtering, likes and the answer drawer. Saved chats and project conversations opened correctly, and the Chat and Projects expansion preferences survived the console round trip. Live backend and data isolation workflows were outside the browser run.
+
 ## Ingestion queue for unlimited folder uploads (2026-11-26) - uncommitted, on `fix/restore-env-example`
 
 * **Owner request.** Upload any number of folders and documents. "Process all" runs a managed, balanced, resumable, fault-tolerant queue that survives restarts, the chatbot stays available, and there is a Pause / Resume button. The owner asked for a production-grade architecture and left the design to Claude. Design: DECISIONS 2026-11-26; files: CHANGELOG 2026-11-26.

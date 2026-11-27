@@ -106,7 +106,7 @@ export default function App() {
               }
             />
             <Route
-              path="organisation/admin"
+              path="organisation/admin/:section?"
               element={
                 <OrgAdminRoute>
                   <OrgAdminPage />
