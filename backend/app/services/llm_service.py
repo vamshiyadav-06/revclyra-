@@ -436,9 +436,6 @@ SIMPLE_SAP_FALLBACKS = {
     "what is sap s/4hana": "SAP S/4HANA is SAP's next-generation in-memory enterprise resource planning suite. It provides real-time transactional and analytical processing with an intuitive SAP Fiori user experience.",
 }
 
-CONVERSATIONAL_SYSTEM_PROMPT = EMOTIONAL_CASUAL_SYSTEM_PROMPT
-
-
 GROQ_MAX_OUTPUT_TOKENS = 4096
 GROQ_MIN_OUTPUT_TOKENS = 1024
 UNAVAILABLE_RESPONSE = "I couldn't generate a verified response right now. Please try again later."
@@ -891,145 +888,6 @@ class LLMService:
                     if close is not None:
                         close()
 
-
-    # =========================================================
-    # TEXT CLEANING
-    # =========================================================
-
-    @staticmethod
-    def _clean_document_text(text: str) -> str:
-
-        if not text:
-            return ""
-
-        cleaned = text
-
-        cleaned = re.sub(
-            r"CONFIDENTIAL\s*&\s*PROPRIETARY[^\n]*",
-            "",
-            cleaned,
-            flags=re.IGNORECASE
-        )
-
-        cleaned = re.sub(
-            r"SAP\s+S/4HANA\s+OFFICIAL\s+REFERENCE\s+MANUAL",
-            "",
-            cleaned,
-            flags=re.IGNORECASE
-        )
-
-        cleaned = re.sub(
-            r"Module:\s*[^\n]*",
-            "",
-            cleaned,
-            flags=re.IGNORECASE
-        )
-
-        cleaned = re.sub(
-            r"Document:\s*[^\n]*",
-            "",
-            cleaned,
-            flags=re.IGNORECASE
-        )
-
-        cleaned = re.sub(
-            r"[ \t]+",
-            " ",
-            cleaned
-        )
-
-        cleaned = re.sub(
-            r"\n{3,}",
-            "\n\n",
-            cleaned
-        )
-
-        return cleaned.strip()
-
-    # =========================================================
-    # SENTENCE EXTRACTION
-    # =========================================================
-
-    @staticmethod
-    def _extract_sentences(text: str) -> List[str]:
-
-        if not text:
-            return []
-
-        text = re.sub(
-            r"\s+",
-            " ",
-            text
-        ).strip()
-
-        sentences = re.split(
-            r"(?<=[.!?])\s+",
-            text
-        )
-
-        cleaned = []
-
-        for sentence in sentences:
-
-            sentence = sentence.strip()
-
-            if len(sentence) < 20:
-                continue
-
-            lower = sentence.lower()
-
-            if any(
-                phrase in lower
-                for phrase in [
-                    "confidential & proprietary",
-                    "official reference manual",
-                    "module:",
-                    "document:"
-                ]
-            ):
-                continue
-
-            cleaned.append(sentence)
-
-        return cleaned
-
-    # =========================================================
-    # TERM MATCHING
-    # =========================================================
-
-    @staticmethod
-    def _contains_term(text: str, term: str) -> bool:
-
-        if not text or not term:
-            return False
-
-        pattern = (
-            rf"(?<![a-z0-9])"
-            rf"{re.escape(term.lower())}"
-            rf"(?![a-z0-9])"
-        )
-
-        return bool(
-            re.search(
-                pattern,
-                text.lower()
-            )
-        )
-
-    # =========================================================
-    # LOCAL GROUNDED RESPONSE
-    # =========================================================
-
-    def _generate_grounded_local_response(
-        self,
-        query: str,
-        evidence_text: str,
-        source_type: str,
-        metadata: List[Dict[str, Any]],
-    ) -> str:
-        """Compatibility shim: extraction is not a valid substitute for model generation."""
-        del query, evidence_text, source_type, metadata
-        return UNAVAILABLE_RESPONSE
 
     # =========================================================
     # MAIN ANSWER GENERATION
@@ -2530,13 +2388,6 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
                 logger.warning("General answer streaming failed (%s)", type(exc).__name__)
         if not emitted:
             yield UNAVAILABLE_RESPONSE
-
-    # Backward compatibility aliases
-    def generate_conversational_reply(self, query: str, chat_history: Optional[List[Dict[str, Any]]] = None) -> str:
-        return self.generate_emotional_casual_reply(query, chat_history=chat_history)
-
-    def stream_conversational_reply(self, query: str, chat_history: Optional[List[Dict[str, Any]]] = None) -> Generator[str, None, None]:
-        return self.stream_emotional_casual_reply(query, chat_history=chat_history)
 
     # =========================================================
     # STREAMING

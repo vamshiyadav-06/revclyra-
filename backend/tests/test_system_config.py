@@ -42,7 +42,6 @@ def test_unknown_dense_profile_does_not_break_the_page(monkeypatch):
 
 
 def test_grounding_threshold_is_the_answer_gate(monkeypatch):
-    monkeypatch.setattr(settings, "GROUNDING_THRESHOLD", 0.65)
     monkeypatch.setattr(settings, "ANSWER_GROUNDING_THRESHOLD", 0.8)
 
     assert _config()["grounding_threshold"] == pytest.approx(0.8)

@@ -39,8 +39,6 @@ def _near(a: str, b: str, gap: int = 160) -> Tuple[str, str]:
     return rf"{a}.{{0,{gap}}}{b}", rf"{b}.{{0,{gap}}}{a}"
 
 
-_SPAN = re.I | re.S  # every pattern may span a line break inside a chunk
-
 # BRIM context words used to qualify terms that are generic outside BRIM (checkpoint 1 review M2).
 _CHARGING = r"\b(?:convergent\s+charging|charg(?:e|ing)\s+plans?|chargeable\s+items?|rating)\b"
 _SOM_CONTRACT = r"\b(?:provider|subscription)\s+contracts?\b"

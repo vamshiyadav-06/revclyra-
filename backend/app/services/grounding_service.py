@@ -56,10 +56,6 @@ TABLE_PATTERN = re.compile(
     r"\b(dfkk[a-z0-9_]+|erdk|erch|but0[0-9]{2}|but0bk|mara|marc|vbak|vbap|ekko|ekpo|bseg|bkpf|v_fkk[a-z0-9_]+)\b",
     re.IGNORECASE
 )
-SPRO_PATTERN = re.compile(
-    r"\b(spro|img\s+path|customizing\s+path|sap\s+customizing\s+implementation\s+guide)\b",
-    re.IGNORECASE
-)
 
 # Non-TCode words and acronyms to ignore so they aren't false-positived as technical identifiers
 EXCLUDED_TECH_TOKENS = {

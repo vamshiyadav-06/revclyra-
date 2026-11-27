@@ -46,7 +46,6 @@ def duplicate_rank(tier: Optional[str]) -> int:
     return _TIER_RANK.get(tier or "", 3)
 EVIDENCE_KIND = "keyword"
 CHUNK_BATCH = 500
-FOLDERS_WITH_CHECKLIST = tuple(c for c in CATEGORY_IDS if c != "unclassified")
 
 OnPending = Optional[Callable[[List[str]], Any]]
 

@@ -25,10 +25,7 @@ MODULE_PATTERNS = {
 }
 
 # Document tier definitions and mapping
-try:
-    from backend.app.corpus.tier_definitions import DOCUMENT_TIER_MAPPING
-except ImportError:
-    DOCUMENT_TIER_MAPPING = {}
+from backend.app.corpus.tier_definitions import DOCUMENT_TIER_MAPPING
 
 TIER_RANK_PREFERENCE = {
     "official_sap": 0,
@@ -54,11 +51,13 @@ class ContextPackingService:
     """
 
     def __init__(self):
-        self.calibrated_threshold = getattr(settings, "RETRIEVAL_CALIBRATED_THRESHOLD", 0.45)
-        self.base_budget = getattr(settings, "CONTEXT_BASE_TOKEN_BUDGET", 1500)
-        self.per_module_budget = getattr(settings, "CONTEXT_PER_MODULE_TOKEN_BUDGET", 600)
-        self.max_token_limit = getattr(settings, "CONTEXT_PACKING_TOKEN_LIMIT", 3500)
-        self.dedupe_threshold = getattr(settings, "DEDUPE_SIMILARITY_THRESHOLD", 0.85)
+        # Read straight from settings: getattr fallbacks here (0.45, 3500) never fired and disagreed with
+        # the real defaults in config.py (0.6761, 3000) (audit API-15).
+        self.calibrated_threshold = settings.RETRIEVAL_CALIBRATED_THRESHOLD
+        self.base_budget = settings.CONTEXT_BASE_TOKEN_BUDGET
+        self.per_module_budget = settings.CONTEXT_PER_MODULE_TOKEN_BUDGET
+        self.max_token_limit = settings.CONTEXT_PACKING_TOKEN_LIMIT
+        self.dedupe_threshold = settings.DEDUPE_SIMILARITY_THRESHOLD
 
     @staticmethod
     def detect_modules(text: str) -> List[str]:

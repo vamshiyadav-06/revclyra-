@@ -43,16 +43,6 @@ class CorpusService:
     def __init__(self):
         self._identifier_cache: Optional[Dict[str, Dict[str, Any]]] = None
 
-    def get_document_tier(self, filename: str) -> str:
-        """Returns authority tier for a document."""
-        if filename in DOCUMENT_TIER_MAPPING:
-            return DOCUMENT_TIER_MAPPING[filename]["tier"]
-        # Case-insensitive fallback
-        for name, meta in DOCUMENT_TIER_MAPPING.items():
-            if name.lower() == filename.lower():
-                return meta["tier"]
-        return "self_authored"
-
     def initial_source_tier(self, filename: str) -> str:
         """Tier a newly ingested document starts with.
 
@@ -129,23 +119,6 @@ class CorpusService:
         """Retrieves metadata for an exact-string identifier."""
         index = self.get_identifier_index()
         return index.get(identifier)
-
-    def filter_chunks_by_domain(self, chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        Filters out chunks from off-domain documents when EXCLUDE_OFF_DOMAIN_DOCS is True.
-        When EXCLUDE_OFF_DOMAIN_DOCS is False (default), returns all chunks untouched.
-        """
-        if not getattr(settings, "EXCLUDE_OFF_DOMAIN_DOCS", False):
-            return chunks
-
-        filtered = []
-        for ch in chunks:
-            doc_name = ch.get("document_name") or ch.get("source") or ch.get("document") or ""
-            if not self.is_document_off_domain(doc_name):
-                filtered.append(ch)
-            else:
-                logger.debug(f"Excluding off-domain chunk from {doc_name}")
-        return filtered
 
     def ingest_official_document(
         self,

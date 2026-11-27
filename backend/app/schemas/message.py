@@ -52,6 +52,8 @@ class UploadedAttachmentInfo(BaseModel):
 
 
 class MessageCreate(BaseModel):
+    # max_length is only a structural ceiling that stops oversized strings before validation; the limit users
+    # meet is MAX_MESSAGE_CHARS (enforce_configured_message_limit below).
     content: str = Field(..., min_length=1, max_length=200000)
     attachments: Optional[List[DocumentAttachment]] = Field(default=None, max_length=MAX_ATTACHMENTS)
     # Keep legacy API callers on Scholar; the chat UI explicitly sends its Sprint default.
@@ -68,7 +70,7 @@ class MessageCreate(BaseModel):
     @field_validator("content")
     @classmethod
     def enforce_configured_message_limit(cls, value: str) -> str:
-        limit = int(getattr(settings, "MAX_MESSAGE_CHARS", 12000))
+        limit = int(settings.MAX_MESSAGE_CHARS)
         if len(value) > limit:
             raise ValueError(f"Message is too long. The maximum length is {limit} characters.")
         return value

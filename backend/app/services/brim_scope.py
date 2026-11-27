@@ -35,8 +35,6 @@ BRIM_STRONG_TERMS: Set[str] = BRIM_TERMS - {
 }
 
 # Phrases that tell a question is about how another SAP area works with BRIM.
-BRIM_INTEGRATION_CUES = ("brim", "convergent", "fi-ca", "fica", "provider contract", "billable item",
-                         "subscription order", "invoicing document")
 
 # SAP areas that are NOT BRIM on their own (only in scope together with a BRIM term).
 NON_BRIM_SAP_TERMS: Set[str] = {
@@ -98,10 +96,6 @@ def _hits(text: str, terms: Iterable[str]) -> Set[str]:
 
 def brim_terms_in(text: str) -> Set[str]:
     return _hits(text, BRIM_TERMS)
-
-
-def non_brim_terms_in(text: str) -> Set[str]:
-    return _hits(text, NON_BRIM_SAP_TERMS)
 
 
 def strong_brim_terms_in(text: str) -> Set[str]:

@@ -13,14 +13,7 @@ STOP_WORDS = {
 }
 
 # Known SAP technical patterns
-SAP_TCODE_REGEX = re.compile(r"\b(/[a-z0-9_]{2,}/[a-z0-9_]+|[a-z]{1,2}[0-9]{2}[a-z0-9]?|[a-z0-9]{4,6})\b", re.IGNORECASE)
 SAP_TABLE_REGEX = re.compile(r"\b(dfkk[a-z0-9_]+|fkk[a-z0-9_]+|erdk|erch|but000|but020|mara|marc|vbak|vbap|ekko|ekpo|bseg|bkpf)\b", re.IGNORECASE)
-SAP_BRIM_CORE_TERMS = {
-    "brim", "som", "cc", "ci", "fi-ca", "fica", "convergent charging", "convergent invoicing",
-    "subscription order management", "contract accounts receivable and payable", "billable item",
-    "consumption item", "bit", "cit", "rating", "charging", "invoicing", "billing",
-    "provider contract", "allowance", "tier", "charge plan", "pricing logic"
-}
 
 
 class EvidenceSelectionService:

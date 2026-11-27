@@ -59,10 +59,6 @@ class ConversationMemoryService:
     - Maintains compact rolling summaries for long conversations (> 20 messages).
     """
 
-    @staticmethod
-    def sanitize_text(value: str) -> str:
-        return sanitize_for_memory(value)
-
     # =========================================================================
     # INTENT CLASSIFICATION
     # =========================================================================
