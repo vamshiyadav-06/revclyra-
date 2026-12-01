@@ -57,7 +57,7 @@ def test_risky_document_extensions_are_opt_in(monkeypatch):
 
 
 def test_pdf_extraction_rejects_page_count_over_configured_cap(monkeypatch):
-    import fitz
+    import pymupdf as fitz
 
     class FakeDocument:
         def __len__(self):

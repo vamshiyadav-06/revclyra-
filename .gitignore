@@ -76,3 +76,9 @@ Thumbs.db
 # Generated reports and run outputs (evaluation runs, GitHub repository discovery); regenerate them locally.
 backend/evaluation/results/
 REPO_CANDIDATE_DISCOVERY_REPORT.md
+
+.venv/
+.venv-*/
+venv/
+__pycache__/
+node_modules/

@@ -115,7 +115,7 @@ def test_every_format_is_a_valid_file_with_the_content(fmt):
 
 
 def test_pdf_is_a_real_multi_section_document():
-    import fitz
+    import pymupdf as fitz
     document = fitz.open("pdf", dg.render(MD, "pdf", "T"))
     assert len(document) >= 1 and "Comparison" in document[0].get_text()
     long = "# Big\n\n" + "\n\n".join(f"Paragraph {i} " + "text " * 60 for i in range(80))

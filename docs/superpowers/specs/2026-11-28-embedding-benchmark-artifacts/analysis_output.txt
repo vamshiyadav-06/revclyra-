@@ -1,0 +1,53 @@
+corpus=2135 chunks, queries=228; identifier-answerable=45; module-scorable=114
+module tag vocabulary: [('CI', 69), ('General SAP BRIM', 62), ('FI-CA', 61), ('CC', 51), ('SOM', 21), ('RAR', 6), ('Non-SAP', 5), ('Basis', 3), ('S/4HANA', 3), ('SD', 1), ('HR', 1)]
+
+[st_m3] (reference: current production bge-m3 PyTorch)
+  ident_hit@5            0.556
+  ident_hit@10           0.667
+  module_p@5             0.735
+
+[ort_m3_int8]
+  chunk_cos_mean/min     0.9847/0.9750
+  query_cos_mean/min     0.9883/0.9800
+  top1_same              0.711
+  overlap@5              0.795
+  overlap@10             0.826
+  ident_hit@5            0.511
+  ident_hit@10           0.689
+  module_p@5             0.751
+  Δhit@5 95%CI           (-0.133, 0.044)
+  Δhit@10 95%CI          (0.0, 0.067)
+  Δmodule_p@5 95%CI      (0.002, 0.03)
+
+[st_small]
+  top1_same              0.268
+  overlap@5              0.376
+  overlap@10             0.413
+  ident_hit@5            0.444
+  ident_hit@10           0.511
+  module_p@5             0.688
+  Δhit@5 95%CI           (-0.244, 0.022)
+  Δhit@10 95%CI          (-0.289, -0.044)
+  Δmodule_p@5 95%CI      (-0.086, -0.009)
+
+[ort_small_int8]
+  top1_same              0.254
+  overlap@5              0.364
+  overlap@10             0.407
+  ident_hit@5            0.422
+  ident_hit@10           0.511
+  module_p@5             0.702
+  Δhit@5 95%CI           (-0.267, -0.022)
+  Δhit@10 95%CI          (-0.289, -0.044)
+  Δmodule_p@5 95%CI      (-0.072, 0.005)
+
+[st_minilm]
+  top1_same              0.206
+  overlap@5              0.267
+  overlap@10             0.311
+  ident_hit@5            0.422
+  ident_hit@10           0.467
+  module_p@5             0.704
+  Δhit@5 95%CI           (-0.289, 0.0)
+  Δhit@10 95%CI          (-0.333, -0.067)
+  Δmodule_p@5 95%CI      (-0.082, 0.016)

@@ -34,6 +34,7 @@ from backend.app.api.knowledge_categories import router as knowledge_categories_
 from backend.app.api.shared import router as shared_router
 from backend.app.api.organisations import router as organisations_router
 from backend.app.api.admin_organisations import router as admin_organisations_router
+from backend.app.api.document_discovery import router as document_discovery_router
 
 from backend.app.logging_config import setup_logging
 from backend.app.ingestion.worker import ensure_embedded_worker, stop_embedded_worker
@@ -248,6 +249,7 @@ app.include_router(knowledge_categories_router, prefix=settings.API_V1_STR)
 app.include_router(shared_router, prefix=settings.API_V1_STR)
 app.include_router(organisations_router, prefix=settings.API_V1_STR)
 app.include_router(admin_organisations_router, prefix=settings.API_V1_STR)
+app.include_router(document_discovery_router, prefix=settings.API_V1_STR)
 
 @app.get("/", tags=["Info"])
 def root():

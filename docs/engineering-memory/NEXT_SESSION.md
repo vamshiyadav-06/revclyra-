@@ -1,5 +1,66 @@
 # Next session handover
 
+## RFP quality remediation blocked by host disk exhaustion (2026-12-01)
+
+* The requested end-to-end RFP root-cause investigation was started by reading the supplied brief, repository instructions, current RFP handover, project context, implementation map, plan, and discovery documentation. No application code was changed.
+* Further source inspection, edits, and verification could not run because Windows returned `There is not enough space on the disk (os error 112)` while creating the command helper log. A separate Node-based read attempt also terminated unexpectedly under the same host condition.
+* Resume only after freeing sufficient host disk space. Then inspect the complete discovery, generation, verification, rendering, API, schema/model, frontend, and focused test paths before editing. Preserve all existing uncommitted work and do not expose `.env` values.
+* Unverified code-level concerns suggested by current documentation, not yet confirmed against implementation: every section may not receive the full approved global context; section-specific requirements may replace rather than supplement that context; unsupported technical evidence may trigger whole-section generic replacement; and present coverage checks may be primarily identifier/presence based. Do not treat these as established root causes until source and runtime evidence confirm them.
+
+## Adaptive SAP BRIM RFP Builder follow-up (2026-12-01)
+
+* Corrected the exact-request discovery failure: user-authored quoted facts are captured as confirmed values; reanalysis filters known confirmed facts before schema validation; requirement aliases prevent repeat questions; generic landscape templates are rejected; option aliases collapse to one visible choice. The frontend preserves progress when the same question batch refreshes. Answer batches have durable IDs and idempotency receipts, and optional items can be deferred instead of blocking review.
+* On the isolated PostgreSQL database `sap_brim_dev_test`, live provider analysis of the global subscription/streaming request persisted 43 structured requirements and reached editable `requirements_review` with no unresolved mandatory requirements. Retrying the same answer payload returned the original answer message ID. Approval created the immutable snapshot. The live planner returned a schema-validated five-section plan with one technical section after deterministic normalization. These are real provider checks using the existing fallback path.
+* **Current verification:** focused backend discovery/generation suites: **35 passed**. Frontend suite: **443 passed**. Production build passed with the existing large-bundle warning. Python compilation and final diff checks are recorded in the session report.
+* **Generation remains blocked in the test environment:** the approved session called Scholar retrieval, but the isolated PostgreSQL database contains no evidence passages. A retry could not load BAAI/bge-m3 processor from the local cache while offline. No grounded RFP or DOCX was produced; the session is `generation_failed`, with the approved snapshot retained for retry. Do not claim live document/export completion. Preserve existing embedding and retrieval configuration; no production corpus was copied.
+* The user explicitly requested Phases 6?7 and authorized the isolated live test. The local `:8000` backend remains stopped. `.env` and production data were not changed. Preserve unrelated pre-existing working-tree changes. Do not commit, push, merge, deploy, or restart `:8000` without the owner's instruction.
+
+## Adaptive SAP BRIM RFP Builder (2026-12-01)
+
+* Phases 6–7 add section-wise RFP generation and verification in `backend/app/services/rfp_generation_service.py`, wired through the owned/versioned API in `backend/app/api/document_discovery.py`. Approval stores canonical JSON plus SHA-256 in new reversible Alembic revision `0023_rfp_generation_state`; generation always reads this snapshot. LLM-planned sections must include four mandatory narrative sections and dedicated, distinct technical queries. Each technical section calls existing `rag_service.process_query` sequentially with its focused query and only the applicable approved requirements, preserving existing Scholar retrieval/access-group/grounding/citation behavior. This path does not modify ingestion or embeddings.
+* Section progress streams into the existing chat. Final output includes verified requirement bullets, SAP evidence citations, a traceability matrix, quality findings, unresolved assumptions/ambiguities, and the existing authenticated DOCX export link. Quality checks cover section/requirement coverage, citation IDs, grounding, duplicate requirements, unsupported claims, contradictions, consistency, readability, and deterministic document structure/formatting. One corrective round is bounded to three affected sections. One-section regeneration reruns full-document verification and export. The questionnaire styling and existing discovery behavior are preserved; the feature remains off unless `DOCUMENT_DISCOVERY_ENABLED=true`.
+* **Mocked verification:** backend generation/discovery/document/export suites passed **72 tests** (offline provider keys); frontend passed **441 tests**, and `npm.cmd run build` passed. The isolated empty PostgreSQL database `sap_brim_dev_test` reached revision `0023_rfp_generation_state`; regression tests plus a direct snapshot/generation-state round trip passed. Full mocked workflow cases cover telco, utilities and subscription, and approval snapshot immutability plus bounded corrective targets are covered. The build reports the existing greater-than-500-kB bundle warning. Pytest needed process-local `DEBUG=false`, `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1`, and a workspace-local `--basetemp` because host `D:\pip-temp\pytest-of-yuvar` is inaccessible.
+* **Live provider verification:** synthetic telecommunications, utilities, and subscription snapshots each returned schema-validated section plans with dedicated technical retrieval queries. The configured fallback handled a Groq 429. One utilities attempt hit a Windows console encoding error; retrying with UTF-8 output returned a valid seven-section plan with three technical sections. Live checks covered planning only; retrieval/generation/export were tested with mocked Scholar and export dependencies. The isolated PostgreSQL database contains no cloned knowledge base, so live evidence grounding is still unverified.
+* `DOCUMENT_DISCOVERY.md` documents endpoints, snapshot integrity, architecture, rollout and these test limits. The local `:8000` backend remains stopped. Preserve existing unrelated working-tree changes. Do not commit, push, merge, deploy, or restart the local backend without the owner's instruction.
+
+## BGE-M3 embedding throughput: benchmark and plan, awaiting owner review (2026-11-28)
+
+* **Cause of slow ingestion:** with `RAG_DENSE_EMBEDDING_PROFILE=bge_m3`, every chunk is also embedded by BGE-M3 on CPU (PyTorch, 4 threads), all at once inside `_promote`.
+  - That pass is about 1.1–1.5 s per chunk, versus 47 ms for MiniLM.
+  - Extraction plus chunking of 1,014 pages took about 3 s.
+  - A full re-embed of the 31,849-chunk knowledge base is about 10–13 hours.
+* **Measured on this host (256 real chunks, ms/chunk):**
+
+  | Variant | ms/chunk |
+  |---|---|
+  | PyTorch, 4 threads (production) | 1,136–1,461 |
+  | PyTorch, 8 threads | 857 |
+  | ONNX FP32, 8 threads | 664 |
+  | ONNX dynamic INT8, 8 threads | 330 |
+  | BGE-small | 85 |
+
+  Batch size does not matter; threads do.
+* **Fidelity and proxy results:**
+  - ONNX FP32 equals PyTorch (cosine 1.0000).
+  - Dynamic INT8 changes 17% of top-10 results (top-1 same 71%), so it does not meet "no accuracy compromise".
+  - BGE-small is worse on both non-circular proxies (identifier hit@10 and module p@5; CIs below 0), so a model change is not recommended.
+  - No SME-labelled set exists for the current corpus; the `sap_brim_quality_v2` evidence documents are not in `knowledge_base/documents`.
+* **Spec, evidence and plan:**
+  - Spec and evidence: `docs/superpowers/specs/2026-11-28-embedding-throughput-benchmark.md` (scripts and raw results in the `-artifacts/` folder).
+  - Plan: `docs/superpowers/plans/2026-11-28-bge-m3-embedding-throughput.md`.
+  - Lossless path: about 2×. 3–5× only via an INT8 profile that passes the Task 0 fidelity gate, with owner approval.
+* **Unverified or blocked:**
+  - The interleaved timing repeat, the concurrency test and the partial-INT8 variants are incomplete. The owner's :8000 backend started at 23:39 with BGE-M3 loaded; it busied the CPU and left too little memory to quantize. Plan Task 0 needs a quiet machine.
+  - Benchmark models and vectors live only in the session scratchpad on D:.
+* **No changes** to application code, the database, `.env`, the active profile or any vectors. Documentation only, no commit.
+* **Related:** the chunking-failure investigation below (seven 512–1,052-page PDFs failing at page 1 with `PROCESSING_ERROR`) touches the same `_stage_chunks` and segment path that Plan Task 3 changes. Resolve or reproduce it before or alongside Task 3.
+
+## Document chunking failure investigation (2026-11-28)
+
+* At 00:13 IST the development database held 103 completed PDFs and nine failed PDFs. The nine had zero searchable chunks. Earlier jobs recorded a page-limit failure for all nine. In the 27 November 18:56 IST run, the two Convergent Charging error code manuals (3,130 and 3,242 pages) still exceeded the 2,000-page cap. The other seven PDFs (512 to 1,052 pages) exhausted three attempts with `PROCESSING_ERROR`, next page 1 and zero saved chunks.
+* Read-only verification reproduced both page-limit rejections. For the other seven originals, replaying pages 1 to 25 with the current extractor, chunker and offline embedding model produced 573 chunks with finite vectors. The staging code assembled each row in memory. The original worker traceback was unavailable, and the replay did not exercise the database write. The failing operation for those seven remains unconfirmed. A retry of one affected guide with worker exception capture would distinguish the remaining causes.
+* The per-document report is `output/pdf/document-chunking-failure-report-2026-11-28.pdf`. Verified the extracted page counts and replay totals and inspected the rendered single-page PDF. Diagnostics used read-only database transactions. No ingestion jobs were started or modified.
+
 ## Audit-cleanup continuation (2026-11-27)
 
 The audit-cleanup working tree is `D:\\New folder\\SAP_BRIM_Ai-cleanup` on `cleanup/audit-implementation`, based on `abc5cdc`; it is intentionally dirty and includes owner/Claude changes. Do not reset, clean, or modify the main working tree. The supplied PDF was parsed into a 115-finding tracker: 97 implementation recommendations and 18 investigations, plus 20 retain decisions. Current evidence records **80/97 implementation recommendations (82.47%) verified** and **86/115 findings (74.78%) verified**. The remaining work is deliberately bounded: API-05/08/11/13, AI-01/03/16/21/22/24/37, FE-06/16/21/24, and INF-01/02/03/04/07/10/15/16/21/22/23/25/26; several require owner or deployment evidence.

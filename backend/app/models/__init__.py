@@ -26,6 +26,7 @@ from backend.app.models.organization import (
 )
 from backend.app.models.document_category import DocumentCategory, DocumentModuleMapping, DocumentTopicEvidence
 from backend.app.models.ingestion import IngestionJob, IngestionTask, IngestionStagedChunk, IngestionWorkerHeartbeat
+from backend.app.models.document_discovery import DocumentDiscoverySession
 
 __all__ = [
     "User",
@@ -59,4 +60,5 @@ __all__ = [
     "IngestionTask",
     "IngestionStagedChunk",
     "IngestionWorkerHeartbeat",
+    "DocumentDiscoverySession",
 ]

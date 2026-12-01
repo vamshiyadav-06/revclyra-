@@ -7,6 +7,9 @@ import { ChatSavingsLine } from '../components/chat/ChatSavingsLine';
 import { recallTokenWallet, rememberTokenWallet, type TokenWallet } from '../components/chat/TokenBalance';
 import { isStoredMessage } from '../components/chat/messageUtils';
 import { ChatInput } from '../components/chat/ChatInput';
+import { DocumentQuestionnaire } from '../components/chat/DocumentQuestionnaire';
+import { isRfpCreationRequest } from '../components/chat/documentDiscovery';
+import { rfpDiscoveryPreviewSession } from '../components/chat/documentDiscoveryPreview';
 import { WelcomeScreen } from '../components/chat/WelcomeScreen';
 import { TokenSavedToast } from '../components/chat/TokenSavedToast';
 import { revealStep } from '../components/chat/reveal';
@@ -23,6 +26,12 @@ import {
   apiStreamMessage,
   apiEditMessageStream,
   apiSavePartialMessage,
+  apiStartDocumentDiscovery,
+  apiGetActiveDocumentDiscovery,
+  apiGetDocumentDiscovery,
+  apiStreamRfpGeneration,
+  apiStreamRfpSectionRegeneration,
+  type DiscoverySession,
   type StreamCallbacks,
   type StreamMetadata,
   type StreamStatus,
@@ -64,6 +73,7 @@ export const ChatPage: React.FC = () => {
   const newChatProjectName = newChatProject && newChatProject.id === newChatProjectId ? newChatProject.name : null;
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const [discoverySession, setDiscoverySession] = useState<DiscoverySession | null>(null);
   // This chat's answer is still generating after the user left the chat and came back (see answersInProgress).
   const [backgroundAnswer, setBackgroundAnswer] = useState(false);
   const [chatMode, setChatMode] = useState<ChatMode>(DEFAULT_CHAT_MODE);
@@ -99,6 +109,20 @@ export const ChatPage: React.FC = () => {
   } | null>(null);
 
   const isAutoScrollingRef = useRef(false);
+
+  useEffect(() => {
+    setDiscoverySession(null);
+    if (import.meta.env.DEV && searchParams.get('previewRfpDiscovery') === '1') {
+      setDiscoverySession(rfpDiscoveryPreviewSession());
+      return;
+    }
+    if (!conversationId) return;
+    let active = true;
+    apiGetActiveDocumentDiscovery(conversationId)
+      .then((session) => { if (active) setDiscoverySession(session); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [conversationId, searchParams]);
 
   const scrollToBottom = (instant = false) => {
     if (!messagesContainerRef.current) return;
@@ -308,7 +332,7 @@ export const ChatPage: React.FC = () => {
     setChatMode(nextMode);
   };
 
-  const handleSendMessage = async (content: string, attachments?: DocumentAttachment[]) => {
+  const handleSendMessage = async (content: string, attachments?: DocumentAttachment[], forceNormalChat = false) => {
     // One answer streams at a time in a chat; a second stream would share the reveal ticker and refs.
     if (isLoading || backgroundAnswer) return;
 
@@ -332,6 +356,25 @@ export const ChatPage: React.FC = () => {
     };
 
     setMessages((prev) => [...prev, tempUserMsg]);
+    if (!forceNormalChat && isRfpCreationRequest(content) && !(attachments?.length)) {
+      setIsLoading(true);
+      try {
+        if (!targetChatId) {
+          const title = content.length > 35 ? content.slice(0, 35) + '...' : content;
+          const newChat = await apiCreateChat(title, newChatProjectId ?? undefined);
+          targetChatId = newChat.id;
+          justCreatedChatIdRef.current = newChat.id;
+          navigate(`/app/chat/${newChat.id}`, { replace: true });
+        }
+        const session = await apiStartDocumentDiscovery(targetChatId, content);
+        const message = { ...tempUserMsg, id: session.message_id || tempUserMsg.id, chat_id: targetChatId };
+        setMessages((prev) => prev.map((item) => item.id === tempUserMsg.id ? message : item));
+        setDiscoverySession(session);
+        return;
+      } catch {
+        // Keep standard chat available when discovery is disabled or cannot be reached.
+      } finally { setIsLoading(false); }
+    }
     await streamAnswer(
       () => targetChatId || '',
       tempUserMsg.id,
@@ -580,6 +623,32 @@ export const ChatPage: React.FC = () => {
     }
   };
 
+  const runRfpGeneration = async (session: DiscoverySession, sectionId?: string) => {
+    if (isLoading || backgroundAnswer || !session.chat_id) return;
+    const sectionTitle = session.generation_sections.find((section) => section.id === sectionId)?.title;
+    const userMessage: Message = {
+      id: `rfp-user-${Date.now()}`, chat_id: session.chat_id, role: 'user',
+      content: sectionId ? `Regenerate RFP section: ${sectionTitle || sectionId}` : 'Generate the approved SAP BRIM RFP.',
+      created_at: new Date().toISOString(), citations: [], web_sources: [],
+    };
+    setMessages((current) => [...current, userMessage]);
+    setDiscoverySession({ ...session, status: 'generating', generation_status: 'generating' });
+    await streamAnswer(
+      () => session.chat_id,
+      userMessage.id,
+      sectionId ? `Regenerating ${sectionTitle || 'RFP section'}…` : 'Planning RFP sections…',
+      (callbacks, signal) => sectionId
+        ? apiStreamRfpSectionRegeneration(session, sectionId, callbacks, signal)
+        : apiStreamRfpGeneration(session, callbacks, signal),
+    );
+    try {
+      const latest = await apiGetDocumentDiscovery(session.id);
+      setDiscoverySession(latest);
+    } catch {
+      // The server keeps generation state durable; the chat progress/error remains visible until reload.
+    }
+  };
+
   const thinkingPrompt = streamingContent === '' || backgroundAnswer
     ? messages.findLast((message) => message.role === 'user')?.content
     : undefined;
@@ -696,6 +765,23 @@ export const ChatPage: React.FC = () => {
       )}
 
       {/* Bottom Input Area */}
+      {discoverySession && discoverySession.status !== 'cancelled' && (discoverySession.status !== 'completed' || discoverySession.generation_status === 'completed') && (
+        <DocumentQuestionnaire
+          session={discoverySession}
+          preview={import.meta.env.DEV && searchParams.get('previewRfpDiscovery') === '1'}
+          onChange={(session) => {
+            setDiscoverySession(session);
+            if (session?.answer_message_id && session.answer_message_content) {
+              setMessages((prev) => prev.some((message) => message.id === session.answer_message_id) ? prev : [...prev, {
+                id: session.answer_message_id!, chat_id: session.chat_id, role: 'user', content: session.answer_message_content!,
+                created_at: new Date().toISOString(), citations: [], web_sources: [],
+              }]);
+            }
+          }}
+          onGenerate={(session) => { void runRfpGeneration(session); }}
+          onRegenerateSection={(session, sectionId) => { void runRfpGeneration(session, sectionId); }}
+        />
+      )}
       <ChatInput
         onSendMessage={handleSendMessage}
         onStop={backgroundAnswer && !isLoading ? handleStopBackgroundAnswer : handleStopGeneration}

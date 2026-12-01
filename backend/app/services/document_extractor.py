@@ -65,7 +65,7 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
 
     # 1. Primary extractor: PyMuPDF (fitz)
     try:
-        import fitz
+        import pymupdf as fitz
         doc = fitz.open(stream=file_bytes, filetype="pdf")
         page_count = len(doc)
         if page_count > settings.MAX_PDF_PAGES:
@@ -135,7 +135,7 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
 def pdf_page_count(path: Path) -> int:
     """Number of pages, read from the file without loading page content (PyMuPDF, then pypdf)."""
     try:
-        import fitz
+        import pymupdf as fitz
         with fitz.open(str(path)) as doc:
             count = len(doc)
     except Exception as e_fitz:
@@ -158,7 +158,7 @@ def extract_pdf_pages(path: Path, first_page: int, last_page: int,
     ingestion passes clean=clean_knowledge_text. A last_page beyond the document stops at its last page."""
     pages: List[Dict[str, Any]] = []
     try:
-        import fitz
+        import pymupdf as fitz
         with fitz.open(str(path)) as doc:
             last = min(last_page, len(doc))
             for page_num in range(first_page, last + 1):

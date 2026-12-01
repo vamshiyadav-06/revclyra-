@@ -1,6 +1,13 @@
 # Implementation map
 
-Last reviewed: 2026-11-16
+Last reviewed: 2026-12-01
+
+Adaptive document discovery (2026-12-01, opt-in; see `docs/DOCUMENT_DISCOVERY.md`):
+- API/router and authenticated ownership/version checks: `backend/app/api/document_discovery.py`; schemas: `schemas/document_discovery.py`.
+- `services/document_discovery.py` uses the existing tiered LLM provider helper for structured extraction and context-specific questions; strict Pydantic schemas plus deterministic evidence, key, option, completion, retry, and duplicate checks guard results. It reads recent user-authored chat turns and extracted attachment text. Unsupported extractions remain unconfirmed assumptions.
+- `services/rfp_generation_service.py` stores a canonical immutable approved snapshot and digest (revision `0023_rfp_generation_state`), plans relevant sections with validated LLM JSON, and calls existing `rag_service.process_query` sequentially for each technical section. It keeps access-group/evidence/grounding/citation behavior, adds bounded correction and quality checks, traceability, sanitized references, progress and per-section regeneration; existing `document_generator.py` owns export.
+- React panel design remains in `frontend/src/components/chat/DocumentQuestionnaire.tsx`; it handles generated inputs, editable final review, generation progress and completed section regeneration. Intent routing and active-session restoration are in `ChatPage.tsx`; API types/client are in `frontend/src/services/api.ts`.
+- Focused backend discovery/generation/document/export tests: 72 passing; frontend: 441 passing; production build passed with a bundle-size warning. Live synthetic telco, utility and subscription provider calls returned validated section plans. Isolated `sap_brim_dev_test` reached Alembic `0023_rfp_generation_state` and approval-snapshot/state persistence passed. Full live section RAG/evidence/export and browser inspection remain unverified because the test DB is intentionally empty. The local `:8000` backend remains stopped; no commit or deployment.
 
 Audit-cleanup continuation (2026-11-27): `api/messages.py` routes both send endpoints through `_send_message`; `services/provider_clients.py` owns provider SDK construction; `greeting_patterns.py` and `sap_technical_patterns.py` own shared vocabularies while callers select context-appropriate sets; `web_search_service.py` calls the unified Tavily adapter; and `evaluation/primary_retry.py` owns the evaluation-only primary retry. Focused offline checks are recorded in `AUDIT_CLEANUP_REPORT.md`; full-suite rerun remains resource-blocked by host memory during Alembic collection.
 

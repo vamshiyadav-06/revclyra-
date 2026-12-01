@@ -1,0 +1,308 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, FileText, Minimize2, X } from 'lucide-react';
+import {
+  apiApproveDocumentDiscovery,
+  apiCancelDocumentDiscovery,
+  apiSubmitDocumentDiscoveryAnswers,
+  type DiscoveryQuestion,
+  type DiscoverySession,
+} from '../../services/api';
+import { discoveryBatchIdentity, normalizeDiscoveryOptions } from './documentDiscovery';
+
+interface Props {
+  session: DiscoverySession;
+  onChange: (session: DiscoverySession | null) => void;
+  onGenerate: (session: DiscoverySession) => void;
+  onRegenerateSection: (session: DiscoverySession, sectionId: string) => void;
+  preview?: boolean;
+}
+
+const answerText = (value: unknown): string => {
+  if (Array.isArray(value)) return value.join(', ');
+  if (value && typeof value === 'object') return Object.values(value as Record<string, unknown>).filter(Boolean).join(' – ');
+  if (value === true) return 'Yes';
+  if (value === false) return 'No';
+  return String(value ?? '');
+};
+
+const selected = (value: unknown, option: string): boolean => Array.isArray(value) && value.includes(option);
+const isOtherOption = (option: string): boolean => /^other\b/i.test(option.trim());
+
+export const DocumentQuestionnaire: React.FC<Props> = ({ session, onChange, onGenerate, onRegenerateSection, preview = false }) => {
+  const [answers, setAnswers] = useState<Record<string, unknown>>({});
+  const [otherDrafts, setOtherDrafts] = useState<Record<string, string>>({});
+  const [active, setActive] = useState(0);
+  const [review, setReview] = useState(false);
+  const [minimized, setMinimized] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [summaryDraft, setSummaryDraft] = useState<Record<string, string>>({});
+
+  // Only a new question batch resets progress. A retry or same-batch session refresh
+  // must not send the user back to the first question.
+  useEffect(() => {
+    setAnswers({});
+    setOtherDrafts({});
+    setActive(0);
+    setReview(false);
+  }, [discoveryBatchIdentity(session.id, session.active_question_batch_id, session.version)]);
+
+  useEffect(() => {
+    setSummaryDraft(Object.fromEntries(Object.entries(session.requirements).map(([key, item]) => [key, answerText(item.value)])));
+  }, [session.id, session.version]);
+
+  const question = session.questions[active];
+  const progress = session.questions.length ? `Question ${active + 1} of ${session.questions.length}` : 'Requirements review';
+  const canAdvance = useMemo(() => {
+    if (!question || !question.required) return true;
+    const value = answers[question.requirement_key];
+    if (question.input_type === 'multi_select') return Array.isArray(value) && value.length > 0;
+    return value !== undefined && value !== null && value !== '' && value !== 'Other';
+  }, [answers, question]);
+
+  const setAnswer = (key: string, value: unknown) => setAnswers((current) => ({ ...current, [key]: value }));
+
+  const advance = () => {
+    if (!canAdvance) return;
+    if (active === session.questions.length - 1) setReview(true);
+    else setActive((current) => current + 1);
+  };
+
+  const chooseSingle = (option: string) => {
+    if (!question) return;
+    setAnswer(question.requirement_key, option);
+    if (option !== 'Other') {
+      if (active === session.questions.length - 1) setReview(true);
+      else setActive((current) => current + 1);
+    }
+  };
+
+  const skipQuestion = () => {
+    if (!question || question.required) return;
+    setAnswer(question.requirement_key, 'Skip');
+    setOtherDrafts((current) => ({ ...current, [question.requirement_key]: '' }));
+    advanceFrom(active);
+  };
+
+  const advanceFrom = (index: number) => {
+    if (index === session.questions.length - 1) setReview(true);
+    else setActive(index + 1);
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    const readyAnswers = { ...answers };
+    for (const item of session.questions) {
+      const key = item.requirement_key;
+      if (readyAnswers[key] === 'Other') readyAnswers[key] = otherDrafts[key]?.trim() || '';
+      if (item.input_type === 'date_range' && readyAnswers[key] && typeof readyAnswers[key] === 'object') {
+        const range = readyAnswers[key] as { start?: string; end?: string };
+        readyAnswers[key] = [range.start, range.end].filter(Boolean).join(' through ');
+      }
+    }
+    try {
+      const updated = preview
+        ? { ...session, status: 'requirements_review', questions: [], answers: { ...session.answers, ...readyAnswers }, version: session.version + 1,
+            requirements: { ...session.requirements, ...Object.fromEntries(Object.entries(readyAnswers).filter(([, value]) => value !== 'Skip').map(([key, value]) => [key, { value, source: 'preview_fixture', confirmation: 'user_confirmed', confidence: 1 }])) },
+            unresolved_critical: session.unresolved_critical.filter((key) => !readyAnswers[key] || readyAnswers[key] === 'Skip'),
+            answer_message_id: 'local-preview-answer', answer_message_content: `RFP Requirements:\n${session.questions.map((item) => `- ${item.title || item.category}: ${readyAnswers[item.requirement_key] === 'Skip' ? 'Skipped' : answerText(readyAnswers[item.requirement_key]) || 'No answer'}`).join('\n')}` }
+        : await apiSubmitDocumentDiscoveryAnswers(session, readyAnswers);
+      onChange(updated);
+      setAnswers({});
+      setOtherDrafts({});
+      setActive(0);
+      setReview(false);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save answers');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approve = async () => {
+    setBusy(true);
+    setError('');
+    try { onChange(preview ? { ...session, status: 'awaiting_approval', approved_at: new Date().toISOString(), version: session.version + 1 } : await apiApproveDocumentDiscovery(session)); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not approve requirements'); }
+    finally { setBusy(false); }
+  };
+
+  const saveSummary = async () => {
+    const edits = Object.fromEntries(Object.entries(summaryDraft).filter(([key, value]) =>
+      value.trim() !== answerText(session.requirements[key]?.value).trim()));
+    if (!Object.keys(edits).length) return;
+    setBusy(true);
+    setError('');
+    try {
+      onChange(preview
+        ? { ...session, status: 'requirements_review', version: session.version + 1,
+            requirements: { ...session.requirements, ...Object.fromEntries(Object.entries(edits).map(([key, value]) => [key, { value, source: 'preview_fixture', confirmation: 'user_confirmed', confidence: 1 }])) },
+            answers: { ...session.answers, ...edits }, unresolved_critical: session.unresolved_critical.filter((key) => edits[key] === undefined || !edits[key].trim()) }
+        : await apiSubmitDocumentDiscoveryAnswers(session, edits));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save requirement edits');
+    } finally { setBusy(false); }
+  };
+
+  const close = async () => {
+    if (session.status === 'generating') return;
+    if (session.status === 'completed') { onChange(null); return; }
+    const hasDraft = Object.values(answers).some((value) => value !== undefined && value !== '');
+    if (hasDraft && !window.confirm('Close discovery and discard answers that have not been submitted?')) return;
+    setBusy(true);
+    setError('');
+    try { onChange(preview ? { ...session, status: 'cancelled', version: session.version + 1 } : await apiCancelDocumentDiscovery(session)); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not close discovery'); }
+    finally { setBusy(false); }
+  };
+
+  const renderAnswer = (item: DiscoveryQuestion) => {
+    const key = item.requirement_key;
+    const value = answers[key];
+    const rowClass = 'flex min-h-10 w-full items-center gap-2.5 rounded-lg border border-[#ADCAB8] px-3 py-2 text-left text-[13px] leading-5 text-[#133A3C] transition-colors duration-150 hover:bg-[#ADCAB8]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C] motion-reduce:transition-none';
+    const activeRow = 'border-[#133A3C] bg-[#ADCAB8]/35';
+
+    if (item.input_type === 'single_select' || item.input_type === 'boolean') {
+      const options = item.options?.length ? normalizeDiscoveryOptions(item.options) : ['Yes', 'No'];
+      return <div className="mt-4 space-y-2" role="radiogroup" aria-label={item.text}>
+        {options.map((option) => {
+          const isOther = isOtherOption(option);
+          const checked = value === option || (isOther && value === 'Other');
+          return <div key={option}>
+            <button type="button" role="radio" aria-checked={checked} onClick={() => chooseSingle(isOther ? 'Other' : option)} className={`${rowClass} ${checked ? activeRow : 'bg-transparent'}`}>
+              <span aria-hidden="true" className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border ${checked ? 'border-[#133A3C]' : 'border-[#7B9D89]'}`}>{checked && <span className="h-2 w-2 rounded-full bg-[#133A3C]" />}</span>
+              <span>{isOther ? 'Other (Specify)' : option}</span>
+            </button>
+            {isOther && checked && <input autoFocus value={otherDrafts[key] ?? ''} onChange={(event) => setOtherDrafts((current) => ({ ...current, [key]: event.target.value }))} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); advance(); } }} placeholder="Type your answer" aria-label={`Specify ${item.title || item.category}`} className="mt-2 min-h-10 w-full rounded-lg border border-[#ADCAB8] bg-white px-3 text-sm text-[#133A3C] outline-none focus:border-[#133A3C] focus:ring-2 focus:ring-[#133A3C]/20" />}
+          </div>;
+        })}
+      </div>;
+    }
+
+    if (item.input_type === 'multi_select') {
+      return <div className="mt-4 space-y-2">
+        {normalizeDiscoveryOptions(item.options ?? []).map((option) => {
+          const checked = selected(value, option);
+          const isOther = isOtherOption(option);
+          return <div key={option}>
+            <label className={`${rowClass} cursor-pointer ${checked ? activeRow : 'bg-transparent'}`}>
+              <input type="checkbox" checked={checked} onChange={() => {
+                const previous = Array.isArray(value) ? value as string[] : [];
+                setAnswer(key, checked ? previous.filter((entry) => entry !== option) : [...previous, option]);
+              }} className="h-4 w-4 shrink-0 accent-[#133A3C]" />
+              <span>{isOther ? 'Other (Specify)' : option}</span>
+            </label>
+            {isOther && checked && <input value={otherDrafts[key] ?? ''} onChange={(event) => setOtherDrafts((current) => ({ ...current, [key]: event.target.value }))} placeholder="Type your answer" aria-label={`Specify ${item.title || item.category}`} className="mt-2 min-h-10 w-full rounded-lg border border-[#ADCAB8] bg-white px-3 text-sm text-[#133A3C] outline-none focus:border-[#133A3C] focus:ring-2 focus:ring-[#133A3C]/20" />}
+          </div>;
+        })}
+      </div>;
+    }
+
+    if (item.input_type === 'date_range') {
+      const range = value && typeof value === 'object' ? value as { start?: string; end?: string } : {};
+      return <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="text-xs text-[#456462]">Start date<input type="date" value={range.start ?? ''} onChange={(event) => setAnswer(key, { ...range, start: event.target.value })} className="mt-1 min-h-10 w-full rounded-lg border border-[#ADCAB8] bg-white px-3 text-sm text-[#133A3C]" /></label><label className="text-xs text-[#456462]">End date<input type="date" value={range.end ?? ''} onChange={(event) => setAnswer(key, { ...range, end: event.target.value })} className="mt-1 min-h-10 w-full rounded-lg border border-[#ADCAB8] bg-white px-3 text-sm text-[#133A3C]" /></label></div>;
+    }
+
+    const inputType = item.input_type === 'date' || item.input_type === 'number' ? item.input_type : 'text';
+    const label = item.title || item.category || 'Your answer';
+    if (item.input_type === 'long_text') return <textarea value={String(value ?? '')} onChange={(event) => setAnswer(key, event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); advance(); } }} rows={3} aria-label={label} placeholder={item.description || 'Type your answer…'} className="mt-4 min-h-20 w-full resize-y rounded-lg border border-[#ADCAB8] bg-white px-3 py-2.5 text-sm leading-5 text-[#133A3C] outline-none placeholder:text-[#718581] focus:border-[#133A3C] focus:ring-2 focus:ring-[#133A3C]/20" />;
+    return <input type={inputType} value={String(value ?? '')} onChange={(event) => setAnswer(key, inputType === 'number' && event.target.value ? Number(event.target.value) : event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); advance(); } }} aria-label={label} placeholder={item.description || 'Type your answer…'} className="mt-4 min-h-10 w-full rounded-lg border border-[#ADCAB8] bg-white px-3 text-sm text-[#133A3C] outline-none placeholder:text-[#718581] focus:border-[#133A3C] focus:ring-2 focus:ring-[#133A3C]/20" />;
+  };
+
+  if (minimized) return <div className="mx-auto mb-3 flex w-[calc(100%-1.5rem)] max-w-[840px] items-center gap-3 rounded-xl border border-[#ADCAB8] bg-[#F8F2E9] px-3 py-2 text-[#133A3C] shadow-sm" aria-label="Minimized RFP requirements discovery">
+    <FileText size={17} strokeWidth={1.7} aria-hidden="true" />
+    <span className="min-w-0 flex-1 truncate text-xs font-semibold">RFP Requirements Discovery <span className="font-normal text-[#456462]">· {progress}</span></span>
+    <button type="button" onClick={() => setMinimized(false)} aria-label="Restore questionnaire" title="Restore questionnaire" className="rounded-md p-1.5 hover:bg-[#ADCAB8]/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C]"><ChevronDown size={16} className="rotate-180" /></button>
+     <button type="button" onClick={close} disabled={busy || session.status === 'generating'} aria-label="Close questionnaire" title="Close questionnaire" className="rounded-md p-1.5 hover:bg-[#ADCAB8]/35 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C]"><X size={16} /></button>
+  </div>;
+
+  return <div className="pointer-events-none mx-auto mb-3 flex w-full justify-center px-3" data-testid="discovery-popup-wrap">
+    <section className="pointer-events-auto flex max-h-[min(68vh,560px)] w-full max-w-[840px] flex-col overflow-hidden rounded-[18px] border border-[#ADCAB8] bg-[#F8F2E9] text-[#133A3C] shadow-[0_8px_28px_rgba(19,58,60,0.12)]" aria-label="RFP Requirements Discovery">
+      <header className="flex shrink-0 items-center gap-3 bg-[#133A3C] px-4 py-3 text-[#F8F2E9] sm:px-5">
+        <FileText size={18} strokeWidth={1.7} aria-hidden="true" className="shrink-0" />
+        <div className="min-w-0 flex-1">
+          <h2 className="m-0 text-sm font-semibold leading-5">RFP Requirements Discovery</h2>
+          <p className="m-0 truncate text-xs text-[#F8F2E9]/75">A few details will help shape your proposal.</p>
+        </div>
+        <span className="hidden whitespace-nowrap text-xs text-[#F8F2E9]/85 sm:inline" aria-live="polite">{progress}</span>
+        <button type="button" onClick={() => setMinimized(true)} aria-label="Minimize questionnaire" title="Minimize" className="rounded-md p-1.5 text-[#F8F2E9] hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F8F2E9]"><Minimize2 size={16} strokeWidth={1.7} /></button>
+        <button type="button" onClick={close} disabled={busy || session.status === 'generating'} aria-label="Close questionnaire" title="Close" className="rounded-md p-1.5 text-[#F8F2E9] hover:bg-white/10 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F8F2E9]"><X size={17} strokeWidth={1.7} /></button>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5" aria-live="polite">
+        {session.status === 'awaiting_approval' ? <div>
+          <h3 className="m-0 text-base font-semibold">Requirements approved</h3>
+          <p className="mb-0 mt-1 text-sm text-[#456462]">Your approved details are ready. Generate the RFP in this chat.</p>
+          {preview ? <p className="mb-0 mt-3 text-xs text-[#456462]">Development preview only · generation is disabled.</p> : <button type="button" disabled={busy} onClick={() => onGenerate(session)} className="mt-4 min-h-10 rounded-lg bg-[#ED704F] px-4 text-sm font-semibold text-white hover:bg-[#d85e40] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C] focus-visible:ring-offset-2">Generate RFP with Scholar</button>}
+        </div> : session.status === 'generating' ? <div>
+          <h3 className="m-0 text-base font-semibold">Generating your RFP</h3>
+          <p role="status" aria-live="polite" className="mb-0 mt-2 text-sm text-[#456462]">{session.generation_progress?.message || 'Preparing the section plan and retrieving SAP evidence…'}</p>
+          {session.generation_progress?.total ? <p className="mb-0 mt-2 text-xs text-[#718581]">{session.generation_progress.completed ?? 0} of {session.generation_progress.total} sections complete</p> : null}
+        </div> : session.status === 'generation_failed' ? <div>
+          <h3 className="m-0 text-base font-semibold">Generation paused</h3>
+          <p className="mb-0 mt-2 text-sm text-[#456462]">{session.generation_progress?.message || 'The approved requirements are saved. Retry generation when ready.'}</p>
+          <button type="button" onClick={() => onGenerate(session)} disabled={busy} className="mt-4 min-h-10 rounded-lg bg-[#ED704F] px-4 text-sm font-semibold text-white hover:bg-[#d85e40] disabled:opacity-50">Retry generation</button>
+        </div> : session.status === 'completed' ? <div>
+          <h3 className="m-0 text-base font-semibold">RFP generated</h3>
+          <p className="mb-0 mt-1 text-sm text-[#456462]">The document and traceability matrix are in the chat response. You can regenerate a single section below.</p>
+          <ul className="mt-3 max-h-48 space-y-2 overflow-auto rounded-lg border border-[#ADCAB8] bg-white/70 p-3 text-sm">
+            {session.generation_sections.map((section) => <li key={section.id} className="flex items-center gap-2">
+              <span className="min-w-0 flex-1">{section.title}</span>
+              <button type="button" disabled={busy || preview} onClick={() => onRegenerateSection(session, section.id)} className="shrink-0 rounded-md border border-[#133A3C]/35 px-2.5 py-1 text-xs font-medium hover:bg-[#ADCAB8]/20 disabled:opacity-50">Regenerate</button>
+            </li>)}
+          </ul>
+          <p className="mb-0 mt-3 text-xs text-[#456462]">Quality: {String(session.quality_report?.technical_evidence?.status || 'reviewed')}; requirement coverage: {String(session.quality_report?.requirement_coverage?.status || 'reviewed')}.</p>
+        </div> : session.questions.length === 0 ? <div>
+          <h3 className="m-0 text-base font-semibold">Review your requirements</h3>
+          <p className="mb-0 mt-1 text-xs text-[#456462]">Edit any detail before approval. These values will be checked again.</p>
+          <ul className="mt-3 max-h-56 space-y-2 overflow-auto rounded-lg border border-[#ADCAB8] bg-white/70 p-3 text-sm">
+            {Object.entries(session.requirements).map(([key, item]) => <li key={key} className="grid gap-1 sm:grid-cols-[minmax(150px,0.8fr)_minmax(180px,1.2fr)] sm:items-center">
+              <label htmlFor={`req-${key}`} className="font-semibold">{key.replaceAll('_', ' ')} <span className="block text-xs font-normal text-[#718581]">{item.confirmation.replaceAll('_', ' ')}</span></label>
+              <input id={`req-${key}`} value={summaryDraft[key] ?? ''} onChange={(event) => setSummaryDraft((current) => ({ ...current, [key]: event.target.value }))} className="min-h-9 w-full rounded-md border border-[#ADCAB8] bg-white px-2.5 text-sm text-[#133A3C] outline-none focus:border-[#133A3C] focus:ring-2 focus:ring-[#133A3C]/20" />
+            </li>)}
+          </ul>
+          {session.assumptions.length > 0 && <p className="mb-0 mt-2 text-xs text-[#456462]">Unconfirmed assumptions for review: {session.assumptions.join(' · ')}</p>}
+          {session.ambiguities.map((item, index) => <p key={`ambiguity-${index}`} className="mb-0 mt-2 text-xs text-[#9b402b]">Needs clarification: {item.explanation}</p>)}
+          {session.conflicts.map((item, index) => <p key={`conflict-${index}`} className="mb-0 mt-2 text-xs text-[#9b402b]">Conflicting details: {item.description}</p>)}
+          {session.unresolved_critical.length > 0 && <p className="mb-0 mt-3 text-xs text-[#9b402b]">Still needed: {session.unresolved_critical.join(', ')}</p>}
+          {error && <p role="alert" className="mb-0 mt-3 text-sm text-[#9b402b]">{error}</p>}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" onClick={saveSummary} disabled={busy || !Object.entries(summaryDraft).some(([key, value]) => value.trim() !== answerText(session.requirements[key]?.value).trim())} className="min-h-10 rounded-lg border border-[#133A3C]/35 px-4 text-sm font-semibold text-[#133A3C] hover:bg-[#ADCAB8]/20 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C]">{busy ? 'Saving…' : 'Save edits and recheck'}</button>
+            <button type="button" onClick={approve} disabled={busy || session.unresolved_critical.length > 0 || session.conflicts.length > 0 || session.ambiguities.some((item) => session.unresolved_critical.includes(item.requirement_key))} className="min-h-10 rounded-lg bg-[#ED704F] px-4 text-sm font-semibold text-white hover:bg-[#d85e40] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C] focus-visible:ring-offset-2">{busy ? 'Approving…' : 'Approve requirements'}</button>
+          </div>
+        </div> : review ? <div>
+          <h3 className="m-0 text-base font-semibold">Review your answers</h3>
+          <p className="mb-0 mt-1 text-xs text-[#456462]">You can go back to adjust any answer before submitting.</p>
+          <ul className="mt-3 space-y-2 text-sm">{session.questions.map((item) => {
+            const value = answers[item.requirement_key];
+            const includesOther = Array.isArray(value) && value.includes('Other');
+            const display = value === 'Other' ? (otherDrafts[item.requirement_key] || 'Other (not specified)')
+              : includesOther ? [...(value as string[]).filter((option) => option !== 'Other'), otherDrafts[item.requirement_key] || 'Other (not specified)'].join(', ')
+                : value === 'Skip' ? 'Skipped' : answerText(value) || 'No answer';
+            return <li key={item.id} className="rounded-lg border border-[#ADCAB8] bg-white/70 px-3 py-2"><span className="font-semibold">{item.title || item.category}:</span> {display}</li>;
+          })}</ul>
+          {error && <p role="alert" className="mb-0 mt-3 text-sm text-[#9b402b]">{error}</p>}
+          <footer className="mt-4 flex items-center justify-between gap-3 border-t border-[#ADCAB8] pt-3">
+            <button type="button" onClick={() => { setReview(false); setActive(Math.max(0, session.questions.length - 1)); }} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[#133A3C]/35 px-3 text-sm hover:bg-[#ADCAB8]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C]"><ChevronLeft size={15} /> Back</button>
+            <button type="button" onClick={submit} disabled={busy || !Object.keys(answers).length} className="min-h-9 rounded-lg bg-[#ED704F] px-4 text-sm font-semibold text-white hover:bg-[#d85e40] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C] focus-visible:ring-offset-2">{busy ? 'Submitting…' : 'Submit Answers'}</button>
+          </footer>
+        </div> : question ? <div key={question.id} className="animate-in fade-in duration-150 motion-reduce:animate-none">
+          <div className="mb-3 flex items-center justify-between gap-3 sm:hidden"><span className="text-xs font-medium text-[#456462]">{progress}</span><span className="text-xs text-[#456462]">{question.required ? 'Required' : 'Optional'}</span></div>
+          <h3 className="m-0 text-[15px] font-semibold leading-6">{question.text}</h3>
+          {question.description && <p className="mb-0 mt-1 text-sm leading-5 text-[#456462]">{question.description}</p>}
+          {renderAnswer(question)}
+          {error && <p role="alert" className="mb-0 mt-3 text-sm text-[#9b402b]">{error}</p>}
+          <footer className="mt-4 flex items-center justify-between gap-2 border-t border-[#ADCAB8] pt-3">
+            <button type="button" onClick={() => active > 0 ? setActive(active - 1) : setMinimized(true)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-[#133A3C]/35 bg-transparent px-3 text-sm text-[#133A3C] hover:bg-[#ADCAB8]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C]">{active > 0 ? <><ChevronLeft size={15} /> Previous</> : <><Minimize2 size={14} /> Later</>}</button>
+            <div className="flex items-center gap-2">
+              {!question.required && <button type="button" onClick={skipQuestion} className="min-h-9 rounded-lg px-3 text-sm text-[#456462] hover:bg-[#ADCAB8]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C]">Skip</button>}
+              {active < session.questions.length - 1 ? <button type="button" onClick={advance} disabled={!canAdvance} className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-[#ED704F] px-4 text-sm font-semibold text-white hover:bg-[#d85e40] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C] focus-visible:ring-offset-2">Next <ChevronRight size={15} /></button>
+                : <button type="button" onClick={() => setReview(true)} disabled={!canAdvance} className="min-h-9 rounded-lg bg-[#ED704F] px-4 text-sm font-semibold text-white hover:bg-[#d85e40] disabled:cursor-not-allowed disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#133A3C] focus-visible:ring-offset-2">Review Answers</button>}
+            </div>
+          </footer>
+        </div> : null}
+      </div>
+    </section>
+  </div>;
+};
