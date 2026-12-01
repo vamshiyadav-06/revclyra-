@@ -3,7 +3,7 @@ import { ArrowLeft, ShieldCheck, Mail, Lock, AlertCircle } from 'lucide-react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { PageMeta } from '../../components/ui/PageMeta';
 import { useAuth } from '../../context/AuthContext';
-import iconOnly from '../../assets/clyptusap-icon.png';
+import { BrandMark } from '../../components/navbar/BrandLogo';
 import { ApiError } from '../../services/api';
 import { RevealButton } from '../../components/ui/PasswordReveal';
 import { useSignInForm } from '../../components/auth/useSignInForm';
@@ -50,7 +50,7 @@ export const AdminLoginPage: React.FC = () => {
     <>
       <PageMeta
         title="Super Admin Security Gateway"
-        description="Restricted enterprise management gateway for Clyptus.AI SAP knowledge base and document pipelines."
+        description="Restricted enterprise management gateway for RevClyra SAP knowledge base and document pipelines."
       />
 
       <div className="min-h-screen bg-white dark:bg-[#06070b] text-slate-900 dark:text-zinc-100 flex flex-col justify-between relative overflow-hidden font-sans">
@@ -79,16 +79,7 @@ export const AdminLoginPage: React.FC = () => {
           <div className="w-full max-w-md bg-white/90 dark:bg-[#0c0e14]/90 backdrop-blur-xl border border-slate-200 dark:border-zinc-800 hover:border-slate-200/80 dark:hover:border-zinc-700/80 transition-all rounded-3xl p-8 sm:p-10 shadow-2xl shadow-slate-200/60 dark:shadow-black/80">
             {/* Header / Avatar */}
             <div className="text-center space-y-3 mb-8">
-              <div className="relative inline-block">
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-amber-600 via-orange-500 to-amber-400 p-0.5 shadow-xl shadow-amber-500/20 mx-auto">
-                  <div className="w-full h-full bg-white dark:bg-[#0d0f17] rounded-2xl flex items-center justify-center p-2.5">
-                    <img src={iconOnly} alt="Clyptus.AI" className="w-full h-full object-contain" />
-                  </div>
-                </div>
-                <div className="absolute -bottom-1 -right-1 p-1 rounded-full bg-amber-500 text-slate-950 shadow-md">
-                  <ShieldCheck size={14} strokeWidth={2.5} />
-                </div>
-              </div>
+              <BrandMark className="mx-auto size-16" />
 
               <div>
                 <span className="text-[11px] font-mono font-bold tracking-widest text-amber-700 dark:text-amber-400 uppercase">
@@ -207,7 +198,7 @@ export const AdminLoginPage: React.FC = () => {
 
         {/* Footer */}
         <footer className="relative z-10 w-full max-w-6xl mx-auto px-6 py-6 text-center text-[11px] text-slate-500 dark:text-zinc-500">
-          Clyptus.AI Enterprise Security · High-Security Administrator Environment
+          RevClyra Enterprise Security · High-Security Administrator Environment
         </footer>
       </div>
     </>

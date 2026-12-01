@@ -61,8 +61,9 @@ describe('Super Admin layout', () => {
     expect(html).not.toContain('admin-knowledge-options');
   });
 
-  it('uses the original Clyptus logo', () => {
-    expect(tags(html, 'img').some((img) => attr(img, 'src')?.includes('clyptusap-logo'))).toBe(true);
+  it('uses the static RC logo and RevClyra wordmark', () => {
+    expect(tags(html, 'img').some((img) => attr(img, 'src')?.includes('signature-rc.svg'))).toBe(true);
+    expect(html).toContain('>RevClyra</span>');
   });
 
   it('keeps the sign-in switch and notifications in the header', () => {
@@ -106,7 +107,7 @@ describe('Super Admin layout', () => {
     }
     expect(settingsHtml).toContain('class="adm-shell');
     expect(settingsHtml).toMatch(/<h1>Settings<\/h1>/);
-    for (const section of ['Account', 'Appearance', 'Sign out']) expect(settingsHtml).toContain(`<h2>${section}</h2>`);
+    for (const section of ['Account', 'Appearance', 'Sign out', 'Delete account']) expect(settingsHtml).toMatch(new RegExp(`<h2[^>]*>${section}</h2>`));
     expect(currentLinks(settingsHtml)).toEqual([]);
   });
 

@@ -62,7 +62,7 @@ export function AdminSidebar({ compact, onToggleCompact, mobileOpen, onClose }: 
     <aside id="adm-sidebar" className={`adm-sidebar${mobileOpen ? ' is-open' : ''}`} aria-label="Super Admin">
       <AdminBrand
         home={ADMIN_HOME.to}
-        homeLabel="Clyptus Super Admin home"
+        homeLabel="RevClyra Super Admin home"
         compact={compact}
         onToggleCompact={onToggleCompact}
         onClose={onClose}

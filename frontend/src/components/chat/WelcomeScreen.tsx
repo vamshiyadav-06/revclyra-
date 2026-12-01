@@ -1,7 +1,8 @@
 import React from 'react';
 import { ArrowRight, ShieldAlert } from 'lucide-react';
 import { motion } from 'framer-motion';
-import iconOnly from '../../assets/clyptusap-icon.png';
+import { BrandMark } from '../navbar/BrandLogo';
+import { BRAND_NAME } from '../../brand';
 import type { ChatMode } from '../../types';
 import { MODES, SUGGESTIONS } from './welcomeContent';
 import { ModeToggle } from './ModeToggle';
@@ -15,20 +16,13 @@ interface WelcomeScreenProps {
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onSelectPrompt, mode, onModeChange }) => {
   return (
     <div className="chat-welcome mx-auto w-full max-w-2xl px-4 py-6 text-center">
-      <motion.div
-        className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 bg-white p-2 shadow-sm dark:border-slate-800 dark:bg-slate-950"
-        initial={{ opacity: 0, y: 4 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25 }}
-      >
-        <img src={iconOnly} alt="" className="h-full w-full object-contain" />
-      </motion.div>
+      <BrandMark className="mx-auto mb-3 size-11" />
 
       <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
         SAP BRIM knowledge assistant
       </p>
       <h1 className="pt-1.5 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
-        Welcome to Clyptus AI
+        Welcome to {BRAND_NAME}
       </h1>
       <p className="mx-auto max-w-md pt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
         Ask about SAP and SAP BRIM: configuration, transactions, processes and troubleshooting.

@@ -126,7 +126,7 @@ export const SharePromptModal: React.FC<SharePromptModalProps> = ({
     if (shareUrl) window.open(buildUrl(shareUrl), '_blank', 'noopener,noreferrer');
   };
 
-  const title = isAnswer ? 'SAP answer on Clyptus.AI' : 'SAP question on Clyptus.AI';
+  const title = isAnswer ? 'SAP answer on RevClyra' : 'SAP question on RevClyra';
   const noun = isAnswer ? 'response' : 'prompt';
   const targets = [
     { label: 'X', icon: <XLogo />, href: (u: string) => `https://x.com/intent/tweet?url=${encodeURIComponent(u)}&text=${encodeURIComponent(title)}` },

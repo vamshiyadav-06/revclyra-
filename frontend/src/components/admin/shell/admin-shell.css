@@ -35,12 +35,7 @@
 /* ---------- Sidebar (mirrors .app-sidebar) ---------- */
 .adm-sidebar{position:fixed;inset:0 auto 0 0;z-index:50;width:var(--adm-sidebar-w);display:flex;flex-direction:column;padding:12px 10px 10px;background:var(--adm-sidebar-bg);color:var(--adm-sidebar-text);border-right:1px solid var(--adm-sidebar-line);transition:width .2s ease}
 .adm-brand{flex:none;height:46px;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 4px;margin-bottom:8px}
-.adm-brand-link{display:inline-flex;align-items:center;min-width:0;border-radius:8px}
-.adm-brand-full{height:40px;width:auto;max-width:150px;object-fit:contain}
-.adm-brand-dark{display:none}
-.dark .adm-brand-light{display:none}
-.dark .adm-brand-dark{display:block}
-.adm-brand-icon{display:none;height:30px;width:30px;object-fit:contain}
+.adm-brand-link{display:inline-flex;align-items:center;min-width:0;gap:10px;border-radius:8px}
 /* Close button only exists in the mobile drawer (specific enough to beat .adm-icon-btn's display). */
 .adm-icon-btn.adm-sidebar-close{display:none}
 
@@ -78,8 +73,7 @@
   .adm-shell.is-compact{--adm-sidebar-w:64px}
   .is-compact .adm-sidebar{padding:12px 8px 10px}
   .is-compact .adm-brand{flex-direction:column;justify-content:flex-start;height:auto;gap:8px;padding:0}
-  .is-compact .adm-brand-full{display:none!important}
-  .is-compact .adm-brand-icon{display:block}
+  .is-compact .adm-brand-wordmark{display:none}
   .is-compact .adm-nav{overflow:visible;padding:0}
   .is-compact .adm-nav-link{justify-content:center;padding:8px 0}
   .is-compact .adm-nav-label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

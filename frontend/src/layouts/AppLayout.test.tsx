@@ -65,11 +65,17 @@ describe('AppLayout sidebar navigation', () => {
     expect(renderLayout({ id: 'one', email: 'one@x.com', name: 'One' })).toContain('<details class="sidebar-chats">');
   });
 
-  it('shows a medium sidebar logo in both themes and keeps the collapse control', () => {
+  it('shows the transparent static RC and RevClyra wordmark together and keeps the collapse control', () => {
     const html = renderLayout({ id: 'i', email: 'i@x.com', name: 'I' });
     const header = html.slice(html.indexOf('sidebar-top-header'), html.indexOf('sidebar-history-area'));
-    expect(header.match(/<img class="h-10 w-auto object-contain/g)).toHaveLength(2);
+    expect(header).toMatch(/<a[^>]*aria-label="RevClyra home"[^>]*href="\/app"[^>]*><img src="[^"]*signature-rc\.svg[^"]*" alt="" class="size-8 shrink-0 object-contain"\/><span[^>]*product-brand-wordmark[^>]*>RevClyra<\/span><\/a>/);
+    expect(header).not.toMatch(/clyptusap-logo|signature-rc-loader/);
     expect(header).toContain('aria-label="Collapse sidebar"');
+  });
+
+  it('uses the same sidebar brand and keeps the organisation launch route in chat workspaces', () => {
+    const html = renderLayout({ id: 'm', email: 'm@x.com', name: 'M', account_type: 'organisation', org_role: 'member' }, '/app/chat/c1');
+    expect(html).toMatch(/aria-label="RevClyra home"[^>]*href="\/app\/organisation"/);
   });
 
   it('shows no initial-letter avatar in the top bar (the profile card in the sidebar keeps it)', () => {

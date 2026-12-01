@@ -7,7 +7,7 @@ vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: null }) })
 
 const { ChatMessage } = await import('./ChatMessage');
 
-const DISCLAIMER = 'Clyptus.AI can make mistakes.';
+const DISCLAIMER = 'RevClyra can make mistakes.';
 
 const answer = (overrides: Partial<Message> = {}): Message => ({
   id: '7f1c2a9e-0000-4000-8000-000000000002',

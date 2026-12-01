@@ -53,7 +53,7 @@ export const OrgChangePasswordPage: React.FC = () => {
 
   return (
     <>
-      <PageMeta title="Change Password" description="Set a new password for your Clyptus.AI account." />
+      <PageMeta title="Change Password" description="Set a new password for your RevClyra account." />
       <OrgAuthLayout
         backTo={forced ? undefined : postSignInPath({ ...user, must_change_password: false })}
         backLabel={forced ? undefined : 'Back to workspace'}

@@ -66,7 +66,7 @@ describe('TokenSavingsCard', () => {
     const html = renderToStaticMarkup(
       <TokenSavingsCard state={{ status: 'ready', summary: { answers: 31, used: 29_500, baseline: 77_700, saved: 48_200 } }} />,
     );
-    expect(html).toContain('<h2>Token savings</h2>');
+    expect(html).toMatch(/<h2[^>]*>Token savings<\/h2>/);
     expect(html).toContain('~48,200 tokens saved');
     expect(html).toContain('62% fewer tokens');
   });

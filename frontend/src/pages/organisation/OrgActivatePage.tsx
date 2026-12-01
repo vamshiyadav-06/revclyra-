@@ -54,7 +54,7 @@ export const OrgActivatePage: React.FC = () => {
 
   return (
     <>
-      <PageMeta title="Activate Organisation" description="Activate your Clyptus.AI organisation workspace with your activation code." />
+      <PageMeta title="Activate Organisation" description="Activate your RevClyra organisation workspace with your activation code." />
       <OrgAuthLayout
         quote="“Activation codes are single-use and time-limited, so only the administrator you nominated can set up your workspace.”"
         caption="Issued by Clyptus · Verified on our servers"

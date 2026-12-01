@@ -121,7 +121,7 @@ export const OrganisationPortalPage: React.FC = () => {
                 </h2>
               </div>
               <p>
-                Organisations are created only by a <strong>Clyptus Super Admin</strong>. Your administrator activates
+                Organisations are created only by a <strong>RevClyra Super Admin</strong>. Your administrator activates
                 the workspace with a <strong>single-use, time-limited code</strong>.
               </p>
             </div>
@@ -264,7 +264,7 @@ export const OrganisationPortalPage: React.FC = () => {
                 <ArrowUpRight size={17} aria-hidden="true" />
               </Link>
               <p className="org-entry-note">
-                Using Clyptus.AI on your own? <Link to="/login">Sign in with an individual account</Link>.
+                Using RevClyra on your own? <Link to="/login">Sign in with an individual account</Link>.
               </p>
             </div>
             <div className="org-request-card">

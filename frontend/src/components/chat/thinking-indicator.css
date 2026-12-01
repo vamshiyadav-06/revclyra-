@@ -1,0 +1,41 @@
+.thinking-label {
+  display: inline-grid;
+  flex-shrink: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.thinking-label > span {
+  grid-area: 1 / 1;
+  justify-self: start;
+}
+
+.thinking-label-step {
+  animation: thinking-label-pass 7600ms ease-in-out infinite both;
+}
+
+.thinking-label-reduced {
+  display: none;
+}
+
+.thinking-label-final {
+  animation: thinking-label-in 650ms ease-in-out both;
+}
+
+@keyframes thinking-label-pass {
+  /* Each staggered label gets 650ms to reveal, 800ms to hold and 450ms to fade. */
+  0% { clip-path: inset(0 100% 0 0); opacity: 0; }
+  8.5526%, 19.0789% { clip-path: inset(0); opacity: 1; }
+  25%, 100% { clip-path: inset(0); opacity: 0; }
+}
+
+@keyframes thinking-label-in {
+  from { clip-path: inset(0 100% 0 0); opacity: 0; }
+  to { clip-path: inset(0); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-label-step { display: none; }
+  .thinking-label-reduced { display: block; }
+  .thinking-label-final, .thinking-dots > span { animation: none; }
+}

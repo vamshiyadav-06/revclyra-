@@ -24,7 +24,8 @@ import {
 } from 'lucide-react';
 
 
-import { BrandLogo } from '../components/navbar/BrandLogo';
+import { BrandLogo, BrandMark } from '../components/navbar/BrandLogo';
+import { BRAND_NAME } from '../brand';
 import { ProjectModal } from '../components/projects/ProjectModal';
 import { useAuth } from '../context/AuthContext';
 import { useAppearance } from '../hooks/useAppearance';
@@ -377,6 +378,9 @@ const AccountWorkspace: React.FC = () => {
   };
 
   const userInitial = user?.name ? user.name.charAt(0).toUpperCase() : 'C';
+  const compactBrand = (isMobile ? !sidebarOpen : desktopCollapsed)
+    ? <BrandMark />
+    : null;
 
   return (
     <div className={`app-shell ${desktopCollapsed ? 'desktop-collapsed' : ''}`}>
@@ -393,8 +397,7 @@ const AccountWorkspace: React.FC = () => {
       <aside className={`app-sidebar ${sidebarOpen ? 'app-sidebar-open' : ''}`} aria-label="Workspace sidebar">
         {/* Top Header Row with Logo & Collapse Toggle */}
         <div className="sidebar-top-header">
-          {/* Signed in: the logo stays in the app (never the landing or organisation pages). */}
-          <BrandLogo size="lg" to={postSignInPath(user)} />
+          <BrandLogo to={postSignInPath(user)} />
           <div className="flex items-center gap-1 ml-auto">
             {isMobile ? (
               <button
@@ -703,11 +706,12 @@ const AccountWorkspace: React.FC = () => {
                   <PanelLeft size={18} strokeWidth={2.2} />
                 </button>
               )}
+              {compactBrand}
 
               {/* Seamless Model / Assistant Title (ChatGPT style, no frozen bar) */}
               <div className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition cursor-default select-none">
                 <span className="text-sm font-bold text-slate-900 dark:text-white tracking-tight">
-                  SAP BRIM Assistant
+                  {BRAND_NAME}
                 </span>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/10 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/25 uppercase tracking-wide">
                   Enterprise AI
@@ -740,6 +744,7 @@ const AccountWorkspace: React.FC = () => {
               >
                 <PanelLeft size={19} strokeWidth={2.2} />
               </button>
+              {compactBrand}
               <div className="app-breadcrumb">
                 <strong className="font-bold text-sm text-slate-900 dark:text-white">
                   {location.pathname === ORG_HUB_PATH

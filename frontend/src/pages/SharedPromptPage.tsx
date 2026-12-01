@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { apiGetSharedPrompt } from '../services/api';
-import iconOnly from '../assets/clyptusap-icon.png';
+import { BrandLogo } from '../components/navbar/BrandLogo';
 
 /** Public view of a prompt (or answer) someone shared; offers to ask it in the app. */
 export const SharedPromptPage: React.FC = () => {
@@ -27,12 +27,7 @@ export const SharedPromptPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#fbfbf9] dark:bg-black text-slate-800 dark:text-slate-100 flex flex-col">
       <header className="px-4 sm:px-8 py-4 border-b border-slate-200 dark:border-[#14141e]">
-        <Link to="/" className="inline-flex items-center gap-2 font-semibold">
-          <span className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-600 via-orange-500 to-orange-400 p-1 flex items-center justify-center">
-            <img src={iconOnly} alt="" className="w-full h-full object-contain" />
-          </span>
-          Clyptus.AI
-        </Link>
+        <BrandLogo />
       </header>
 
       <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-10">
@@ -69,7 +64,7 @@ export const SharedPromptPage: React.FC = () => {
                 onClick={() => navigate('/app', { state: { prefillPrompt: prompt } })}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold shadow-md shadow-orange-500/20 transition cursor-pointer"
               >
-                Ask Clyptus.AI this question
+                Ask RevClyra this question
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

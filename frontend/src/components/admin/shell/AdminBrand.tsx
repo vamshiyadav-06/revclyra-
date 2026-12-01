@@ -1,12 +1,10 @@
 import type { RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
-import logoDarkText from '../../../assets/clyptusap-logo-darktext.png';
-import logoWhiteText from '../../../assets/clyptusap-logo.png';
-import iconOnly from '../../../assets/clyptusap-icon.png';
+import { BrandMark, BrandWordmark } from '../../navbar/BrandLogo';
 
 interface AdminBrandProps {
-  /** Where the logo leads, and its accessible name ("Clyptus Super Admin home"). */
+  /** Where the logo leads, and its accessible name ("RevClyra Super Admin home"). */
   home: string;
   homeLabel: string;
   compact: boolean;
@@ -27,9 +25,8 @@ export function AdminBrand({
   return (
     <div className="adm-brand">
       <Link to={home} className="adm-brand-link" aria-label={homeLabel} onClick={onNavigate ?? onClose}>
-        <img src={logoDarkText} alt="Clyptus" className="adm-brand-full adm-brand-light" />
-        <img src={logoWhiteText} alt="Clyptus" className="adm-brand-full adm-brand-dark" />
-        <img src={iconOnly} alt="Clyptus" className="adm-brand-icon" />
+        <BrandMark />
+        <BrandWordmark className="adm-brand-wordmark" />
       </Link>
       <button
         type="button"

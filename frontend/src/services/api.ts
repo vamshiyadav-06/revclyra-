@@ -167,6 +167,22 @@ const fetchBackend = async (url: string, init?: RequestInit): Promise<Response> 
 };
 
 // Auth API
+export const apiDeleteMyAccount = async (currentPassword: string): Promise<void> => {
+  const resp = await fetchBackend(`${API_BASE_URL}/auth/me`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ current_password: currentPassword }),
+  });
+  if (resp.status !== 204) {
+    const body = await resp.json().catch(() => ({}));
+    if (typeof body?.detail === 'string') throw new ApiError(body.detail, resp.status);
+    throw httpError(resp, 'Could not delete your account');
+  }
+  // Finish any rotation already in flight before the caller clears local authentication.
+  await refreshInFlight?.catch(() => undefined);
+};
+
 /** POST /auth/register: creates the account and returns it; it does not start a session. */
 export const apiRegister = async (name: string, email: string, password: string): Promise<User> => {
   const resp = await fetchBackend(`${API_BASE_URL}/auth/register`, {

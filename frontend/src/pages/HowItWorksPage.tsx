@@ -18,7 +18,7 @@ export const HowItWorksPage: React.FC = () => {
     <>
       <PageMeta
         title="How It Works"
-        description="Learn how Clyptusap.ai retrieves SAP knowledge to generate grounded answers."
+        description="Learn how RevClyra retrieves SAP knowledge to generate grounded answers."
       />
       <PublicNav />
       <main className="inner-page">
@@ -29,7 +29,7 @@ export const HowItWorksPage: React.FC = () => {
             to <span>grounded answer.</span>
           </h1>
           <p>
-            Clyptusap.ai searches its indexed SAP knowledge base for relevant technical documentation and uses that context to generate grounded enterprise answers under strict administrative control.
+            RevClyra searches its indexed SAP knowledge base for relevant technical documentation and uses that context to generate grounded enterprise answers under strict administrative control.
           </p>
           <a className="scroll-hint inner-scroll" href="#process">
             FOLLOW THE ARCHITECTURE <ArrowDown size={14} />
@@ -65,7 +65,7 @@ export const HowItWorksPage: React.FC = () => {
           <span className="eyebrow">READY TO TEST?</span>
           <h2>Experience the SAP Knowledge Assistant</h2>
           <Link className="button button-dark" to="/login">
-            Ask Clyptusap.ai <ArrowUpRight size={16} />
+            Ask RevClyra <ArrowUpRight size={16} />
           </Link>
         </section>
       </main>

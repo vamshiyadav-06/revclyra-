@@ -35,7 +35,7 @@ export function AdminLayout() {
     <div className={`adm-shell${compact ? ' is-compact' : ''}${navOpen ? ' is-nav-open' : ''}`}>
       <PageMeta
         title={adminPageTitle(pathname)}
-        description="Clyptus.AI Super Admin control centre for organisations, users, knowledge base and platform configuration."
+        description="RevClyra Super Admin control centre for organisations, users, knowledge base and platform configuration."
       />
       <a href="#adm-main" className="adm-skip">
         Skip to content

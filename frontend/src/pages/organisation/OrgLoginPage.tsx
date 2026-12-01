@@ -44,7 +44,7 @@ export const OrgLoginPage: React.FC = () => {
 
   return (
     <>
-      <PageMeta title="Organisation Sign In" description="Sign in to your Clyptus.AI organisation workspace." />
+      <PageMeta title="Organisation Sign In" description="Sign in to your RevClyra organisation workspace." />
       <OrgAuthLayout>
         <div className="org-auth-heading">
           <span className="org-auth-badge" aria-hidden="true">
@@ -151,7 +151,7 @@ export const OrgLoginPage: React.FC = () => {
           <Link className="org-auth-exit" to="/login">
             <UserRound size={16} aria-hidden="true" />
             <span>
-              <strong>Using Clyptus.AI on your own?</strong>
+              <strong>Using RevClyra on your own?</strong>
               <small>Personal sign-in</small>
             </span>
             <ChevronRight size={15} aria-hidden="true" />

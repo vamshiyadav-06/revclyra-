@@ -23,7 +23,7 @@ import { VideoShowcase } from '../components/landing/VideoShowcase';
 import { Footer } from '../components/footer/Footer';
 import { PublicNav } from '../components/navbar/PublicNav';
 import { PageMeta } from '../components/ui/PageMeta';
-import iconOnly from '../assets/clyptusap-icon.png';
+import { BrandMark } from '../components/navbar/BrandLogo';
 
 const brimAreas = [
   { abbreviation: 'SOM', title: 'Subscription Order Management', icon: Boxes },
@@ -122,7 +122,7 @@ export const LandingPage: React.FC = () => {
     <>
       <PageMeta
         title="SAP BRIM AI Knowledge Assistant"
-        description="Clyptus.AI answers SAP and SAP BRIM questions with hybrid retrieval and claim-level verification."
+        description="RevClyra answers SAP and SAP BRIM questions with hybrid retrieval and claim-level verification."
       />
       <PublicNav />
       <main>
@@ -135,9 +135,7 @@ export const LandingPage: React.FC = () => {
             transition={{ duration: 0.55 }}
           >
             <div className="hero-kicker">
-              <span className="kicker-brand-mark">
-                <img src={iconOnly} alt="" className="h-4 w-4 object-contain" />
-              </span>
+              <BrandMark className="size-6" />
               <strong>SAP BRIM</strong> KNOWLEDGE ASSISTANT
             </div>
             <h1>
@@ -146,13 +144,13 @@ export const LandingPage: React.FC = () => {
               exact context.
             </h1>
             <p className="hero-description">
-              <strong>Clyptus.AI</strong> helps SAP consultants and architects work through <strong>SAP BRIM</strong>:
+              <strong>RevClyra</strong> helps SAP consultants and architects work through <strong>SAP BRIM</strong>:
               researched answers in the <strong>RAG Pipeline</strong> by default, or quick answers when you switch to
               <strong>Direct LLM</strong>, using the configured language model directly. RAG answers are <strong>verified claim by claim</strong>.
             </p>
             <div className="hero-actions">
               <Link className="button button-brand" to="/login">
-                Ask Clyptus.AI <ArrowUpRight size={17} />
+                Ask RevClyra <ArrowUpRight size={17} />
               </Link>
               <Link className="text-link" to="/how-it-works">
                 See how it works <ArrowRight size={16} />
@@ -172,7 +170,7 @@ export const LandingPage: React.FC = () => {
           >
             <VideoShowcase />
             <div className="video-supporting-copy">
-              <strong>See Clyptus.AI in action</strong>
+              <strong>See RevClyra in action</strong>
               <p>
                 Ask in plain language. The <strong>RAG Pipeline</strong> retrieves relevant SAP knowledge, checks the draft
                 against it, and streams the <strong>verified answer</strong>.
@@ -199,14 +197,14 @@ export const LandingPage: React.FC = () => {
         {/* Intro Section */}
         <section className="section section-wrap intro-section">
           <div className="intro-label">
-            <span className="eyebrow">WHAT IS CLYPTUS.AI</span>
+            <span className="eyebrow">WHAT IS RevClyra</span>
           </div>
           <div className="intro-content">
             <h2>An AI assistant<br />built specifically for <span>SAP knowledge.</span></h2>
             <p>
               SAP answers depend on <strong>module integration</strong>, <strong>transaction codes</strong>,
               <strong> Customizing (SPRO) settings</strong> and <strong>release-specific behaviour</strong>. A generic chatbot
-              guesses at these; Clyptus.AI looks them up.
+              guesses at these; RevClyra looks them up.
             </p>
             <p>
               The <strong>RAG Pipeline</strong> finds the relevant documentation
@@ -337,7 +335,7 @@ export const LandingPage: React.FC = () => {
           <div className="section section-wrap boundary-grid">
             <article className="boundary-card">
               <span className="eyebrow">WHEN THE EVIDENCE ISN'T THERE</span>
-              <h2>No verified answer?<br /><span>Clyptus.AI says so.</span></h2>
+              <h2>No verified answer?<br /><span>RevClyra says so.</span></h2>
               <p>
                 If the retrieved documentation does not support a claim, the RAG Pipeline <strong>removes it</strong> instead of
                 inventing settings, tables or transaction codes, and tells you what it could not confirm.
@@ -359,7 +357,7 @@ export const LandingPage: React.FC = () => {
               <span className="eyebrow">DOMAIN BOUNDARY</span>
               <h2>Focused<br /><span>by design.</span></h2>
               <p>
-                <strong>Clyptus.AI</strong> answers questions about <strong>SAP and SAP BRIM</strong>. Requests outside SAP
+                <strong>RevClyra</strong> answers questions about <strong>SAP and SAP BRIM</strong>. Requests outside SAP
                 are <strong>declined up front</strong>, before any retrieval or generation.
               </p>
               <div className="boundary-example">
@@ -397,14 +395,14 @@ export const LandingPage: React.FC = () => {
         <section id="about" className="about-clyptus-section section-wrap">
           <div className="about-clyptus-inner">
             <div className="about-header">
-              <span className="eyebrow">ABOUT CLYPTUS &amp; CLYPTUS.AI</span>
+              <span className="eyebrow">ABOUT CLYPTUS TECHNOLOGIES &amp; RevClyra</span>
               <h2>
                 Engineered for SAP precision.<br />
                 <span>Less guesswork in critical billing processes.</span>
               </h2>
               <p className="about-lead">
                 <strong>Clyptus Technologies</strong> builds domain-specialised AI for complex ERP landscapes.
-                <strong> Clyptus.AI</strong> connects scattered SAP BRIM documentation to <strong>grounded, practical
+                <strong> RevClyra</strong> connects scattered SAP BRIM documentation to <strong>grounded, practical
                 answers</strong> for solution architects, billing consultants and support teams.
               </p>
             </div>
@@ -504,7 +502,7 @@ export const LandingPage: React.FC = () => {
         <section className="final-cta section-wrap">
           <div className="final-cta-inner">
             <span className="eyebrow">READY TO EXPLORE SAP?</span>
-            <h2>Have an SAP question?<br /><span>Ask Clyptus.AI.</span></h2>
+            <h2>Have an SAP question?<br /><span>Ask RevClyra.</span></h2>
             <p>
               Get <strong>verified answers from the RAG Pipeline</strong> by default or switch to <strong>Direct LLM</strong>, across
               <strong> SAP and SAP BRIM</strong>.
