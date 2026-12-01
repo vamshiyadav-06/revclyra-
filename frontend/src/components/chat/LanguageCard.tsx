@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SettingsSection } from '../ui/SettingsSection';
 import { Languages } from 'lucide-react';
 import { apiSetLanguage, apiSetQuestionLanguage } from '../../services/api';
 import { ANSWER_LANGUAGES } from './answerLanguages';
@@ -10,11 +11,6 @@ interface LanguageCardProps {
   questionValue?: string;
   onQuestionChanged?: (code: string | null) => void;
 }
-
-const SELECT_STYLE: React.CSSProperties = {
-  display: 'block', marginTop: 6, padding: '6px 10px', borderRadius: 8, border: '1px solid #cbd5e1',
-  background: 'transparent', color: 'inherit',
-};
 
 const optionLabel = ({ english, native }: { english: string; native: string }) =>
   native === english ? english : `${native} (${english})`;
@@ -51,49 +47,41 @@ export const LanguageCard: React.FC<LanguageCardProps> = ({ value, onChanged, qu
   };
 
   return (
-    <div className="settings-group">
-      <div className="settings-group-heading">
-        <h2>Language</h2>
-        <p>
-          Choose the language you ask in and the language answers are written in. SAP terms such as transaction
-          codes and table names stay as they are.
-        </p>
-      </div>
-      <div className="settings-row">
-        <div className="settings-row-icon">
-          <span className="account-avatar" aria-hidden="true"><Languages size={14} /></span>
-        </div>
-        <div style={{ flex: 1 }}>
-          <label htmlFor="question-language"><strong>Question language</strong></label>
+    <SettingsSection
+      title="Language preferences"
+      description="Choose the language you ask in and the language answers are written in. SAP terms such as transaction codes and table names stay as they are."
+      icon={Languages}
+    >
+      <div className="settings-fields">
+        <div className="settings-field">
+          <label htmlFor="question-language">Question language</label>
           <select
             id="question-language"
             value={questionValue}
             disabled={busy}
             onChange={(e) => changeQuestion(e.target.value)}
-            style={SELECT_STYLE}
           >
             <option value="">Same as answer language</option>
             {ANSWER_LANGUAGES.map((lang) => (
               <option key={lang.code} value={lang.code}>{optionLabel(lang)}</option>
             ))}
           </select>
-          <label htmlFor="answer-language" style={{ display: 'block', marginTop: 16 }}>
-            <strong>Answer language</strong>
-          </label>
+        </div>
+        <div className="settings-field">
+          <label htmlFor="answer-language">Answer language</label>
           <select
             id="answer-language"
             value={value}
             disabled={busy}
             onChange={(e) => change(e.target.value)}
-            style={SELECT_STYLE}
           >
             {ANSWER_LANGUAGES.map((lang) => (
               <option key={lang.code} value={lang.code}>{optionLabel(lang)}</option>
             ))}
           </select>
-          {error && <span role="alert">{error}</span>}
         </div>
       </div>
-    </div>
+      {error && <p className="settings-error" role="alert">{error}</p>}
+    </SettingsSection>
   );
 };

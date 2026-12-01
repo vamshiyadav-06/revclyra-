@@ -89,11 +89,11 @@ export const LoginPage: React.FC = () => {
     <>
       <PageMeta
         title={isRegister ? 'Create Account' : 'Sign In'}
-        description="Continue to your Clyptus.AI knowledge workspace."
+        description="Continue to your RevClyra knowledge workspace."
       />
       <main className="auth-split">
         <aside className="auth-visual">
-          <BrandLogo size="xl" shine />
+          <BrandLogo size="xl" />
           <LoginVisual className="auth-visual-art" />
           <figure className="auth-quote">
             <span className="auth-quote-icon" aria-hidden="true">
@@ -116,7 +116,7 @@ export const LoginPage: React.FC = () => {
             <div className="login-card">
               <span className="eyebrow">SAP BRIM KNOWLEDGE ASSISTANT</span>
               <h1>{isRegister ? 'Create your account' : 'Welcome back'}</h1>
-              <p>{isRegister ? 'Start asking SAP BRIM questions in minutes.' : 'Sign in to your Clyptus.AI workspace.'}</p>
+              <p>{isRegister ? 'Start asking SAP BRIM questions in minutes.' : 'Sign in to your RevClyra workspace.'}</p>
 
               {registrationEnabled && <div className="auth-tabs" role="tablist" aria-label="Account">
                 <button
@@ -247,13 +247,13 @@ export const LoginPage: React.FC = () => {
                   <Building2 size={16} aria-hidden="true" />
                   Create an organisation
                 </Link>
-                <p id="auth-org-note">Set up a shared Clyptus.AI workspace for your team, or sign in to yours.</p>
+                <p id="auth-org-note">Set up a shared RevClyra workspace for your team, or sign in to yours.</p>
               </div>
             </div>
 
             <div className="login-legal">
               <span>Hybrid retrieval with claim-level verification.</span>
-              <Link to="/features">Explore Clyptus.AI</Link>
+              <Link to="/features">Explore RevClyra</Link>
             </div>
           </div>
         </section>

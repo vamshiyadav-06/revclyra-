@@ -114,7 +114,7 @@ export function OrgRequestForm() {
       </div>
       <div className="auth-field">
         <label htmlFor="org-request-message">
-          What will your team use Clyptus.AI for? <span>(optional)</span>
+          What will your team use RevClyra for? <span>(optional)</span>
         </label>
         <textarea
           id="org-request-message"
@@ -131,7 +131,7 @@ export function OrgRequestForm() {
         <ArrowRight size={15} aria-hidden="true" />
       </button>
       <p className="org-form-note">
-        A Clyptus Super Admin reviews every request. Approved organisations receive a single-use activation code.
+        A RevClyra Super Admin reviews every request. Approved organisations receive a single-use activation code.
       </p>
     </form>
   );

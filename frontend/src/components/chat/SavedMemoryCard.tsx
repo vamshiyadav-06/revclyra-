@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Brain, Trash2 } from 'lucide-react';
+import { SettingsSection } from '../ui/SettingsSection';
 import { apiDeleteAllMemories, apiDeleteMemory, apiListMemories, type SavedMemory } from '../../services/api';
 
 /** Settings: what the user asked the assistant to remember ("save it"). Used in all of their chats. */
@@ -37,44 +38,35 @@ export const SavedMemoryCard: React.FC = () => {
   };
 
   return (
-    <div className="settings-group">
-      <div className="settings-group-heading">
-        <h2>Saved memory</h2>
-        <p>
-          Say “save it” or “remember that …” in any chat. Saved items are used to answer you in all of your chats,
-          and only you can see them.
-        </p>
-      </div>
-      {error && <p role="alert">{error}</p>}
+    <SettingsSection
+      title="Saved memory"
+      description="Say “save it” or “remember that …” in any chat. Saved items are used to answer you in all of your chats, and only you can see them."
+      icon={Brain}
+    >
+      {error && <p className="settings-error" role="alert">{error}</p>}
       {items && items.length === 0 && !error && (
-        <div className="settings-row">
-          <div className="settings-row-icon">
-            <span className="account-avatar" aria-hidden="true"><Brain size={14} /></span>
-          </div>
-          <div>
-            <strong>Nothing saved yet</strong>
-            <span>Try: “Remember that I work on SAP BRIM billing.”</span>
-          </div>
+        <div className="settings-metric">
+          <strong>Nothing saved yet</strong>
+          <span>Try: “Remember that I work on SAP BRIM billing.”</span>
         </div>
       )}
-      {(items ?? []).map((item) => (
-        <div className="settings-row" key={item.id}>
-          <div className="settings-row-icon">
-            <span className="account-avatar" aria-hidden="true"><Brain size={14} /></span>
-          </div>
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{item.content}</span>
-          </div>
-          <button type="button" className="item-action-btn" aria-label="Delete saved item" title="Delete" onClick={() => remove(item.id)}>
-            <Trash2 size={14} />
-          </button>
-        </div>
-      ))}
+      {!!items?.length && (
+        <ul className="settings-memory-list">
+          {items.map((item) => (
+            <li key={item.id}>
+              <span>{item.content}</span>
+              <button type="button" className="settings-icon-button settings-button-danger" aria-label="Delete saved item" title="Delete" onClick={() => remove(item.id)}>
+                <Trash2 size={15} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       {items && items.length > 1 && (
-        <button type="button" className="settings-row" onClick={clearAll}>
-          <strong>Delete all saved memory</strong>
+        <button type="button" className="settings-button settings-button-danger" onClick={clearAll}>
+          Delete all saved memory
         </button>
       )}
-    </div>
+    </SettingsSection>
   );
 };

@@ -10,6 +10,7 @@ import type { AuthTokenResponse, User } from '../types';
 
 import {
   ApiError,
+  apiDeleteMyAccount,
   apiGetMe,
   apiLogout,
   apiLogin,
@@ -58,6 +59,7 @@ interface AuthContextType {
   setPreferredLanguage: (code: string) => void;
   setQuestionLanguage: (code: string | null) => void;
   logout: () => void;
+  deleteAccount: (currentPassword: string) => Promise<void>;
 }
 
 
@@ -227,16 +229,23 @@ export const AuthProvider: React.FC<{
   };
 
   const setPreferredLanguage = (code: string) => {
-    if (user) saveUser({ ...user, preferred_language: code });
+    if (user && userIdRef.current === user.id) saveUser({ ...user, preferred_language: code });
   };
 
   const setQuestionLanguage = (code: string | null) => {
-    if (user) saveUser({ ...user, question_language: code });
+    if (user && userIdRef.current === user.id) saveUser({ ...user, question_language: code });
   };
 
   const updateProfile = (updates: { name: string; dateOfBirth?: string; avatar?: string }) => {
     if (!user) return;
     saveUser({ ...user, ...updates, profileCompleted: true });
+  };
+
+  const clearSession = (): void => {
+    clearStoredToken();
+    clearCurrentUserStorage();
+    setToken(null);
+    setUser(null);
   };
 
   const logout = (): void => {
@@ -245,10 +254,12 @@ export const AuthProvider: React.FC<{
       // A refresh can finish just as the user logs out. Do not leave that replacement access token behind.
       if (getStoredToken() !== tokenBeforeLogout) clearStoredToken();
     });
-    clearStoredToken();
-    clearCurrentUserStorage();
-    setToken(null);
-    setUser(null);
+    clearSession();
+  };
+
+  const deleteAccount = async (currentPassword: string): Promise<void> => {
+    await apiDeleteMyAccount(currentPassword);
+    clearSession();
   };
 
   return (
@@ -266,6 +277,7 @@ export const AuthProvider: React.FC<{
         setPreferredLanguage,
         setQuestionLanguage,
         logout,
+        deleteAccount,
       }}
 
     >

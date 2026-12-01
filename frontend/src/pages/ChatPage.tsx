@@ -70,6 +70,7 @@ export const ChatPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [streamingContent, setStreamingContent] = useState<string | null>(null);
   const [streamingStage, setStreamingStage] = useState<string | null>(null);
+  const [showFinalThinkingTopic, setShowFinalThinkingTopic] = useState(false);
   const [streamingMeta, setStreamingMeta] = useState<StreamMetadata | null>(null);
   const [isUserScrolledUp, setIsUserScrolledUp] = useState(false);
   // Savings popup of the last completed answer.
@@ -334,7 +335,7 @@ export const ChatPage: React.FC = () => {
     await streamAnswer(
       () => targetChatId || '',
       tempUserMsg.id,
-      attachments && attachments.length > 0 ? 'Analyzing attached document(s)...' : 'Thinking...',
+      attachments && attachments.length > 0 ? 'Analyzing attached document(s)...' : 'Processing',
       async (callbacks, signal, isActive) => {
         // A first question starts a chat (inside the project it was opened from, if any); failures are
         // shown in the chat by streamAnswer.
@@ -370,7 +371,7 @@ export const ChatPage: React.FC = () => {
       return [...prev.slice(0, idx), { ...original, content: attachedPrefix + text }];
     });
 
-    await streamAnswer(() => targetChatId, messageId, 'Thinking...', (callbacks, signal) =>
+    await streamAnswer(() => targetChatId, messageId, 'Processing', (callbacks, signal) =>
       apiEditMessageStream(targetChatId, messageId, text, callbacks, signal, chatMode)
     );
   };
@@ -389,6 +390,7 @@ export const ChatPage: React.FC = () => {
     setIsLoading(true);
     setStreamingContent('');
     setStreamingStage(initialStage);
+    setShowFinalThinkingTopic(false);
     setStreamingMeta(null);
     setSavedToast(null);
     setIsUserScrolledUp(false);
@@ -500,7 +502,10 @@ export const ChatPage: React.FC = () => {
         setMessages((prev) => prev.map((m) => (m.id === userMessageId ? { ...m, id: storedId } : m)));
       },
       onStatus: (status: StreamStatus) => {
-        if (isActive()) setStreamingStage(status.message);
+        if (isActive()) {
+          setStreamingStage(status.message);
+          if (status.stage === 'generating') setShowFinalThinkingTopic(true);
+        }
       },
       onMetadata: (meta: StreamMetadata) => {
         streamMetaRef = { ...streamMetaRef, ...meta };
@@ -575,6 +580,10 @@ export const ChatPage: React.FC = () => {
     }
   };
 
+  const thinkingPrompt = streamingContent === '' || backgroundAnswer
+    ? messages.findLast((message) => message.role === 'user')?.content
+    : undefined;
+
   return (
     <div className="flex-1 flex flex-col h-full min-h-0 min-w-0 bg-[#ffffff] dark:bg-[#000000] relative text-slate-800 dark:text-slate-100 font-sans transition-colors overflow-hidden">
       <div
@@ -621,7 +630,7 @@ export const ChatPage: React.FC = () => {
               );
             })}
 
-            {/* In-flight streaming response with ChatGPT thinking animation & streaming cursor */}
+            {/* In-flight thinking indicator and streaming response. */}
             {streamingContent !== null && (
               <ChatMessage
                 message={{
@@ -638,6 +647,8 @@ export const ChatPage: React.FC = () => {
                 }}
                 isStreaming={true}
                 streamingStage={streamingStage}
+                thinkingPrompt={thinkingPrompt}
+                showFinalThinkingTopic={showFinalThinkingTopic}
               />
             )}
 
@@ -655,6 +666,7 @@ export const ChatPage: React.FC = () => {
                 }}
                 isStreaming={true}
                 streamingStage="Still generating this answer…"
+                thinkingPrompt={thinkingPrompt}
               />
             )}
 

@@ -2,7 +2,7 @@ import React from 'react';
 import { Plus } from 'lucide-react';
 
 const faqs: Array<[string, React.ReactNode]> = [
-  ['What is Clyptus.AI?', <><strong>Clyptus.AI</strong> is an AI knowledge assistant for SAP, with a dedicated focus on <strong>SAP BRIM</strong>: Subscription Order Management, Convergent Charging, Convergent Invoicing, FI-CA and Convergent Mediation.</>],
+  ['What is RevClyra?', <><strong>RevClyra</strong> is an AI knowledge assistant for SAP, with a dedicated focus on <strong>SAP BRIM</strong>: Subscription Order Management, Convergent Charging, Convergent Invoicing, FI-CA and Convergent Mediation.</>],
   ['What is the difference between the RAG Pipeline and Direct LLM?', <>Every chat starts with the <strong>RAG Pipeline</strong>, which retrieves from the SAP knowledge base, verifies the draft against that evidence, and only then shows the answer. Press <strong>High</strong> for a quick response from the configured language model. Both modes stay within SAP topics.</>],
   ['What does “retrieval-augmented generation” mean?', <><strong>Retrieval-augmented generation (RAG)</strong> finds relevant documentation first and gives it to the model as context, so the answer is based on sources rather than on the model's memory alone. The RAG Pipeline adds a <strong>claim-level grounding check</strong>, which reduces unsupported details.</>],
   ['Where do RAG Pipeline answers come from?', <>From an <strong>administrator-curated knowledge base</strong> of SAP documentation. When internal evidence is weak, the RAG Pipeline can also search <strong>approved SAP sources</strong> such as SAP Help Portal, SAP Community and SAP Learning.</>],

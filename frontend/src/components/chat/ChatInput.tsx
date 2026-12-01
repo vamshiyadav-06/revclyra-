@@ -658,7 +658,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
               ? 'Listening... speak now'
               : attachments.length > 0
               ? 'Ask about your attached document, or press Enter for a summary…'
-              : 'Ask Clyptus.AI about SAP BRIM: billing, invoicing, FI-CA or subscriptions…'
+              : 'Ask RevClyra about SAP BRIM: billing, invoicing, FI-CA or subscriptions…'
           }
           rows={1}
           // Stays editable while an answer is generated (like ChatGPT); handleSubmit refuses to send until it ends.
@@ -801,7 +801,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
 
       <div className="text-center mt-2 flex items-center justify-center gap-1.5 flex-wrap">
         <span className="text-[11px] text-slate-400 dark:text-slate-500">
-          Click <strong className="text-orange-500 font-semibold">+</strong> to add files, folders or links (or drop them here, or paste a link or screenshot). Clyptus.AI reads them and answers from them.
+          Click <strong className="text-orange-500 font-semibold">+</strong> to add files, folders or links (or drop them here, or paste a link or screenshot). RevClyra reads them and answers from them.
         </span>
       </div>
     </div>

@@ -14,4 +14,16 @@ describe('BrandLogo', () => {
     expect(html).toContain('href="/app"');
     expect(html).not.toContain('href="/"');
   });
+  it('uses one static mark with a wordmark in the full variant', () => {
+    const full = render(<BrandLogo />);
+    const compact = render(<BrandLogo compact />);
+    for (const html of [full, compact]) {
+      expect(html.match(/<img /g)).toHaveLength(1);
+      expect(html).toContain('signature-rc.svg');
+      expect(html).toContain('aria-label="RevClyra home"');
+      expect(html).not.toContain('signature-rc-loader');
+    }
+    expect(full).toContain('>RevClyra</span>');
+    expect(compact).not.toContain('product-brand-wordmark');
+  });
 });

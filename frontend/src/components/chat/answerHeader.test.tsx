@@ -2,12 +2,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../../types';
+import animatedSignature from '../../assets/signature-rc-loader.svg?raw';
+import staticSignature from '../../assets/signature-rc.svg?raw';
 
 const auth = vi.hoisted(() => ({ user: null as { is_admin: boolean } | null }));
 vi.mock('../../context/AuthContext', () => ({ useAuth: () => auth }));
 
 const { ChatMessage } = await import('./ChatMessage');
 const { GroundingScoreBadge } = await import('./GroundingScoreBadge');
+const { thinkingTopic } = await import('./ThinkingIndicator');
 
 const answer = (overrides: Partial<Message> = {}): Message => ({
   id: '7f1c2a9e-0000-4000-8000-000000000002',
@@ -22,10 +25,17 @@ const answer = (overrides: Partial<Message> = {}): Message => ({
   ...overrides,
 });
 
-const render = (message: Message) =>
+const render = (message: Message, isStreaming = false, streamingStage?: string, thinkingPrompt?: string, showFinalThinkingTopic?: boolean) =>
   renderToStaticMarkup(
     <MemoryRouter>
-      <ChatMessage message={message} onRegenerate={() => {}} />
+      <ChatMessage
+        message={message}
+        isStreaming={isStreaming}
+        streamingStage={streamingStage}
+        thinkingPrompt={thinkingPrompt}
+        showFinalThinkingTopic={showFinalThinkingTopic}
+        onRegenerate={() => {}}
+      />
     </MemoryRouter>,
   );
 
@@ -40,6 +50,101 @@ const classBefore = (html: string, marker: string, tag: 'span' | 'div' | 'button
 };
 
 describe('answer header', () => {
+  it('shows the RC loader, ordered topic labels and original dots together before streaming text', () => {
+    const html = render(answer({ content: '', token_usage: undefined }), true, 'Private admin stage', 'How do payment lots work?');
+    const row = html.match(/<div role="status" class="[^"]*items-center[^"]*">(.*?)<\/div>/)?.[1];
+    expect(row).toMatch(/<img src="[^"]*signature-rc-loader\.svg[^"]*" alt="" class="size-8 shrink-0 me-1\.5"\/>/);
+    expect(Array.from(row!.matchAll(/thinking-label-step" style="animation-delay:(\d+)ms">([^<]+)/g), ([, delay, text]) => [delay, text])).toEqual([
+      ['0', 'SOM'], ['1900', 'CC'], ['3800', 'CI'], ['5700', 'FI-CA'],
+    ]);
+    expect(row).toContain('class="thinking-label-reduced">FI-CA</span>');
+    expect(row?.match(/bg-orange-500 animate-bounce/g)).toHaveLength(3);
+    expect(row?.match(/animation-duration:0\.9s;animation-delay:\d+ms/g)).toEqual([
+      'animation-duration:0.9s;animation-delay:0ms',
+      'animation-duration:0.9s;animation-delay:180ms',
+      'animation-duration:0.9s;animation-delay:360ms',
+    ]);
+    expect(html).not.toContain('Private admin stage');
+    expect(html).not.toContain('>RevClyra</span>');
+    expect(html).not.toContain('clyptusap-icon.png');
+    expect(html).not.toContain('signature-rc.svg');
+    expect(html).not.toContain('shadow-orange-500/25');
+    expect(html).toContain('Counting tokens…');
+  });
+
+  it('starts with a reveal even if generation is already reported on mount', () => {
+    const html = render(answer({ content: '' }), true, undefined, 'How does invoicing work?', true);
+    expect(html).toContain('class="thinking-label-reduced">CI</span>');
+    expect(html.match(/class="thinking-label-step"/g)).toHaveLength(4);
+  });
+
+  it.each([
+    ['Hello', 'Processing'], ['What is SAP Fiori?', 'SAP'], ['Explain end-to-end BRIM', 'BRIM'],
+  ])('cycles for "%s" with "%s" as the final topic', (prompt, topic) => {
+    const html = render(answer({ content: '' }), true, undefined, prompt);
+    expect(html).toContain(`class="thinking-label-reduced">${topic}</span>`);
+    expect(html.match(/class="thinking-label-step"/g)).toHaveLength(4);
+    expect(html).not.toMatch(/>Thinking(?:\.\.\.)?</i);
+  });
+
+  it('keeps admin status in the row tooltip and switches to the static RC logo as soon as text streams', () => {
+    auth.user = { is_admin: true };
+    try {
+      expect(render(answer({ content: '' }), true, 'Retrieving sources')).toContain('role="status" title="Retrieving sources"');
+      expect(render(answer({ content: '' }), true, 'Thinking...')).toContain('role="status" title="Processing"');
+      const streaming = render(answer({ token_usage: undefined }), true);
+      expect(streaming).not.toContain('signature-rc-loader.svg');
+      expect(streaming).toMatch(/<img src="[^"]*signature-rc\.svg[^"]*" alt="" class="size-8 shrink-0"\/>/);
+      expect(streaming).not.toContain('clyptusap-icon.png');
+      expect(streaming).toContain('RevClyra');
+      expect(streaming).toContain('Convergent Invoicing groups billable items');
+      expect(streaming).toContain('Counting tokens…');
+      const historical = render(answer({ source_type: 'knowledge_base', grounding_score: 0.82 }));
+      expect(historical).toMatch(/<img src="[^"]*signature-rc\.svg[^"]*" alt="" class="size-8 shrink-0"\/>/);
+      expect(historical).not.toContain('signature-rc-loader.svg');
+      expect(historical).not.toContain('clyptusap-icon.png');
+      expect(historical).toContain('RevClyra');
+      expect(historical).toContain('SAP Knowledge Base');
+    } finally {
+      auth.user = null;
+    }
+  });
+
+  it('fades the original Signature RC paths in sequence without moving or clipping them', () => {
+    const paths = (svg: string) => svg.match(/<path\b[^>]*>/g)?.map((path) => path.replace(/ class="[^"]+"/, ''));
+    expect(paths(staticSignature)).toEqual(paths(animatedSignature));
+    expect(paths(staticSignature)).toHaveLength(3);
+    expect(animatedSignature).toContain('viewBox="0 0 100 100"');
+    expect(animatedSignature).toContain('.c{animation:pulse 1.8s ease-in-out infinite}.r{animation:pulse 1.8s .4s ease-in-out infinite}.m{animation:pulse 1.8s .8s ease-in-out infinite}');
+    expect(animatedSignature).toContain('@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}');
+    expect(animatedSignature).toContain('@media(prefers-reduced-motion:reduce){.c,.r,.m{animation:none}}');
+    expect(animatedSignature).not.toMatch(/<clipPath\b|transform:|@keyframes burst/);
+    expect(staticSignature).not.toMatch(/<style\b|<animate\b|animation:/);
+  });
+
+  it.each([
+    ['How do I create a subscription order?', 'SOM'],
+    ['Explain rating and charging', 'CC'],
+    ['What runs billing and invoicing in SAP BRIM?', 'CI'],
+    ['How are payments posted in contract accounting?', 'FI-CA'],
+    ['How do billing and payments fit together?', 'BRIM'],
+    ['Walk me through end-to-end BRIM integration', 'BRIM'],
+    ['What is Billing and Revenue Innovation Management?', 'BRIM'],
+    ['How do I configure SAP Fiori?', 'SAP'],
+    ['How do I extend an ABAP CDS view?', 'SAP'],
+    ['Hello, tell me a bit about yourself', 'Processing'],
+    ['[Attached: CI billing.pdf]\n\nHello', 'Processing'],
+  ])('chooses the local display topic for "%s"', (prompt, topic) => {
+    expect(thinkingTopic(prompt)).toBe(topic);
+  });
+
+  it('rebrands the assistant header without rewriting stored message text', () => {
+    const stored = 'Clyptus.AI appears in this stored quotation.';
+    const html = render(answer({ content: stored }));
+    expect(html).toContain('>RevClyra</span>');
+    expect(html).toContain(stored);
+  });
+
   it('shows "Regeneration #n" as a one-line pill shaped like the other header badges', () => {
     const badge = classBefore(render(answer()), 'Regeneration #', 'span');
     expect(badge).toEqual(expect.arrayContaining(['rounded-full', 'px-2.5', 'gap-1.5', 'whitespace-nowrap', 'shrink-0']));
@@ -49,10 +154,10 @@ describe('answer header', () => {
   it('keeps the tokens-used badge level with the first line when the badges wrap', () => {
     const html = render(answer());
     // Row: top-aligned, so a second line of badges does not pull the right-hand badge down.
-    expect(classBefore(html, '>Clyptus.AI</span>', 'div', 1)).toContain('items-start');
-    expect(classBefore(html, '>Clyptus.AI</span>', 'div', 1)).not.toContain('items-center');
+    expect(classBefore(html, '>RevClyra</span>', 'div', 1)).toContain('items-start');
+    expect(classBefore(html, '>RevClyra</span>', 'div', 1)).not.toContain('items-center');
     // The name and the saved badge both sit in a 24px first line, centred the same way.
-    expect(classBefore(html, '>Clyptus.AI</span>', 'span')).toContain('leading-6');
+    expect(classBefore(html, '>RevClyra</span>', 'span')).toContain('leading-6');
     expect(html).toMatch(/<div class="flex h-6 shrink-0 items-center"><span title="[^"]*" aria-label="You used only/);
   });
 

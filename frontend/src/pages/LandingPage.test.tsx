@@ -16,10 +16,10 @@ const render = () =>
   );
 
 describe('LandingPage', () => {
-  it('shows the "What is Clyptus.AI" label without a section number', () => {
+  it('shows the "What is RevClyra" label without a section number', () => {
     const label = render().match(/<div class="intro-label">([\s\S]*?)<\/div>/)?.[1] ?? '';
 
-    expect(label).toContain('WHAT IS CLYPTUS.AI');
+    expect(label).toContain('WHAT IS RevClyra');
     expect(label).not.toContain('section-index');
     expect(label).not.toMatch(/>\s*01\s*</);
   });

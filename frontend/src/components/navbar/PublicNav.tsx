@@ -30,7 +30,7 @@ export const PublicNav: React.FC = () => {
   return (
     <header className="public-nav">
       <div className="nav-inner">
-        <BrandLogo size="xl" shine />
+        <BrandLogo size="xl" />
         <button
           className="icon-button mobile-menu-toggle"
           aria-label={open ? 'Close navigation' : 'Open navigation'}

@@ -1,5 +1,6 @@
 import React from 'react';
 import { Leaf } from 'lucide-react';
+import { SettingsSection } from '../ui/SettingsSection';
 import type { TokenSavingsSummary } from '../../types';
 import { TOKEN_ESTIMATE_NOTE, accountSavingsText } from './tokenSavings';
 
@@ -18,22 +19,11 @@ const textFor = (state: TokenSavingsState): { headline: string; detail: string }
 export const TokenSavingsCard: React.FC<{ state: TokenSavingsState }> = ({ state }) => {
   const { headline, detail } = textFor(state);
   return (
-    <div className="settings-group">
-      <div className="settings-group-heading">
-        <h2>Token savings</h2>
-        <p>Estimated against an AI chatbot that resends the whole conversation with every question.</p>
+    <SettingsSection title="Token savings" description="Estimated against an AI chatbot that resends the whole conversation with every question." icon={Leaf}>
+      <div className="settings-metric" title={TOKEN_ESTIMATE_NOTE}>
+        <strong className="tabular-nums">{headline}</strong>
+        <span>{detail}</span>
       </div>
-      <div className="settings-row" title={TOKEN_ESTIMATE_NOTE}>
-        <div className="settings-row-icon">
-          <span className="account-avatar" aria-hidden="true">
-            <Leaf size={14} />
-          </span>
-        </div>
-        <div>
-          <strong className="tabular-nums">{headline}</strong>
-          <span>{detail}</span>
-        </div>
-      </div>
-    </div>
+    </SettingsSection>
   );
 };

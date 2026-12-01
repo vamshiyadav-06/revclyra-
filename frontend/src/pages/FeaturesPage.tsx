@@ -19,7 +19,7 @@ export const FeaturesPage: React.FC = () => {
     <>
       <PageMeta
         title="Features"
-        description="Explore SAP-focused answers, retrieval and BRIM knowledge with Clyptusap.ai."
+        description="Explore SAP-focused answers, retrieval and BRIM knowledge with RevClyra."
       />
       <PublicNav />
       <main className="inner-page">
@@ -30,7 +30,7 @@ export const FeaturesPage: React.FC = () => {
             <span>deserve verified SAP context.</span>
           </h1>
           <p>
-            Clyptusap.ai retrieves relevant SAP knowledge before generating an answer, then checks the answer claim by claim against that evidence.
+            RevClyra retrieves relevant SAP knowledge before generating an answer, then checks the answer claim by claim against that evidence.
           </p>
           <Link className="text-link" to="/how-it-works">
             See how it works <ArrowRight size={16} />
@@ -62,7 +62,7 @@ export const FeaturesPage: React.FC = () => {
           <span className="eyebrow">SAP KNOWLEDGE, IN CONTEXT</span>
           <h2>Have an SAP question?</h2>
           <Link className="button button-dark" to="/login">
-            Ask Clyptusap.ai <ArrowRight size={16} />
+            Ask RevClyra <ArrowRight size={16} />
           </Link>
         </section>
       </main>

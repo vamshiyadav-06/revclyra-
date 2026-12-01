@@ -35,7 +35,7 @@ export function OrgAuthLayout({
   return (
     <main className="auth-split auth-split-org">
       <aside className="auth-visual">
-        <BrandLogo size="xl" shine />
+        <BrandLogo size="xl" />
         <OrgVisual className="auth-visual-art" />
         <div className="auth-pitch">
           <figure className="auth-quote">

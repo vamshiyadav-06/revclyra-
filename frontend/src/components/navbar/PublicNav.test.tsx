@@ -47,11 +47,12 @@ describe('PublicNav', () => {
 
   it('shows the logo plainly, not as a highlighted button', () => {
     expect(html).not.toContain('brand-highlighted');
-    expect(html).toContain('aria-label="Clyptusap.ai home"');
+    expect(html).toContain('aria-label="RevClyra home"');
   });
 
-  it('makes the logo shine with a decorative glint masked to the logo', () => {
-    expect(html).toContain('brand-shine');
-    expect(html).toMatch(/<span class="brand-shine-glint" aria-hidden="true" style="--logo-mask:url\([^)]+\)"/);
+  it('uses the static RC asset and RevClyra wordmark', () => {
+    expect(html).toContain('signature-rc.svg');
+    expect(html).toContain('>RevClyra</span>');
+    expect(html).not.toMatch(/brand-shine|signature-rc-loader|clyptusap-logo/);
   });
 });

@@ -21,13 +21,10 @@ a{color:inherit;text-decoration:none}
 .section{padding-block:112px}
 .eyebrow{font-size:10px;font-weight:700;letter-spacing:.14em;color:#6e8099}
 .brand{display:inline-flex;align-items:center;gap:10px;width:max-content}
+.product-brand-wordmark{color:#073B3D;font-size:1.25rem;font-weight:600;line-height:1;letter-spacing:-0.025em;white-space:nowrap}
+.dark .product-brand-wordmark{color:#A1CCB8}
 /* Shining logo: a soft orange glow plus a light glint that sweeps across the logo shape only
    (the glint is masked by the logo image, so no box appears around it). */
-.brand-shine{position:relative;isolation:isolate}
-.brand-shine img{filter:drop-shadow(0 0 6px rgba(255,102,0,.45)) drop-shadow(0 0 18px rgba(255,102,0,.18));transition:filter .3s ease}
-.brand-shine:hover img,.brand-shine:focus-visible img{filter:drop-shadow(0 0 8px rgba(255,102,0,.7)) drop-shadow(0 0 26px rgba(255,102,0,.3))}
-.brand-shine-glint{position:absolute;inset:0;pointer-events:none;-webkit-mask:var(--logo-mask) center/contain no-repeat;mask:var(--logo-mask) center/contain no-repeat;background:linear-gradient(105deg,transparent 42%,rgba(255,255,255,.95) 50%,transparent 58%) no-repeat;background-size:300% 100%;background-position:150% 0;animation:brand-glint 5s ease-in-out 1s infinite}
-@keyframes brand-glint{0%{background-position:150% 0}28%,100%{background-position:-50% 0}}
 
 
 .button{min-height:46px;padding:0 20px;border-radius:8px;border:1px solid transparent;display:inline-flex;align-items:center;justify-content:center;gap:10px;font-size:13px;font-weight:600;transition:background .2s,color .2s,transform .2s,border .2s,box-shadow .2s}
@@ -62,7 +59,6 @@ a{color:inherit;text-decoration:none}
 .hero{min-height:670px;position:relative;padding-top:87px;padding-bottom:104px;display:grid;grid-template-columns:.91fr 1.09fr;align-items:center;gap:45px}
 .hero-copy{position:relative;z-index:1;padding-bottom:25px}
 .hero-kicker{display:flex;align-items:center;gap:10px;color:#5d6d83;font-size:9px;font-weight:700;letter-spacing:.14em;margin-bottom:25px}
-.kicker-brand-mark{width:24px;height:24px;border-radius:50%;display:inline-grid;place-items:center;background:rgba(255,102,0,0.16);border:1.5px solid var(--orange);box-shadow:0 0 12px rgba(255,102,0,0.5)}
 h1,h2,h3,p{margin-top:0}
 .hero h1,.inner-hero h1,.login-story h1{font:750 clamp(48px,5.25vw,70px)/1.095 "Manrope",sans-serif;letter-spacing:-.073em;margin:0;color:#1b212a}
 .hero h1 span,.inner-hero h1 span,.login-story h1 span{color:#8e9db3}
@@ -76,8 +72,6 @@ h1,h2,h3,p{margin-top:0}
 .showcase-placeholder{padding:25px 22px 0;position:relative;background:linear-gradient(135deg,#ebf0f6,#dee4ed)}
 .mock-window{width:100%;height:100%;display:flex;background:#f9fafc;border:1px solid #ced7e3;border-radius:9px 9px 0 0;overflow:hidden;box-shadow:0 8px 28px rgba(27,33,41,.08)}
 .mock-sidebar{width:23%;padding:16px 11px;background:#f4f6fa;border-right:1px solid #e5eaf2;display:flex;align-items:center;flex-direction:column;gap:14px}
-.mock-brand-dot{width:18px;height:18px;border:1.5px solid var(--orange);border-radius:50%;margin-bottom:7px;position:relative}
-.mock-brand-dot span{position:absolute;inset:4px;border:1.2px solid var(--orange);border-right-color:transparent;border-radius:50%}
 .mock-nav-line{width:74%;height:5px;border-radius:5px;background:#d9e1eb}
 .mock-nav-line.active{background:#ffe6d1;width:82%}
 .mock-nav-line.short{width:54%;align-self:flex-start;margin-left:13%}
@@ -405,24 +399,6 @@ h1,h2,h3,p{margin-top:0}
 .workspace-heading h1{font:700 31px "Manrope",sans-serif;letter-spacing:-.055em;margin:9px 0 5px}
 .workspace-heading p{font-size:11px;color:#6d7f98;margin:0}
 .workspace-heading .button{flex:none}
-.settings-page{max-width:760px}
-.settings-group{display:grid;grid-template-columns:.7fr 1.3fr;gap:24px;padding:23px 0;border-top:1px solid #dee5ee}
-.settings-group-heading h2{font:650 13px "Manrope",sans-serif;margin:0 0 6px}
-.settings-group-heading p{font-size:9px;line-height:1.6;color:#7f8fa6;margin:0;max-width:180px}
-.settings-row{min-height:59px;border-bottom:1px solid #e6ebf3;display:flex;align-items:center;gap:10px}
-.settings-row>div:nth-child(2),.settings-row>div:first-child:not(.settings-row-icon){display:flex;flex-direction:column;gap:4px;flex:1}
-.settings-row>div strong,.settings-row>div:nth-child(2) strong{font-size:10px;font-weight:600}
-.settings-row>div span,.settings-row>div:nth-child(2)>span{font-size:9px;color:#8090a7}
-.settings-row-icon{width:29px;height:29px}
-.settings-row-icon .account-avatar{width:27px;height:27px}
-.settings-placeholder{font-size:9px;color:#8b9ab0;white-space:nowrap}
-.appearance-options{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.appearance-option{height:58px;position:relative;border:1px solid #dde4ed;border-radius:7px;background:#f8fafc;display:flex;align-items:center;justify-content:center;gap:8px;color:#617086;font-size:10px}
-.appearance-option:hover{border-color:#bec9d8}
-.appearance-option.selected{border-color:#ffa766;color:#b34700;background:#fffaf7}
-.appearance-option i{position:absolute;right:7px;top:7px;width:5px;height:5px;border-radius:50%;background:var(--orange)}
-.logout-group{align-items:start}
-.logout-group .button{align-self:center;justify-self:start}
 .profile-card{border:1px solid #dde4ed;border-radius:9px;background:#fdfdfb;padding:20px 22px}
 .profile-card-top{display:flex;align-items:center;gap:14px;padding-bottom:19px;border-bottom:1px solid #e6ebf3;position:relative}
 .profile-avatar{width:47px;height:47px;border-radius:14px;background:#f2e5de;color:#b34700;display:grid;place-items:center;font:700 19px "Manrope",sans-serif}
@@ -561,11 +537,6 @@ h1,h2,h3,p{margin-top:0}
  .workspace-heading h1{font-size:27px}
  .workspace-heading p{font-size:10px;line-height:1.6}
  .workspace-heading .button{padding-inline:10px;font-size:10px}
- .settings-group{grid-template-columns:1fr;gap:11px}
- .settings-group-heading p{max-width:none}
- .appearance-option{height:52px;font-size:9px;gap:5px}
- .appearance-option svg{width:14px}
- .logout-group .button{margin-top:2px}
  .profile-card{padding:15px}
  .profile-field>span{font-size:9px}
 }
@@ -579,14 +550,14 @@ h1,h2,h3,p{margin-top:0}
 .dark .app-sidebar{background:#060609;border-color:#16161f}
 .dark .app-topbar{background:#000000;border-color:#14141c;color:#fcfcfc}
 .dark .conversation-search,.dark .new-chat-button,.dark .chat-input,.dark .profile-card{background:#0a0a0e;border-color:#1c1c26;color:#fcfcfc}
-.dark .app-brand-row .brand-name,.dark .workspace-heading h1,.dark .settings-group h2,.dark .profile-card h2{color:#fcfcfc}
-.dark .file-row,.dark .settings-row,.dark .profile-field{border-color:#1c1c26}
-.dark .settings-row span,.dark .workspace-heading p{color:#94a3b8}
-.dark .app-topbar,.dark .sidebar-nav,.dark .sidebar-bottom,.dark .settings-group{border-color:#16161f}
-.dark .conversation-search,.dark .appearance-option,.dark .profile-card,.dark .account-menu{background:#0a0a0e;border-color:#1c1c26}
+.dark .app-brand-row .brand-name,.dark .workspace-heading h1,.dark .profile-card h2{color:#fcfcfc}
+.dark .file-row,.dark .profile-field{border-color:#1c1c26}
+.dark .workspace-heading p{color:#94a3b8}
+.dark .app-topbar,.dark .sidebar-nav,.dark .sidebar-bottom{border-color:#16161f}
+.dark .conversation-search,.dark .profile-card,.dark .account-menu{background:#0a0a0e;border-color:#1c1c26}
 .dark .settings-initial,.dark .account-avatar,.dark .top-avatar,.dark .profile-avatar{background:linear-gradient(135deg,rgba(255,102,0,0.2),rgba(255,102,0,0.05));border:1px solid rgba(255,102,0,0.4);color:#ff8a38}
-.dark .settings-placeholder,.dark .profile-field>strong{color:#94a3b8}
-.dark .app-breadcrumb strong,.dark .message-author,.dark .settings-row strong,.dark .profile-field>span{color:#f1f5f9}
+.dark .profile-field>strong{color:#94a3b8}
+.dark .app-breadcrumb strong,.dark .message-author,.dark .profile-field>span{color:#f1f5f9}
 .dark .public-nav{background:rgba(4,4,6,0.92);backdrop-filter:blur(16px);border-color:#16161f}
 .dark .brand-name,.dark .nav-links>a,.dark .nav-signin,.dark .hero h1,.dark .inner-hero h1,.dark .intro-content h2,.dark .workflow-heading h2,.dark .features-heading h2,.dark .steps-heading h2,.dark .usecase-heading h2,.dark .faq-section .section-heading h2,.dark .final-cta h2,.dark .inner-bottom-cta h2,.dark .feature-card h3,.dark .usecase-card h3,.dark .faq-item summary,.dark .inner-feature h2,.dark .simple-step h3{color:#fcfcfc}
 .dark .hero h1 span,.dark .inner-hero h1 span,.dark .intro-content h2 span,.dark .workflow-heading h2 span,.dark .features-heading h2 span,.dark .steps-heading h2 span,.dark .usecase-heading h2 span,.dark .final-cta h2 span,.dark .section-heading h2 span{color:#71717a}

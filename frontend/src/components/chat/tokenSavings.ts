@@ -3,7 +3,7 @@ import type { Message, TokenSavingsSummary, TokenUsage } from '../../types';
 /** Shown on hover: how the saving is estimated and what it is compared with. */
 export const TOKEN_ESTIMATE_NOTE =
   'Estimated at about 4 characters per token. A typical AI chatbot resends the whole conversation and every ' +
-  'matching passage with each question; Clyptus.AI sends only the best passages and a short summary.';
+  'matching passage with each question; RevClyra sends only the best passages and a short summary.';
 
 export const formatTokens = (tokens: number): string => Math.max(0, Math.round(tokens)).toLocaleString('en-US');
 
@@ -47,7 +47,7 @@ export const savingsMessage = (usage: TokenUsage): SavingsMessage => {
     saved: true,
     emoji: '😊',
     title: 'You saved tokens on this answer! 🎉',
-    detail: 'Clyptus.AI uses fewer tokens than other AI chatbots for the same question. 😊',
+    detail: 'RevClyra uses fewer tokens than other AI chatbots for the same question. 😊',
   };
 };
 

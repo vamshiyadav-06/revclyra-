@@ -16,12 +16,15 @@ import { AnswerMarkdown } from './AnswerMarkdown';
 import { orgShareState } from './orgShare';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiOrgShareAnswer, apiSetFeedback } from '../../services/api';
-import iconOnly from '../../assets/clyptusap-icon.png';
+import { BRAND_NAME, brandMark } from '../../brand';
+import { ThinkingIndicator } from './ThinkingIndicator';
 
 interface ChatMessageProps {
   message: Message;
   isStreaming?: boolean;
   streamingStage?: string | null;
+  thinkingPrompt?: string;
+  showFinalThinkingTopic?: boolean;
   /** Present only for prompts that can be rewritten; called with the new prompt text. */
   onEdit?: (newText: string) => void;
   /** True while an answer is streaming, so a second request cannot start. */
@@ -81,6 +84,8 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   message,
   isStreaming = false,
   streamingStage = null,
+  thinkingPrompt,
+  showFinalThinkingTopic,
   onEdit,
   editDisabled = false,
   onRegenerate,
@@ -104,6 +109,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   const [orgSharedHere, setOrgSharedHere] = useState(false);
 
   const isUser = message.role === 'user';
+  const isThinking = isStreaming && !message.content;
   const { attachments: parsedAttachments, text: cleanUserContent } = isUser
     ? parseUserMessageContent(message.content)
     : { attachments: null, text: message.content };
@@ -222,27 +228,33 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
       <div className={`py-6 px-4 md:px-8 transition-colors ${isUser ? 'bg-[#fbfbf9] dark:bg-[#07070b] border-b border-[#e8e8e3] dark:border-[#14141e]' : 'bg-[#ffffff] dark:bg-[#000000] border-b border-[#ecece8] dark:border-[#101016]'}`}>
         <div className={`max-w-4xl mx-auto flex gap-4 items-start ${isUser ? 'flex-row-reverse' : ''}`}>
           {/* Avatar */}
-          <div className="shrink-0 mt-0.5">
-            {isUser ? (
+          {!isThinking && (isUser ? (
+            <div className="shrink-0 mt-0.5">
               <div className="w-8 h-8 rounded-xl bg-[#f0f0ec] dark:bg-[#12121a] border border-[#dcdcd6] dark:border-[#20202e] flex items-center justify-center text-slate-700 dark:text-slate-200 font-semibold text-xs shadow-sm">
                 <User className="w-4 h-4 text-slate-600 dark:text-slate-300" />
               </div>
-            ) : (
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-orange-600 via-orange-500 to-orange-400 p-1 flex items-center justify-center text-white shadow-lg shadow-orange-500/25 border border-orange-400/50">
-                <img src={iconOnly} alt="Clyptusap.ai" className="w-full h-full object-contain filter drop-shadow-sm" />
-              </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <img src={brandMark} alt="" className="size-8 shrink-0" />
+          ))}
 
           {/* Content Area */}
           <div className={`flex-1 min-w-0 ${isUser ? 'flex flex-col items-end' : ''}`}>
             {/* Header info (role name + badges). Top-aligned with 24px lines (name: leading-6, saved
                 badge: h-6 box) so the right-hand badge stays level with the name when the badges wrap. */}
-            <div className={`flex items-start gap-3 mb-2 ${isUser ? 'flex-row-reverse' : 'justify-between'}`}>
+            <div className={`flex items-start gap-3 ${isThinking ? 'min-h-8' : 'mb-2'} ${isUser ? 'flex-row-reverse' : 'justify-between'}`}>
               <div className="flex min-w-0 items-center gap-x-2 gap-y-1.5 flex-wrap">
-                <span className="text-xs leading-6 font-semibold text-slate-800 dark:text-slate-200">
-                  {isUser ? 'You' : 'Clyptus.AI'}
-                </span>
+                {isThinking ? (
+                  <ThinkingIndicator
+                    prompt={thinkingPrompt}
+                    stage={isAdmin ? streamingStage : null}
+                    showFinalTopic={showFinalThinkingTopic}
+                  />
+                ) : (
+                  <span className="text-xs leading-6 font-semibold text-slate-800 dark:text-slate-200">
+                    {isUser ? 'You' : BRAND_NAME}
+                  </span>
+                )}
 
                 {!isUser && !isStreaming && (message.regeneration_count ?? 0) > 0 && (
                   <span className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/60 shadow-sm">
@@ -327,28 +339,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                   </button>
                 </div>
               </div>
-            ) : isStreaming && !message.content ? (
-              /* Pipeline Status Indicator with Company Logo Orange Accents */
-              <div className="flex items-center gap-2.5 py-1.5 text-slate-600 dark:text-slate-300 text-sm select-none">
-                <span className="font-medium text-orange-500 dark:text-orange-400 animate-pulse">
-                  {isAdmin ? (streamingStage || 'Thinking...') : 'Thinking...'}
-                </span>
-                <span className="inline-flex items-center gap-1">
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce"
-                    style={{ animationDuration: '0.9s', animationDelay: '0ms' }}
-                  />
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce"
-                    style={{ animationDuration: '0.9s', animationDelay: '180ms' }}
-                  />
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce"
-                    style={{ animationDuration: '0.9s', animationDelay: '360ms' }}
-                  />
-                </span>
-              </div>
-            ) : (
+            ) : isThinking ? null : (
               <div className={`prose-sap text-sm text-slate-800 dark:text-slate-200 leading-relaxed break-words ${isUser ? 'max-w-[85%] rounded-2xl rounded-tr-sm px-4 py-2.5 bg-orange-50/80 dark:bg-[#13131d] border border-orange-200/70 dark:border-orange-500/20' : ''}`}>
                 {isUser && effectiveAttachments && effectiveAttachments.length > 0 && (
                   <div className="flex flex-wrap gap-2 mb-3 not-prose">
@@ -497,7 +488,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-slate-500 dark:text-slate-400">
                 <Info className="mt-[3px] w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
                 <span>
-                  Clyptus.AI can make mistakes. If you think this answer is not correct, click{' '}
+                  {BRAND_NAME} can make mistakes. If you think this answer is not correct, click{' '}
                   <button
                     type="button"
                     onClick={handleRegenerate}

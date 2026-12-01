@@ -46,7 +46,7 @@ export const PORTAL_CAPABILITIES: ReadonlyArray<{ text: string; icon: LucideIcon
 
 export const PORTAL_STEPS: ReadonlyArray<{ title: string; text: string; icon: LucideIcon }> = [
   { title: 'Request', text: 'Tell us about your organisation with the short request form.', icon: Bell },
-  { title: 'Super Admin approval', text: 'A Clyptus Super Admin reviews and approves the workspace.', icon: BadgeCheck },
+  { title: 'Super Admin approval', text: 'A RevClyra Super Admin reviews and approves the workspace.', icon: BadgeCheck },
   { title: 'Activation code', text: 'Your administrator receives a single-use, time-limited activation code.', icon: KeyRound },
   { title: 'Set up admin account', text: 'Enter the code, then set the administrator name and password.', icon: ShieldCheck },
   { title: 'Add members', text: 'Create member accounts; each person gets individual credentials.', icon: Users },

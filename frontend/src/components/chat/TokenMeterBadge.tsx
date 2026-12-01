@@ -16,7 +16,7 @@ interface TokenMeterBadgeProps {
 const badgeClass =
   'inline-flex items-center gap-1.5 shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-medium border shadow-sm select-none bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/50';
 
-/** Answer header badge opposite "Clyptus.AI": the free tokens this answer used (0 to 1). The comparison
+/** Answer header badge opposite "RevClyra": the free tokens this answer used (0 to 1). The comparison
  *  with other chatbots stays in the pop-up after each answer. */
 export const TokenMeterBadge: React.FC<TokenMeterBadgeProps> = ({ streaming = false, usage, wallet }) => {
   if (typeof usage?.cost === 'number') {

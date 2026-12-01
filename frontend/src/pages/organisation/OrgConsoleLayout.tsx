@@ -115,7 +115,7 @@ export function OrgConsoleLayout() {
       <aside id="org-console-sidebar" className="adm-sidebar" aria-label="Organisation Admin">
         <AdminBrand
           home={ORG_ADMIN_PATH}
-          homeLabel="Clyptus Organisation Admin home"
+          homeLabel="RevClyra Organisation Admin home"
           compact={compact}
           onToggleCompact={() => setCompact((value) => !value)}
           onClose={closeDrawer}

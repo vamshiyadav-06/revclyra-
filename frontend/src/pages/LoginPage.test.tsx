@@ -45,7 +45,7 @@ describe('LoginPage', () => {
       const html = render(path);
       expect(html).not.toContain('Back to home');
       expect(html).not.toContain('login-back');
-      expect(html).toContain('aria-label="Clyptusap.ai home"');
+      expect(html).toContain('aria-label="RevClyra home"');
     }
   });
 

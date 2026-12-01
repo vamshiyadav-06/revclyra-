@@ -1,3 +1,4 @@
+import { BrandMark } from '../navbar/BrandLogo';
 import React from 'react';
 import { ArrowUpRight, Search, ShieldCheck, Sparkles } from 'lucide-react';
 
@@ -7,7 +8,7 @@ export const VideoShowcase: React.FC = () => {
       <div className="showcase-placeholder" aria-label="Product preview showcase">
         <div className="mock-window">
           <div className="mock-sidebar">
-            <div className="mock-brand-dot"><span /></div>
+            <BrandMark className="mb-[7px] size-[18px]" />
             <div className="mock-nav-line active" />
             <div className="mock-nav-line" />
             <div className="mock-nav-line short" />
@@ -39,7 +40,7 @@ export const VideoShowcase: React.FC = () => {
             </div>
           </div>
         </div>
-        <p className="video-placeholder-caption">Interactive Clyptusap.ai workspace</p>
+        <p className="video-placeholder-caption">Interactive RevClyra workspace</p>
       </div>
       <div className="showcase-caption">
         <span className="live-dot" /> SAP + BRIM knowledge in action

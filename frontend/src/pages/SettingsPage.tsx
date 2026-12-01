@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { LogOut, Monitor, Moon, Sun, UserRound } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { signOutPathFor } from '../layouts/accountRouting';
@@ -8,6 +8,9 @@ import { SavedMemoryCard } from '../components/chat/SavedMemoryCard';
 import { LanguageCard } from '../components/chat/LanguageCard';
 import { apiGetTokenSavings } from '../services/api';
 import { useAppearance } from '../hooks/useAppearance';
+import { SettingsSection } from '../components/ui/SettingsSection';
+import { DeleteAccountSetting } from '../components/ui/DeleteAccountSetting';
+import './settings-page.css';
 
 
 interface SettingsPageProps {
@@ -16,7 +19,7 @@ interface SettingsPageProps {
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({ signOutPath }) => {
-  const { user, logout, setPreferredLanguage, setQuestionLanguage } = useAuth();
+  const { user, logout, deleteAccount, setPreferredLanguage, setQuestionLanguage } = useAuth();
   const navigate = useNavigate();
   const [savings, setSavings] = useState<TokenSavingsState>({ status: 'loading' });
 
@@ -39,34 +42,42 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ signOutPath }) => {
     navigate(signIn, { replace: true });
   };
 
+  const handleDeleteAccount = async (password: string) => {
+    const signIn = signOutPath ?? (user?.is_admin ? '/admin/login' : signOutPathFor(user));
+    await deleteAccount(password);
+    navigate(signIn, { replace: true });
+  };
+
+  const role = user?.is_admin ? 'Super Admin' : user?.account_type === 'organisation'
+    ? (user.org_role === 'owner' ? 'Organisation Owner' : user.org_role === 'admin' ? 'Organisation Admin' : 'Organisation User')
+    : 'Individual User';
+
   return (
     <section className="workspace-page settings-page">
       <div className="workspace-heading">
         <div>
-          <span className="eyebrow">MAKE YOUR SPACE YOURS</span>
           <h1>Settings</h1>
           <p>Manage your account and workspace preferences.</p>
         </div>
       </div>
 
-      <div className="settings-group">
-        <div className="settings-group-heading">
-          <h2>Account</h2>
-          <p>Your sign-in and account details.</p>
-        </div>
-        <div className="settings-row">
-          <div className="settings-row-icon">
-            <span className="account-avatar">
-              {user?.name ? user.name.charAt(0).toUpperCase() : 'C'}
+      <SettingsSection title="Account" description="Your sign-in and account details." icon={UserRound}>
+        <div className="settings-account">
+          <span className="settings-avatar" aria-hidden="true">
+            {user?.avatar ? <img src={user.avatar} alt="" /> : user?.name?.charAt(0).toUpperCase() || <UserRound size={18} />}
+          </span>
+          <div className="settings-account-identity">
+            <strong>{user?.name}</strong>
+            <span>{user?.email}</span>
+          </div>
+          <div className="settings-account-badges">
+            <span className="settings-badge">{role}</span>
+            <span className={`settings-badge${user?.is_active === false ? '' : ' settings-badge-active'}`}>
+              {user?.is_active === false ? 'Inactive' : 'Active'}
             </span>
           </div>
-          <div>
-            <strong>{user?.name || 'SAP Consultant'}</strong>
-            <span>{user?.email || 'Enterprise User'}</span>
-          </div>
-          <span className="settings-placeholder">Active</span>
         </div>
-      </div>
+      </SettingsSection>
 
       <LanguageCard
         value={user?.preferred_language ?? 'en'}
@@ -79,12 +90,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ signOutPath }) => {
 
       <SavedMemoryCard />
 
-      <div className="settings-group">
-        <div className="settings-group-heading">
-          <h2>Appearance</h2>
-          <p>Choose your preferred interface theme.</p>
-        </div>
-        <div className="appearance-options">
+      <SettingsSection title="Appearance" description="Choose your preferred interface theme." icon={Sun}>
+        <div className="appearance-options" role="group" aria-label="Interface theme">
           {([
             ['light', Sun, 'Light'],
             ['dark', Moon, 'Dark'],
@@ -92,29 +99,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ signOutPath }) => {
           ] as const).map(([value, Icon, title]) => (
             <button
               key={value}
+              type="button"
               className={`appearance-option cursor-pointer ${appearance === value ? 'selected' : ''}`}
+              aria-pressed={appearance === value}
               onClick={() => chooseAppearance(value)}
             >
-              <Icon size={17} />
+              <Icon size={17} aria-hidden="true" />
               <span>{title}</span>
               {appearance === value && <i />}
             </button>
           ))}
         </div>
-      </div>
+      </SettingsSection>
 
-      <div className="settings-group logout-group">
-        <div className="settings-group-heading">
-          <h2>Sign out</h2>
-          <p>Log out of your current session on this device.</p>
-        </div>
-        <button
-          className="button button-outline button-small cursor-pointer"
-          onClick={handleLogout}
-        >
-          Sign out
-        </button>
-      </div>
+      <SettingsSection title="Sign out" description="Log out of your current session on this device." icon={LogOut} className="settings-action">
+        <button type="button" className="settings-button" onClick={handleLogout}>Sign out</button>
+      </SettingsSection>
+      <DeleteAccountSetting onDelete={handleDeleteAccount} />
     </section>
   );
 };

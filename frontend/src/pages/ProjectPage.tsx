@@ -140,7 +140,7 @@ export const ProjectPage: React.FC = () => {
         <div className="project-chat-heading">
           <div>
             <h2>Chats</h2>
-            <span>{chats ? `${chats.length} saved in this project` : 'Connected to Clyptusap.ai RAG Knowledge'}</span>
+            <span>{chats ? `${chats.length} saved in this project` : 'Connected to RevClyra RAG Knowledge'}</span>
           </div>
         </div>
 

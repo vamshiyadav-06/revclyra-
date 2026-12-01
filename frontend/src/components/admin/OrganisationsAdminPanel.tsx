@@ -77,7 +77,7 @@ const STATUS_ACTION: Record<TargetStatus, { label: string; verb: string; body: s
   deactivated: {
     label: 'Deactivate',
     verb: 'Deactivate organisation',
-    body: 'Every member is signed out and the workspace is closed. Use this when the organisation leaves Clyptus.',
+    body: 'Every member is signed out and the workspace is closed. Use this when the organisation leaves RevClyra.',
     tone: 'danger',
   },
 };

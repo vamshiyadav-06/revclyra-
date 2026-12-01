@@ -25,7 +25,7 @@ describe('LanguageCard', () => {
     expect(chosen).toContain('<option value="te" selected');
   });
 
-  it('puts the question language first and the answer language below it', () => {
+  it('keeps the question language first and associates each label with its select', () => {
     const html = renderToStaticMarkup(<LanguageCard value="en" onChanged={() => {}} />);
     const selects = [...html.matchAll(/<select id="([^"]+)"/g)].map(([, id]) => id);
     expect(selects).toEqual(['question-language', 'answer-language']);
