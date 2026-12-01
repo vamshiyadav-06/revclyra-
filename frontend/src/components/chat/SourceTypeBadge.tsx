@@ -46,8 +46,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'sprint') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/15 text-orange-300 border border-orange-500/30">
-        <Zap className="w-3 h-3 text-orange-400" />
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/15 text-accent-text border border-orange-500/30">
+        <Zap className="w-3 h-3 text-accent-text" />
         <span>Direct LLM Answer</span>
       </span>
     );
@@ -64,8 +64,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'knowledge_base') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/15 text-orange-300 border border-orange-500/30">
-        <Database className="w-3 h-3 text-orange-400" />
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/15 text-accent-text border border-orange-500/30">
+        <Database className="w-3 h-3 text-accent-text" />
         <span>SAP Knowledge Base</span>
       </span>
     );
@@ -82,7 +82,7 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'github_repo') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-500/15 text-slate-700 dark:text-slate-300 border border-slate-500/30">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-secondary/15 text-ink dark:text-secondary border border-divider/30">
         <GitBranch className="w-3 h-3" />
         <span>GitHub SAP Repository</span>
       </span>

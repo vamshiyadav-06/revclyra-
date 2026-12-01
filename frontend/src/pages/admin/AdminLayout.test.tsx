@@ -114,7 +114,9 @@ describe('Super Admin layout', () => {
   it('opens Your Profile inside the admin portal', () => {
     const profileHtml = render('/admin/profile');
     expect(profileHtml).toContain('class="adm-shell');
-    expect(profileHtml).toMatch(/<h1>Profile<\/h1>/);
+    const headings = Array.from(profileHtml.matchAll(/<h1>(.*?)<\/h1>/g), ([, heading]) =>
+      heading.replace(/<[^>]*>/g, '').trim());
+    expect(headings).toContain('Profile');
     expect(currentLinks(profileHtml)).toEqual([]);
   });
 

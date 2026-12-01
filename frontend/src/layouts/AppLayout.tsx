@@ -430,17 +430,17 @@ const AccountWorkspace: React.FC = () => {
           title="New chat (⌘K)"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-6 h-6 rounded-lg bg-orange-500/10 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
+            <div className="w-6 h-6 rounded-lg bg-orange-500/10 dark:bg-orange-500/20 text-accent-text flex items-center justify-center shrink-0">
               <Plus size={16} strokeWidth={2.6} />
             </div>
-            <span className="font-bold text-sm text-slate-900 dark:text-white truncate">New chat</span>
+            <span className="font-bold text-sm text-ink truncate">New chat</span>
           </div>
           <span className="chatgpt-kbd">⌘K</span>
         </button>
 
         {/* ChatGPT Minimalist Search Bar */}
         <label className="chatgpt-search-bar">
-          <Search size={15} strokeWidth={2.2} className="text-slate-400 dark:text-zinc-500 shrink-0" />
+          <Search size={15} strokeWidth={2.2} className="text-secondary shrink-0" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -451,7 +451,7 @@ const AccountWorkspace: React.FC = () => {
             <button
               type="button"
               onClick={() => setQuery('')}
-              className="text-slate-400 hover:text-slate-600 dark:hover:text-white p-0.5"
+              className="text-secondary hover:text-secondary dark:hover:text-ink p-0.5"
             >
               <X size={12} />
             </button>
@@ -468,7 +468,7 @@ const AccountWorkspace: React.FC = () => {
           {(pinnedChats.length > 0 || pinnedProjects.length > 0) && (
             <div className="sidebar-group">
               <span className="sidebar-group-title flex items-center gap-1.5">
-                <Pin size={11} strokeWidth={2.4} className="text-orange-500" />
+                <Pin size={11} strokeWidth={2.4} className="text-accent-text" />
                 <span>Pinned</span>
               </span>
               {pinnedChats.map((chat) => renderChatRow(chat, 'pinned-'))}
@@ -479,7 +479,7 @@ const AccountWorkspace: React.FC = () => {
                     to={`/app/projects/${project.id}`}
                     title={project.name}
                   >
-                    <Folder size={14} strokeWidth={2} className="chat-item-icon text-orange-500" />
+                    <Folder size={14} strokeWidth={2} className="chat-item-icon text-accent-text" />
                     <span className="truncate flex-1">{project.name}</span>
                   </NavLink>
                   <div className="chat-item-actions">
@@ -555,7 +555,7 @@ const AccountWorkspace: React.FC = () => {
               </button>
               <button
                 type="button"
-                className="text-slate-400 hover:text-slate-700 dark:hover:text-white p-1 rounded hover:bg-slate-200/60 dark:hover:bg-zinc-800 transition cursor-pointer"
+                className="text-secondary hover:text-ink p-1 rounded hover:bg-hover/60 dark:hover:bg-hover transition cursor-pointer"
                 aria-label="Create a project"
                 title="Create a project"
                 onClick={() => setProjectModalOpen(true)}
@@ -572,7 +572,7 @@ const AccountWorkspace: React.FC = () => {
                     to={`/app/projects/${project.id}`}
                     title={project.name}
                   >
-                    <Folder size={14} strokeWidth={2} className="chat-item-icon text-orange-500" />
+                    <Folder size={14} strokeWidth={2} className="chat-item-icon text-accent-text" />
                     <span className="truncate flex-1">{project.name}</span>
                   </NavLink>
                   <div className="chat-item-actions">
@@ -600,8 +600,8 @@ const AccountWorkspace: React.FC = () => {
               className="chatgpt-bottom-row-btn"
               title="Manage members, activity and organisation settings"
             >
-              <LayoutDashboard size={16} strokeWidth={2.2} className="text-orange-500 shrink-0" />
-              <span className="font-bold text-xs text-slate-800 dark:text-zinc-200 truncate">Admin Dashboard</span>
+              <LayoutDashboard size={16} strokeWidth={2.2} className="text-accent-text shrink-0" />
+              <span className="font-bold text-xs text-ink truncate">Admin Dashboard</span>
             </NavLink>
           )}
 
@@ -612,8 +612,8 @@ const AccountWorkspace: React.FC = () => {
               className={({ isActive }) => `chatgpt-bottom-row-btn ${isActive ? 'active-bottom-btn' : ''}`}
               title="Your organisation's shared SAP BRIM answers"
             >
-              <Building2 size={16} strokeWidth={2.2} className="text-orange-500 shrink-0" />
-              <span className="font-bold text-xs text-slate-800 dark:text-zinc-200 truncate">Knowledge Hub</span>
+              <Building2 size={16} strokeWidth={2.2} className="text-accent-text shrink-0" />
+              <span className="font-bold text-xs text-ink truncate">Knowledge Hub</span>
             </NavLink>
           )}
 
@@ -622,11 +622,11 @@ const AccountWorkspace: React.FC = () => {
             <NavLink
               to="/admin"
               className={({ isActive }) =>
-                `chatgpt-bottom-row-btn ${isActive ? 'active-bottom-btn' : ''} bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30`
+                `chatgpt-bottom-row-btn ${isActive ? 'active-bottom-btn' : ''} text-ink border border-divider`
               }
               title="Super Admin Knowledge Base & Document Manager"
             >
-              <ShieldCheck size={16} strokeWidth={2.2} className="text-amber-500 shrink-0" />
+              <ShieldCheck size={16} strokeWidth={2.2} className="shrink-0" />
               <span className="font-bold text-xs truncate">
                 Admin Dashboard
               </span>
@@ -645,14 +645,14 @@ const AccountWorkspace: React.FC = () => {
                 {user?.avatar ? <img src={user.avatar} alt="" /> : userInitial}
               </span>
               <div className="flex flex-col text-left min-w-0 flex-1 leading-tight">
-                <strong className="font-bold text-xs text-slate-900 dark:text-white truncate">
+                <strong className="font-bold text-xs text-ink truncate">
                   {user?.name || 'SAP Consultant'}
                 </strong>
-                <small className="text-[10px] font-semibold text-slate-500 dark:text-zinc-400 truncate">
+                <small className="text-[10px] font-semibold text-secondary truncate">
                   {user?.email || 'Enterprise AI User'}
                 </small>
               </div>
-              <ChevronDown size={14} strokeWidth={2.2} className="text-slate-400 shrink-0" />
+              <ChevronDown size={14} strokeWidth={2.2} className="text-secondary shrink-0" />
             </button>
 
             {menuOpen && (
@@ -677,7 +677,7 @@ const AccountWorkspace: React.FC = () => {
                   <Settings size={15} strokeWidth={2} />
                   <span className="font-semibold text-xs">Settings & Theme</span>
                 </NavLink>
-                <div className="h-px bg-slate-200 dark:bg-zinc-800 my-1" />
+                <div className="h-px bg-hover dark:bg-panel my-1" />
                 <button type="button" onClick={handleLogout} className="text-rose-600 dark:text-rose-400">
                   <LogOut size={15} strokeWidth={2} />
                   <span className="font-semibold text-xs">Sign out</span>
@@ -709,11 +709,11 @@ const AccountWorkspace: React.FC = () => {
               {compactBrand}
 
               {/* Seamless Model / Assistant Title (ChatGPT style, no frozen bar) */}
-              <div className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-black/5 dark:hover:bg-white/5 transition cursor-default select-none">
-                <span className="text-sm font-bold text-slate-900 dark:text-white tracking-tight">
+              <div className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-hover/5 transition cursor-default select-none">
+                <span className="text-sm font-bold text-ink tracking-tight">
                   {BRAND_NAME}
                 </span>
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/10 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/25 uppercase tracking-wide">
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/10 dark:bg-orange-500/20 text-accent-text border border-orange-500/25 uppercase tracking-wide">
                   Enterprise AI
                 </span>
               </div>
@@ -727,7 +727,7 @@ const AccountWorkspace: React.FC = () => {
                 onClick={handleNewChat}
                 title="New chat (⌘K)"
               >
-                <Plus size={15} strokeWidth={2.6} className="text-orange-500" />
+                <Plus size={15} strokeWidth={2.6} className="text-accent-text" />
                 <span className="hidden sm:inline font-bold text-xs">New chat</span>
               </button>
             </div>
@@ -746,7 +746,7 @@ const AccountWorkspace: React.FC = () => {
               </button>
               {compactBrand}
               <div className="app-breadcrumb">
-                <strong className="font-bold text-sm text-slate-900 dark:text-white">
+                <strong className="font-bold text-sm text-ink">
                   {location.pathname === ORG_HUB_PATH
                     ? 'Knowledge Hub'
                     : location.pathname.split('/').pop()?.replace(/^\w/, (c) => c.toUpperCase()) || 'Workspace'}

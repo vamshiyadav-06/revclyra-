@@ -473,7 +473,7 @@ export const DocumentManagementPage: React.FC = () => {
     if (['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(t)) return <ImageIcon className="text-blue-500" size={18} />;
     if (['csv', 'tsv', 'json'].includes(t)) return <FileSpreadsheet className="text-emerald-500" size={18} />;
     if (['md', 'txt', 'log'].includes(t)) return <FileCode className="text-amber-500" size={18} />;
-    return <File className="text-slate-400" size={18} />;
+    return <File className="text-secondary" size={18} />;
   };
 
   // Helper status badge
@@ -511,7 +511,7 @@ export const DocumentManagementPage: React.FC = () => {
         </span>
       );
     }
-    return <span className="text-xs text-slate-500">{status}</span>;
+    return <span className="text-xs text-secondary">{status}</span>;
   };
 
   const pendingOrFailedCount = counts.pending + counts.failed;
@@ -521,7 +521,7 @@ export const DocumentManagementPage: React.FC = () => {
   }
 
   return (
-    <div className="adm-docs text-slate-900 dark:text-zinc-100">
+    <div className="adm-docs text-ink">
       {/* Toast Notification */}
       {toast && (
         <div
@@ -543,7 +543,7 @@ export const DocumentManagementPage: React.FC = () => {
           <span>{toast.message}</span>
           <button
             onClick={() => setToast(null)}
-            className="ml-2 hover:opacity-75 text-slate-400"
+            className="ml-2 hover:opacity-75 text-secondary"
           >
             <X size={14} />
           </button>
@@ -625,14 +625,14 @@ export const DocumentManagementPage: React.FC = () => {
         )}
 
         {/* Upload Section Card */}
-        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 p-5 shadow-xs space-y-4">
+        <div className="rounded-2xl bg-panel border border-divider/80 dark:border-divider p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <UploadCloud size={18} className="text-orange-500" />
+              <h2 className="text-base font-bold text-ink flex items-center gap-2">
+                <UploadCloud size={18} className="text-accent-text" />
                 Upload New Documents to Knowledge Base
               </h2>
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
+              <p className="text-xs text-secondary">
                 Supported formats: PDF, DOCX, PNG/JPG (with Optical Character Recognition), Markdown, TXT, CSV, JSON.
                 Whole folders, including subfolders, of any size are uploaded in batches with their folder structure.
               </p>
@@ -641,7 +641,7 @@ export const DocumentManagementPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => { stopUploadRef.current = true; }}
-                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 transition"
+                className="inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-xl border border-divider hover:bg-hover transition"
               >
                 <Square size={12} />
                 Stop after this batch
@@ -651,7 +651,7 @@ export const DocumentManagementPage: React.FC = () => {
               <button
                 onClick={handleUploadSubmit}
                 disabled={isUploading}
-                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl bg-orange-500 hover:bg-orange-600 text-white shadow-md shadow-orange-500/20 cursor-pointer transition active:scale-95 disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-xl bg-primary hover:bg-primary-hover text-on-primary shadow-xs cursor-pointer transition active:scale-95 disabled:opacity-50"
               >
                 {isUploading ? (
                   <>
@@ -677,7 +677,7 @@ export const DocumentManagementPage: React.FC = () => {
             className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition-all ${
               isDragging
                 ? 'border-orange-500 bg-orange-50/50 dark:bg-orange-950/20 scale-[0.99]'
-                : 'border-slate-300 dark:border-zinc-700/80 hover:border-orange-400 dark:hover:border-orange-500/50 bg-slate-50/50 dark:bg-zinc-950/30'
+                : 'border-divider dark:border-divider/80 hover:border-orange-400 dark:hover:border-orange-500/50 bg-panel/50 dark:bg-canvas/30'
             }`}
           >
             <input
@@ -704,11 +704,11 @@ export const DocumentManagementPage: React.FC = () => {
               aria-label="Select a folder to upload"
             />
             <div className="flex flex-col items-center justify-center gap-2">
-              <span className="p-3 rounded-full bg-orange-500/10 text-orange-500 dark:text-orange-400">
+              <span className="p-3 rounded-full bg-orange-500/10 text-accent-text">
                 <UploadCloud size={24} />
               </span>
-              <p className="text-sm font-semibold text-slate-800 dark:text-zinc-200">
-                Drag and drop documents or folders here, or <span className="text-orange-500 underline">browse files</span>
+              <p className="text-sm font-semibold text-ink">
+                Drag and drop documents or folders here, or <span className="text-accent-text underline">browse files</span>
               </p>
               <button
                 type="button"
@@ -716,12 +716,12 @@ export const DocumentManagementPage: React.FC = () => {
                   e.stopPropagation();
                   folderInputRef.current?.click();
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-orange-400 transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-divider bg-panel hover:border-orange-400 transition"
               >
                 <FolderUp size={13} />
                 Select a folder
               </button>
-              <p className="text-[11px] text-slate-400 dark:text-zinc-500">
+              <p className="text-[11px] text-secondary">
                 New files are safely registered as Pending without overwriting existing documents; exact duplicates are skipped.
               </p>
             </div>
@@ -730,13 +730,13 @@ export const DocumentManagementPage: React.FC = () => {
           {/* Upload progress across batches */}
           {uploadProgress && (
             <div className="space-y-1" aria-live="polite">
-              <div className="flex justify-between text-[11px] text-slate-600 dark:text-zinc-400">
+              <div className="flex justify-between text-[11px] text-secondary">
                 <span>
                   Uploading {uploadProgress.filesSent} of {uploadProgress.filesTotal} files (batch {Math.min(uploadProgress.batchesDone + 1, uploadProgress.batchesTotal)} of {uploadProgress.batchesTotal})
                 </span>
                 <span>{formatBytes(uploadProgress.bytesSent)} / {formatBytes(uploadProgress.bytesTotal)}</span>
               </div>
-              <div className="h-2 w-full bg-slate-200 dark:bg-zinc-800 rounded-full overflow-hidden">
+              <div className="h-2 w-full bg-hover dark:bg-panel rounded-full overflow-hidden">
                 <div
                   className="h-full bg-orange-500 rounded-full transition-all duration-300"
                   style={{ width: `${uploadProgress.bytesTotal ? Math.round((100 * uploadProgress.bytesSent) / uploadProgress.bytesTotal) : 0}%` }}
@@ -748,7 +748,7 @@ export const DocumentManagementPage: React.FC = () => {
           {/* Selected File Badges */}
           {selectedItems.length > 0 && (
             <div className="space-y-2 pt-2">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-zinc-400">
+              <div className="flex items-center justify-between text-xs font-semibold text-secondary">
                 <span>
                   Selected: {selectedItems.length} file(s)
                   {selectedFolders.size > 0 ? ` in ${selectedFolders.size} folder(s)` : ''} · {formatBytes(selectedBytes)}
@@ -765,19 +765,19 @@ export const DocumentManagementPage: React.FC = () => {
                 {selectedItems.slice(0, SELECTED_PREVIEW_LIMIT).map((item, idx) => (
                   <span
                     key={`${item.relativePath}-${idx}`}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700 text-xs font-medium text-slate-800 dark:text-zinc-200"
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-hover dark:bg-panel border border-divider text-xs font-medium text-ink"
                     title={item.relativePath}
                   >
-                    <FileText size={13} className="text-slate-400" />
+                    <FileText size={13} className="text-secondary" />
                     <span className="max-w-[240px] truncate">{item.relativePath}</span>
-                    <span className="text-[10px] text-slate-400">({formatBytes(item.file.size)})</span>
+                    <span className="text-[10px] text-secondary">({formatBytes(item.file.size)})</span>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
                         removeSelectedFile(idx);
                       }}
                       disabled={isUploading}
-                      className="text-slate-400 hover:text-rose-500"
+                      className="text-secondary hover:text-rose-500"
                       aria-label={`Remove ${item.relativePath}`}
                     >
                       <X size={12} />
@@ -785,7 +785,7 @@ export const DocumentManagementPage: React.FC = () => {
                   </span>
                 ))}
                 {selectedItems.length > SELECTED_PREVIEW_LIMIT && (
-                  <span className="inline-flex items-center px-3 py-1.5 text-xs text-slate-500 dark:text-zinc-400">
+                  <span className="inline-flex items-center px-3 py-1.5 text-xs text-secondary">
                     and {selectedItems.length - SELECTED_PREVIEW_LIMIT} more
                   </span>
                 )}
@@ -811,9 +811,9 @@ export const DocumentManagementPage: React.FC = () => {
         </div>
 
         {/* Document Table Section */}
-        <div className="rounded-2xl bg-white dark:bg-zinc-900 border border-slate-200/80 dark:border-zinc-800 shadow-xs overflow-hidden">
+        <div className="rounded-2xl bg-panel border border-divider/80 dark:border-divider shadow-xs overflow-hidden">
           {/* Controls: Tabs & Search */}
-          <div className="p-4 border-b border-slate-200 dark:border-zinc-800 flex flex-col md:flex-row md:items-center justify-between gap-3 bg-slate-50/50 dark:bg-zinc-950/30">
+          <div className="p-4 border-b border-divider flex flex-col md:flex-row md:items-center justify-between gap-3 bg-panel/50 dark:bg-canvas/30">
             {/* Category Filter Tabs */}
             <div className="flex items-center gap-1 overflow-x-auto pb-1 md:pb-0">
               {(
@@ -830,16 +830,16 @@ export const DocumentManagementPage: React.FC = () => {
                   onClick={() => setActiveTab(tab.id)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
                     activeTab === tab.id
-                      ? 'bg-orange-500 text-white shadow-xs'
-                      : 'text-slate-600 dark:text-zinc-400 hover:bg-slate-200/70 dark:hover:bg-zinc-800'
+                      ? 'bg-selected text-ink shadow-xs'
+                      : 'text-secondary hover:bg-hover/70 dark:hover:bg-hover'
                   }`}
                 >
                   {tab.label}
                   <span
                     className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                       activeTab === tab.id
-                        ? 'bg-white/25 text-white'
-                        : 'bg-slate-200 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300'
+                        ? 'bg-panel text-ink'
+                        : 'bg-hover dark:bg-panel text-ink dark:text-secondary'
                     }`}
                   >
                     {tab.count}
@@ -870,7 +870,7 @@ export const DocumentManagementPage: React.FC = () => {
 
               {/* Search Input */}
               <div className="relative w-full sm:w-64 md:w-72">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-secondary" />
                 <input
                   type="text"
                   placeholder="Search filename or title..."
@@ -879,7 +879,7 @@ export const DocumentManagementPage: React.FC = () => {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') fetchDocuments(activeTab, searchQuery);
                   }}
-                  className="w-full pl-9 pr-8 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-orange-500/20 focus:border-orange-500"
+                  className="w-full pl-9 pr-8 py-1.5 text-xs rounded-xl border border-divider bg-input text-ink placeholder:text-secondary focus:outline-hidden focus:ring-2 focus:ring-orange-500/20 focus:border-focus"
                 />
                 {searchQuery && (
                   <button
@@ -887,7 +887,7 @@ export const DocumentManagementPage: React.FC = () => {
                       setSearchQuery('');
                       fetchDocuments(activeTab, '');
                     }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-secondary hover:text-secondary"
                   >
                     <X size={12} />
                   </button>
@@ -899,7 +899,7 @@ export const DocumentManagementPage: React.FC = () => {
           {/* Table */}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-100/70 dark:bg-zinc-900/90 text-slate-500 dark:text-zinc-400 border-b border-slate-200 dark:border-zinc-800 uppercase font-semibold text-[10px] tracking-wider">
+              <thead className="bg-hover/70 dark:bg-panel/90 text-secondary border-b border-divider uppercase font-semibold text-[10px] tracking-wider">
                 <tr>
                   <th className="py-3 pl-4 pr-0 w-8">
                     <input
@@ -924,25 +924,25 @@ export const DocumentManagementPage: React.FC = () => {
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/60">
+              <tbody className="divide-y divide-divider dark:divide-divider/60">
                 {loading ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400">
+                    <td colSpan={8} className="py-12 text-center text-secondary">
                       <div className="flex flex-col items-center justify-center gap-2">
-                        <RefreshCw size={20} className="animate-spin text-orange-500" />
+                        <RefreshCw size={20} className="animate-spin text-accent-text" />
                         <span>Loading knowledge base documents...</span>
                       </div>
                     </td>
                   </tr>
                 ) : documents.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400">
+                    <td colSpan={8} className="py-12 text-center text-secondary">
                       <div className="flex flex-col items-center justify-center gap-2">
-                        <FileText size={24} className="text-slate-300 dark:text-zinc-700" />
-                        <span className="font-semibold text-slate-700 dark:text-zinc-300">
+                        <FileText size={24} className="text-secondary dark:text-ink" />
+                        <span className="font-semibold text-ink dark:text-secondary">
                           No documents found
                         </span>
-                        <p className="text-[11px] text-slate-400 max-w-sm">
+                        <p className="text-[11px] text-secondary max-w-sm">
                           {searchQuery
                             ? `No documents match "${searchQuery}".`
                             : `There are currently no documents in the "${activeTab}" category.`}
@@ -954,7 +954,7 @@ export const DocumentManagementPage: React.FC = () => {
                   documents.map((doc) => (
                     <tr
                       key={doc.id}
-                      className="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 transition group"
+                      className="hover:bg-hover/80 dark:hover:bg-hover/40 transition group"
                     >
                       {/* Bulk Select */}
                       <td className="py-3.5 pl-4 pr-0 w-8">
@@ -970,18 +970,18 @@ export const DocumentManagementPage: React.FC = () => {
                       {/* Filename & Title */}
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-3">
-                          <span className="p-2 rounded-xl bg-slate-100 dark:bg-zinc-800 border border-slate-200 dark:border-zinc-700/60 shrink-0">
+                          <span className="p-2 rounded-xl bg-hover dark:bg-panel border border-divider dark:border-divider/60 shrink-0">
                             {getFileIcon(doc.file_type)}
                           </span>
                           <div className="min-w-0 max-w-sm">
-                            <strong className="block font-bold text-slate-900 dark:text-white truncate">
+                            <strong className="block font-bold text-ink truncate">
                               {doc.filename}
                             </strong>
-                            <span className="block text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                            <span className="block text-[11px] text-secondary truncate">
                               {doc.title || doc.filename}
                             </span>
                             {doc.folder && (
-                              <span className="flex items-center gap-1 text-[10px] text-slate-400 dark:text-zinc-500 truncate" title={doc.folder}>
+                              <span className="flex items-center gap-1 text-[10px] text-secondary truncate" title={doc.folder}>
                                 <Folder size={11} className="shrink-0" />
                                 {doc.folder}
                               </span>
@@ -997,28 +997,28 @@ export const DocumentManagementPage: React.FC = () => {
 
                       {/* Type & Size */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 border border-slate-200 dark:border-zinc-700">
+                        <span className="inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-hover dark:bg-panel text-ink dark:text-secondary border border-divider">
                           {doc.file_type}
                         </span>
-                        <span className="ml-2 text-slate-500 dark:text-zinc-400">
+                        <span className="ml-2 text-secondary">
                           {doc.file_size_formatted || `${doc.file_size_bytes} B`}
                         </span>
                       </td>
 
                       {/* Upload Date */}
-                      <td className="py-3.5 px-4 whitespace-nowrap text-slate-500 dark:text-zinc-400 text-[11px]">
+                      <td className="py-3.5 px-4 whitespace-nowrap text-secondary text-[11px]">
                         {formatDate(doc.created_at)}
                       </td>
 
                       {/* Processing Status */}
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         {renderStatusBadge(doc.status, doc.stage)}
-                        <span className="block text-[10px] text-slate-400 dark:text-zinc-500 mt-0.5 truncate max-w-[180px]" title={doc.queue?.stage || doc.stage}>
+                        <span className="block text-[10px] text-secondary mt-0.5 truncate max-w-[180px]" title={doc.queue?.stage || doc.stage}>
                           {doc.queue?.stage || doc.stage}
                           {doc.queue && doc.queue.attempts > 1 ? ` (attempt ${doc.queue.attempts}/${doc.queue.max_attempts})` : ''}
                         </span>
                         {doc.queue?.status === 'running' && (
-                          <span className="block mt-1 h-1 w-[150px] bg-slate-200 dark:bg-zinc-800 rounded-full overflow-hidden">
+                          <span className="block mt-1 h-1 w-[150px] bg-hover dark:bg-panel rounded-full overflow-hidden">
                             <span className="block h-full bg-orange-500 rounded-full" style={{ width: `${Math.max(3, doc.queue.progress_pct)}%` }} />
                           </span>
                         )}
@@ -1026,7 +1026,7 @@ export const DocumentManagementPage: React.FC = () => {
 
                       {/* Chunks */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                        <span className="inline-block px-2.5 py-0.5 rounded-full font-bold text-xs bg-slate-100 dark:bg-zinc-800 text-slate-800 dark:text-zinc-200">
+                        <span className="inline-block px-2.5 py-0.5 rounded-full font-bold text-xs bg-hover dark:bg-panel text-ink">
                           {doc.chunk_count}
                         </span>
                       </td>
@@ -1039,7 +1039,7 @@ export const DocumentManagementPage: React.FC = () => {
                             Indexed
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-secondary">
                             <Clock size={13} />
                             Unindexed
                           </span>
@@ -1054,7 +1054,7 @@ export const DocumentManagementPage: React.FC = () => {
                             <button
                               onClick={() => handleProcessIndividual(doc.id, doc.filename)}
                               disabled={progress.is_processing}
-                              className="px-2.5 py-1 text-xs font-bold rounded-lg bg-orange-500/10 hover:bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/25 transition cursor-pointer"
+                              className="px-2.5 py-1 text-xs font-bold rounded-lg bg-orange-500/10 hover:bg-orange-500/20 text-accent-text border border-orange-500/25 transition cursor-pointer"
                               title="Process this document"
                             >
                               <Play size={11} className="inline mr-1 fill-current" />
@@ -1065,7 +1065,7 @@ export const DocumentManagementPage: React.FC = () => {
                           {/* Inspect Chunks Button */}
                           <button
                             onClick={() => handleInspect(doc.id)}
-                            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-500 hover:text-slate-800 dark:hover:text-zinc-200 transition"
+                            className="p-1.5 rounded-lg hover:bg-hover text-secondary hover:text-ink transition"
                             title="Inspect metadata and chunks"
                           >
                             <Eye size={15} />
@@ -1074,7 +1074,7 @@ export const DocumentManagementPage: React.FC = () => {
                           {/* Delete Document Button */}
                           <button
                             onClick={() => setDocToDelete(doc)}
-                            className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition"
+                            className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 text-secondary hover:text-rose-600 dark:hover:text-rose-400 transition"
                             title="Delete document and purge vectors"
                           >
                             <Trash2 size={15} />
@@ -1092,47 +1092,47 @@ export const DocumentManagementPage: React.FC = () => {
 
       {/* Completion Summary Modal */}
       {showSummaryModal && progress.summary && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl max-w-md w-full border border-slate-200 dark:border-zinc-800 p-6 shadow-2xl space-y-5 animate-in zoom-in-95">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)]/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-panel rounded-3xl max-w-md w-full border border-divider p-6 shadow-2xl space-y-5 animate-in zoom-in-95">
             <div className="text-center space-y-2">
               <span className="inline-flex p-3.5 rounded-2xl bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
                 <CheckCircle2 size={32} />
               </span>
-              <h2 className="text-lg font-black text-slate-900 dark:text-white">
+              <h2 className="text-lg font-black text-ink">
                 Document Processing Completed Successfully!
               </h2>
-              <p className="text-xs text-slate-500 dark:text-zinc-400">
+              <p className="text-xs text-secondary">
                 All selected knowledge base files have been extracted, chunked, embedded, and stored into the vector database.
               </p>
             </div>
 
-            <div className="bg-slate-50 dark:bg-zinc-950/60 rounded-2xl p-4 border border-slate-200 dark:border-zinc-800 space-y-2.5 text-xs">
-              <div className="flex justify-between items-center py-1 border-b border-slate-200/60 dark:border-zinc-800">
-                <span className="text-slate-500 dark:text-zinc-400">Documents Processed</span>
-                <strong className="font-bold text-slate-900 dark:text-white">
+            <div className="bg-panel dark:bg-canvas/60 rounded-2xl p-4 border border-divider space-y-2.5 text-xs">
+              <div className="flex justify-between items-center py-1 border-b border-divider/60 dark:border-divider">
+                <span className="text-secondary">Documents Processed</span>
+                <strong className="font-bold text-ink">
                   {progress.summary.documents_processed}
                 </strong>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-slate-200/60 dark:border-zinc-800">
-                <span className="text-slate-500 dark:text-zinc-400">Chunks Generated</span>
-                <strong className="font-bold text-orange-600 dark:text-orange-400">
+              <div className="flex justify-between items-center py-1 border-b border-divider/60 dark:border-divider">
+                <span className="text-secondary">Chunks Generated</span>
+                <strong className="font-bold text-accent-text">
                   {progress.summary.chunks_generated.toLocaleString()}
                 </strong>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-slate-200/60 dark:border-zinc-800">
-                <span className="text-slate-500 dark:text-zinc-400">Embeddings Stored</span>
+              <div className="flex justify-between items-center py-1 border-b border-divider/60 dark:border-divider">
+                <span className="text-secondary">Embeddings Stored</span>
                 <strong className="font-bold text-emerald-600 dark:text-emerald-400">
                   {progress.summary.embeddings_stored.toLocaleString()}
                 </strong>
               </div>
-              <div className="flex justify-between items-center py-1 border-b border-slate-200/60 dark:border-zinc-800">
-                <span className="text-slate-500 dark:text-zinc-400">Failed Documents</span>
-                <strong className={`font-bold ${progress.summary.failed_documents > 0 ? 'text-rose-500' : 'text-slate-700 dark:text-zinc-300'}`}>
+              <div className="flex justify-between items-center py-1 border-b border-divider/60 dark:border-divider">
+                <span className="text-secondary">Failed Documents</span>
+                <strong className={`font-bold ${progress.summary.failed_documents > 0 ? 'text-rose-500' : 'text-ink dark:text-secondary'}`}>
                   {progress.summary.failed_documents}
                 </strong>
               </div>
               <div className="flex justify-between items-center py-1">
-                <span className="text-slate-500 dark:text-zinc-400">Vector Database Verification</span>
+                <span className="text-secondary">Vector Database Verification</span>
                 <span className="inline-flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400">
                   <ShieldCheck size={14} />
                   {progress.summary.vector_database_verification}
@@ -1142,7 +1142,7 @@ export const DocumentManagementPage: React.FC = () => {
 
             <button
               onClick={() => setShowSummaryModal(false)}
-              className="w-full py-2.5 rounded-xl font-bold text-xs bg-orange-600 !text-white hover:bg-orange-500 transition cursor-pointer shadow-md"
+              className="w-full py-2.5 rounded-xl font-bold text-xs bg-primary text-on-primary hover:bg-primary-hover transition cursor-pointer shadow-md"
             >
               Done & View Knowledge Base
             </button>
@@ -1152,30 +1152,30 @@ export const DocumentManagementPage: React.FC = () => {
 
       {/* Delete Confirmation Modal */}
       {docToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl max-w-md w-full border border-slate-200 dark:border-zinc-800 p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)]/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-panel rounded-3xl max-w-md w-full border border-divider p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
             <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400">
               <span className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20">
                 <AlertTriangle size={24} />
               </span>
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="text-base font-bold text-ink">
                   Permanently Delete Document?
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                <p className="text-xs text-secondary">
                   This action removes all chunks and synchronized vectors.
                 </p>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-zinc-950/80 border border-slate-200 dark:border-zinc-800 text-xs space-y-2">
+            <div className="p-3.5 rounded-xl bg-panel dark:bg-canvas/80 border border-divider text-xs space-y-2">
               <div>
-                <span className="text-slate-500 dark:text-zinc-400">Document Filename:</span>
-                <p className="font-bold text-slate-900 dark:text-white truncate">
+                <span className="text-secondary">Document Filename:</span>
+                <p className="font-bold text-ink truncate">
                   {docToDelete.filename}
                 </p>
               </div>
-              <ul className="list-disc pl-4 space-y-1 text-slate-600 dark:text-zinc-400 text-[11px]">
+              <ul className="list-disc pl-4 space-y-1 text-secondary text-[11px]">
                 <li>Document will be unregistered from the knowledge base registry.</li>
                 <li>All <strong>{docToDelete.chunk_count} chunk(s) and dense embeddings</strong> will be purged from the vector database.</li>
                 <li>The RAG chatbot will immediately cease retrieving this document's content.</li>
@@ -1187,7 +1187,7 @@ export const DocumentManagementPage: React.FC = () => {
               <button
                 onClick={() => setDocToDelete(null)}
                 disabled={isDeleting}
-                className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 transition"
+                className="px-4 py-2 text-xs font-semibold rounded-xl border border-divider hover:bg-hover text-ink dark:text-secondary transition"
               >
                 Cancel
               </button>
@@ -1205,34 +1205,34 @@ export const DocumentManagementPage: React.FC = () => {
 
       {/* Bulk Delete Confirmation Modal */}
       {showBulkDelete && selectedDocs.length > 0 && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl max-w-md w-full border border-slate-200 dark:border-zinc-800 p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)]/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-panel rounded-3xl max-w-md w-full border border-divider p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
             <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400">
               <span className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20">
                 <AlertTriangle size={24} />
               </span>
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="text-base font-bold text-ink">
                   Permanently Delete {selectedDocs.length} Document(s)?
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-zinc-400">
+                <p className="text-xs text-secondary">
                   This action removes all chunks and synchronized vectors.
                 </p>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-zinc-950/80 border border-slate-200 dark:border-zinc-800 text-xs space-y-2">
+            <div className="p-3.5 rounded-xl bg-panel dark:bg-canvas/80 border border-divider text-xs space-y-2">
               <div>
-                <span className="text-slate-500 dark:text-zinc-400">Selected Documents:</span>
+                <span className="text-secondary">Selected Documents:</span>
                 <ul className="mt-1 max-h-32 overflow-y-auto space-y-0.5 pr-1">
                   {selectedDocs.map((d) => (
-                    <li key={d.id} className="font-bold text-slate-900 dark:text-white truncate">
+                    <li key={d.id} className="font-bold text-ink truncate">
                       {d.filename}
                     </li>
                   ))}
                 </ul>
               </div>
-              <ul className="list-disc pl-4 space-y-1 text-slate-600 dark:text-zinc-400 text-[11px]">
+              <ul className="list-disc pl-4 space-y-1 text-secondary text-[11px]">
                 <li>These documents will be unregistered from the knowledge base registry.</li>
                 <li>
                   All <strong>{selectedDocs.reduce((sum, d) => sum + d.chunk_count, 0)} chunk(s) and dense embeddings</strong>{' '}
@@ -1247,7 +1247,7 @@ export const DocumentManagementPage: React.FC = () => {
               <button
                 onClick={() => setShowBulkDelete(false)}
                 disabled={isBulkDeleting}
-                className="px-4 py-2 text-xs font-semibold rounded-xl border border-slate-300 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-300 transition"
+                className="px-4 py-2 text-xs font-semibold rounded-xl border border-divider hover:bg-hover text-ink dark:text-secondary transition"
               >
                 Cancel
               </button>
@@ -1265,25 +1265,25 @@ export const DocumentManagementPage: React.FC = () => {
 
       {/* Inspect Document Modal */}
       {docToInspect && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white dark:bg-zinc-900 rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col border border-slate-200 dark:border-zinc-800 shadow-2xl animate-in zoom-in-95 overflow-hidden">
-            <div className="p-5 border-b border-slate-200 dark:border-zinc-800 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)]/60 backdrop-blur-xs animate-in fade-in">
+          <div className="bg-panel rounded-3xl max-w-2xl w-full max-h-[85vh] flex flex-col border border-divider shadow-2xl animate-in zoom-in-95 overflow-hidden">
+            <div className="p-5 border-b border-divider flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <span className="p-2 rounded-xl bg-orange-500/10 text-orange-500">
+                <span className="p-2 rounded-xl bg-orange-500/10 text-accent-text">
                   <Database size={20} />
                 </span>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  <h3 className="text-sm font-bold text-ink">
                     {docToInspect.filename}
                   </h3>
-                  <span className="text-[11px] text-slate-400">
+                  <span className="text-[11px] text-secondary">
                     ID: {docToInspect.id}
                   </span>
                 </div>
               </div>
               <button
                 onClick={() => setDocToInspect(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-zinc-200"
+                className="p-1 rounded-lg text-secondary hover:text-secondary dark:hover:text-ink"
               >
                 <X size={18} />
               </button>
@@ -1291,66 +1291,66 @@ export const DocumentManagementPage: React.FC = () => {
 
             <div className="p-5 overflow-y-auto space-y-4 text-xs">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Status</span>
+                <div className="p-3 rounded-xl bg-panel dark:bg-canvas border border-divider">
+                  <span className="text-[10px] text-secondary uppercase font-semibold">Status</span>
                   <p className="font-bold mt-0.5">{docToInspect.status}</p>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Chunks</span>
+                <div className="p-3 rounded-xl bg-panel dark:bg-canvas border border-divider">
+                  <span className="text-[10px] text-secondary uppercase font-semibold">Chunks</span>
                   <p className="font-bold mt-0.5">{docToInspect.chunk_count}</p>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Pages</span>
+                <div className="p-3 rounded-xl bg-panel dark:bg-canvas border border-divider">
+                  <span className="text-[10px] text-secondary uppercase font-semibold">Pages</span>
                   <p className="font-bold mt-0.5">{docToInspect.page_count}</p>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800">
-                  <span className="text-[10px] text-slate-400 uppercase font-semibold">Vector Indexed</span>
+                <div className="p-3 rounded-xl bg-panel dark:bg-canvas border border-divider">
+                  <span className="text-[10px] text-secondary uppercase font-semibold">Vector Indexed</span>
                   <p className="font-bold text-emerald-500 mt-0.5">{docToInspect.vector_indexed ? 'Yes' : 'No'}</p>
                 </div>
               </div>
 
               {docToInspect.file_hash && (
-                <div className="text-[11px] font-mono p-2.5 rounded-xl bg-slate-100 dark:bg-zinc-950 text-slate-600 dark:text-zinc-400 border border-slate-200 dark:border-zinc-800 break-all">
+                <div className="text-[11px] font-mono p-2.5 rounded-xl bg-hover dark:bg-canvas text-secondary border border-divider break-all">
                   SHA-256: {docToInspect.file_hash}
                 </div>
               )}
 
               {/* Sample Chunks */}
               <div className="space-y-2">
-                <h4 className="font-bold text-slate-900 dark:text-white flex items-center justify-between">
+                <h4 className="font-bold text-ink flex items-center justify-between">
                   <span>Indexed Chunks Preview ({docToInspect.sample_chunks?.length || 0})</span>
-                  <span className="text-[10px] font-normal text-slate-400">384-dimensional vectors</span>
+                  <span className="text-[10px] font-normal text-secondary">384-dimensional vectors</span>
                 </h4>
                 {docToInspect.sample_chunks && docToInspect.sample_chunks.length > 0 ? (
                   <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                     {docToInspect.sample_chunks.map((c: any) => (
                       <div
                         key={c.id}
-                        className="p-3 rounded-xl bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-800 space-y-1.5"
+                        className="p-3 rounded-xl bg-panel dark:bg-canvas border border-divider space-y-1.5"
                       >
-                        <div className="flex items-center justify-between text-[10px] text-slate-400 font-semibold">
+                        <div className="flex items-center justify-between text-[10px] text-secondary font-semibold">
                           <span>Chunk #{c.chunk_index} (Page {c.page_number})</span>
                           <span className="inline-flex items-center gap-1 text-emerald-500">
                             <Check size={11} />
                             Vector Active
                           </span>
                         </div>
-                        <p className="text-slate-700 dark:text-zinc-300 line-clamp-3 text-[11px] leading-relaxed">
+                        <p className="text-ink dark:text-secondary line-clamp-3 text-[11px] leading-relaxed">
                           {c.text_preview}
                         </p>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-slate-400 italic text-[11px]">No chunks currently indexed for this document.</p>
+                  <p className="text-secondary italic text-[11px]">No chunks currently indexed for this document.</p>
                 )}
               </div>
             </div>
 
-            <div className="p-4 border-t border-slate-200 dark:border-zinc-800 flex justify-end">
+            <div className="p-4 border-t border-divider flex justify-end">
               <button
                 onClick={() => setDocToInspect(null)}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-slate-900 dark:bg-white !text-white dark:!text-slate-900 hover:opacity-90 transition cursor-pointer"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-primary text-on-primary hover:bg-primary-hover transition cursor-pointer"
               >
                 Close
               </button>

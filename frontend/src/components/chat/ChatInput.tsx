@@ -242,7 +242,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
       case 'pptx':
       case 'ppt':
       case 'odp':
-        return 'bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30';
+        return 'bg-orange-500/15 text-accent-text border-orange-500/30';
       case 'url':
       case 'html':
       case 'htm':
@@ -258,7 +258,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
       case 'sql':
         return 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30';
       default:
-        return 'bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30';
+        return 'bg-secondary/15 text-secondary border-divider/30';
     }
   };
 
@@ -541,18 +541,18 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`relative bg-white dark:bg-[#09090e] border rounded-2xl shadow-sm dark:shadow-2xl transition-all duration-200 flex flex-col ${
+        className={`relative bg-input border rounded-2xl shadow-sm transition-all duration-200 flex flex-col ${
           isDragging
             ? 'border-orange-500 ring-2 ring-orange-500/30 bg-orange-50/20 dark:bg-orange-950/10'
             : isListening
             ? 'border-rose-500/70 ring-2 ring-rose-500/25'
-            : 'border-slate-300 dark:border-[#1f1f2c] focus-within:border-orange-500 focus-within:ring-2 focus-within:ring-orange-500/20 focus-within:shadow-md'
+            : 'border-divider focus-within:border-orange-500 focus-within:ring-2 focus-within:ring-orange-500/20 focus-within:shadow-md'
         }`}
       >
         {/* Drag Overlay indicator */}
         {isDragging && (
           <div className="absolute inset-0 z-30 bg-orange-500/10 dark:bg-orange-500/15 backdrop-blur-[2px] rounded-2xl flex items-center justify-center border-2 border-dashed border-orange-500 pointer-events-none">
-            <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white dark:bg-[#0c0c14] border border-orange-500/40 text-orange-600 dark:text-orange-400 text-xs font-semibold shadow-lg">
+            <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-input border border-orange-500/40 text-accent-text text-xs font-semibold shadow-lg">
               <Plus className="w-4 h-4" />
               <span>Drop documents here to attach</span>
             </div>
@@ -561,7 +561,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
 
         {/* Attachment Preview Chips inside the input container */}
         {attachments.length > 0 && (
-          <div className="px-3 pt-3 pb-1 flex flex-wrap gap-2 items-center border-b border-slate-100 dark:border-[#161622]">
+          <div className="px-3 pt-3 pb-1 flex flex-wrap gap-2 items-center border-b border-divider">
             {attachments.map((att) => {
               const isPdf = att.file_type === 'pdf';
               const isDoc = att.file_type === 'docx' || att.file_type === 'doc';
@@ -572,7 +572,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
               return (
                 <div
                   key={att.id}
-                  className="group relative flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#12121a] border border-slate-200 dark:border-[#222230] text-xs transition-all hover:border-orange-400 dark:hover:border-orange-500/40 shadow-xs max-w-xs"
+                  className="group relative flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-hover dark:bg-panel border border-divider text-xs transition-all hover:border-orange-400 dark:hover:border-orange-500/40 shadow-xs max-w-xs"
                 >
                   {/* File Format Icon (thumbnail for images) */}
                   {isImage && att.thumbUrl ? (
@@ -601,13 +601,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
 
                   {/* Name and extraction status */}
                   <div className="flex flex-col min-w-0 pr-1">
-                    <span className="font-semibold text-slate-800 dark:text-slate-100 truncate max-w-[170px]" title={att.name}>
+                    <span className="font-semibold text-ink truncate max-w-[170px]" title={att.name}>
                       {att.name}
                     </span>
-                    <span className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+                    <span className="text-[10px] text-secondary flex items-center gap-1">
                       {att.status === 'extracting' && (
                         <>
-                          <Loader2 className="w-2.5 h-2.5 text-orange-500 animate-spin" />
+                          <Loader2 className="w-2.5 h-2.5 text-accent-text animate-spin" />
                           <span>{isLink ? 'Reading link...' : isImage ? 'Reading image...' : 'Extracting content...'}</span>
                         </>
                       )}
@@ -635,7 +635,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                   <button
                     type="button"
                     onClick={() => removeAttachment(att.id)}
-                    className="p-1 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-800 transition cursor-pointer"
+                    className="p-1 rounded-full text-secondary hover:text-ink hover:bg-hover transition cursor-pointer"
                     title={isLink ? 'Remove link' : 'Remove file'}
                   >
                     <X className="w-3 h-3" />
@@ -662,7 +662,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
           }
           rows={1}
           // Stays editable while an answer is generated (like ChatGPT); handleSubmit refuses to send until it ends.
-          className="w-full bg-transparent text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 text-sm px-4 pt-3.5 pb-12 focus:outline-none resize-none max-h-48 min-h-[52px]"
+          className="w-full bg-transparent text-ink placeholder-secondary text-sm px-4 pt-3.5 pb-12 focus:outline-none resize-none max-h-48 min-h-[52px]"
         />
 
         {/* Bottom Actions Bar */}
@@ -678,8 +678,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                 title="Add files, folders or links"
                 className={`flex items-center justify-center w-8 h-8 rounded-xl transition duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${
                   showAttachMenu
-                    ? 'bg-orange-500 text-white shadow-md shadow-orange-500/25 ring-2 ring-orange-500/30'
-                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-selected text-ink shadow-xs ring-2 ring-control'
+                    : 'bg-hover hover:bg-hover text-ink dark:text-secondary hover:text-ink'
                 }`}
               >
                 <Plus className={`w-4 h-4 transition-transform duration-200 ${showAttachMenu ? 'rotate-45' : ''}`} />
@@ -690,29 +690,29 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                 <div
                   ref={menuRef}
                   role="menu"
-                  className="absolute bottom-11 left-0 z-40 w-64 bg-white dark:bg-[#212129] border border-slate-200 dark:border-[#34343f] rounded-2xl shadow-xl p-1.5 animate-in fade-in zoom-in-95 duration-150"
+                  className="absolute bottom-11 left-0 z-40 w-64 bg-panel border border-divider rounded-2xl shadow-lg p-1.5 animate-in fade-in zoom-in-95 duration-150"
                 >
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => { setShowAttachMenu(false); filesInputRef.current?.click(); }}
-                    className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#1c1c28] transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-ink hover:bg-hover transition-colors cursor-pointer"
                   >
-                    <Paperclip className="w-[18px] h-[18px] shrink-0 text-slate-600 dark:text-slate-300" />
+                    <Paperclip className="w-[18px] h-[18px] shrink-0 text-secondary" />
                     <span>Upload files</span>
                   </button>
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => { setShowAttachMenu(false); folderInputRef.current?.click(); }}
-                    className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#1c1c28] transition-colors cursor-pointer"
+                    className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-ink hover:bg-hover transition-colors cursor-pointer"
                   >
-                    <FolderOpen className="w-[18px] h-[18px] shrink-0 text-slate-600 dark:text-slate-300" />
+                    <FolderOpen className="w-[18px] h-[18px] shrink-0 text-secondary" />
                     <span>Upload a folder</span>
                   </button>
                   {showLinkInput ? (
                     <div className="flex items-center gap-2 px-3 py-1.5">
-                      <Link2 className="w-[18px] h-[18px] shrink-0 text-slate-600 dark:text-slate-300" />
+                      <Link2 className="w-[18px] h-[18px] shrink-0 text-secondary" />
                       <input
                         type="url"
                         value={linkDraft}
@@ -724,7 +724,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                         }}
                         placeholder="Paste a link and press Enter"
                         aria-label="Link address"
-                        className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none"
+                        className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder-secondary focus:outline-none"
                       />
                     </div>
                   ) : (
@@ -732,9 +732,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                       type="button"
                       role="menuitem"
                       onClick={() => setShowLinkInput(true)}
-                      className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#1c1c28] transition-colors cursor-pointer"
+                      className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-ink hover:bg-hover transition-colors cursor-pointer"
                     >
-                      <Link2 className="w-[18px] h-[18px] shrink-0 text-slate-600 dark:text-slate-300" />
+                      <Link2 className="w-[18px] h-[18px] shrink-0 text-secondary" />
                       <span>Add a link</span>
                     </button>
                   )}
@@ -763,8 +763,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                 title={isListening ? 'Stop recording' : 'Voice input'}
                 className={`flex items-center justify-center w-8 h-8 rounded-xl transition duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${
                   isListening
-                    ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-600/30 animate-pulse'
-                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-md shadow-rose-600/30 animate-pulse'
+                    : 'bg-hover hover:bg-hover text-secondary hover:text-ink'
                 }`}
               >
                 {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -777,7 +777,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                 type="button"
                 onClick={onStop}
                 title="Stop generating"
-                className="flex items-center justify-center w-8 h-8 rounded-xl bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-600/30 transition duration-150 cursor-pointer"
+                className="flex items-center justify-center w-8 h-8 rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-md shadow-rose-600/30 transition duration-150 cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
               </button>
@@ -786,7 +786,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                 type="submit"
                 disabled={(!input.trim() && !attachments.some((a) => a.status === 'ready' && !!a.text)) || isExtracting}
                 title={isExtracting ? 'Reading your files and links...' : 'Send message'}
-                className="flex items-center justify-center w-8 h-8 rounded-xl bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-500 hover:to-orange-400 disabled:opacity-40 disabled:hover:from-orange-600 disabled:hover:to-orange-500 text-white shadow-md shadow-orange-500/30 transition duration-150 disabled:cursor-not-allowed cursor-pointer"
+                className="flex items-center justify-center w-8 h-8 rounded-xl bg-orange-500 hover:bg-[var(--orange-hover)] disabled:opacity-40 disabled:hover:bg-orange-500 text-on-orange shadow-xs transition duration-150 disabled:cursor-not-allowed cursor-pointer"
               >
                 {isExtracting ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -800,8 +800,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
       </form>
 
       <div className="text-center mt-2 flex items-center justify-center gap-1.5 flex-wrap">
-        <span className="text-[11px] text-slate-400 dark:text-slate-500">
-          Click <strong className="text-orange-500 font-semibold">+</strong> to add files, folders or links (or drop them here, or paste a link or screenshot). RevClyra reads them and answers from them.
+        <span className="text-[11px] text-secondary">
+          Click <strong className="text-accent-text font-semibold">+</strong> to add files, folders or links (or drop them here, or paste a link or screenshot). RevClyra reads them and answers from them.
         </span>
       </div>
     </div>

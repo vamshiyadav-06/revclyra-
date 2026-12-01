@@ -1,17 +1,23 @@
 .thinking-label {
-  display: inline-grid;
-  flex-shrink: 0;
+  position: relative;
   overflow: hidden;
   white-space: nowrap;
 }
 
-.thinking-label > span {
-  grid-area: 1 / 1;
-  justify-self: start;
+.thinking-label-step {
+  display: block;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  animation:
+    thinking-label-pass 7600ms ease-in-out infinite both,
+    thinking-label-flow 7600ms step-end infinite;
 }
 
-.thinking-label-step {
-  animation: thinking-label-pass 7600ms ease-in-out infinite both;
+@keyframes thinking-label-flow {
+  /* Only the label in its reveal, hold or fade interval sets the text width. */
+  0% { position: relative; }
+  25%, 100% { position: absolute; }
 }
 
 .thinking-label-reduced {
@@ -19,6 +25,7 @@
 }
 
 .thinking-label-final {
+  display: block;
   animation: thinking-label-in 650ms ease-in-out both;
 }
 

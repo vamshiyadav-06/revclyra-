@@ -1,63 +1,64 @@
 import React from 'react';
-import { ArrowUpRight, CalendarDays, Mail, ShieldCheck, UserRound } from 'lucide-react';
+import { CalendarDays, Mail, ShieldCheck, UserRound, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import './profile-page.css';
+
+function ProfileField({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value: string }) {
+  return (
+    <div className="profile-detail">
+      <dt><Icon size={16} aria-hidden="true" /> {label}</dt>
+      <dd>{value}</dd>
+    </div>
+  );
+}
 
 export const ProfilePage: React.FC = () => {
   const { user } = useAuth();
 
   return (
     <section className="workspace-page profile-page">
-      <div className="workspace-heading">
-        <div>
-          <span className="eyebrow">YOUR SPACE, YOURS ALONE</span>
-          <h1>Profile</h1>
-          <p>Your personal details and workspace account information.</p>
-        </div>
-      </div>
-      <div className="profile-card">
-        <div className="profile-card-top">
-          <div className="profile-avatar">
+      <header className="workspace-heading">
+        <h1><UserRound className="profile-heading-icon" size={24} aria-hidden="true" /> Profile</h1>
+        <p>Your personal details and workspace account information.</p>
+      </header>
+
+      <div className="profile-panel">
+        <div className="profile-identity">
+          <span className="profile-identity-avatar" aria-hidden="true">
             {user?.avatar ? (
-              <img src={user.avatar} alt={user.name} />
-            ) : user?.name ? (
-              user.name.charAt(0).toUpperCase()
+              <img src={user.avatar} alt="" />
             ) : (
-              'C'
+              user?.name?.charAt(0).toUpperCase() || <UserRound size={16} />
             )}
-          </div>
-          <div>
-            <h2>{user?.name || 'SAP Consultant'}</h2>
-            <span>Connected enterprise profile</span>
-          </div>
-        </div>
-        <div className="profile-field">
-          <span>
-            <UserRound size={15} /> Full name
           </span>
-          <strong>{user?.name || 'Not provided'}</strong>
-        </div>
-        <div className="profile-field">
-          <span>
-            <Mail size={15} /> Email address
-          </span>
-          <strong>{user?.email || 'Not provided'}</strong>
-        </div>
-        {user?.dateOfBirth && (
-          <div className="profile-field">
-            <span>
-              <CalendarDays size={15} /> Date of birth
-            </span>
-            <strong>{user.dateOfBirth}</strong>
+          <div className="profile-identity-text">
+            <strong>{user?.name || 'Not provided'}</strong>
+            <span>{user?.email || 'Not provided'}</span>
+            <span className="profile-connection">Connected enterprise profile</span>
           </div>
-        )}
-        <div className="profile-field">
-          <span>
-            <ShieldCheck size={15} /> Security Model
-          </span>
-          <strong>
-            JWT Enterprise Isolation <ArrowUpRight size={13} />
-          </strong>
         </div>
+        <section className="profile-section" aria-labelledby="profile-personal-heading">
+          <h2 id="profile-personal-heading">
+            <span className="profile-section-icon" aria-hidden="true"><UserRound size={16} /></span>
+            Personal Information
+          </h2>
+          <dl className="profile-details">
+            <ProfileField icon={UserRound} label="Full name" value={user?.name || 'Not provided'} />
+            <ProfileField icon={Mail} label="Email address" value={user?.email || 'Not provided'} />
+            {user?.dateOfBirth && <ProfileField icon={CalendarDays} label="Date of birth" value={user.dateOfBirth} />}
+          </dl>
+        </section>
+
+        <section className="profile-section" aria-labelledby="profile-security-heading">
+          <h2 id="profile-security-heading">
+            <span className="profile-section-icon" aria-hidden="true"><ShieldCheck size={16} /></span>
+            Account Security
+          </h2>
+          <dl className="profile-security">
+            <dt>Security Model</dt>
+            <dd>JWT Enterprise Isolation</dd>
+          </dl>
+        </section>
       </div>
     </section>
   );

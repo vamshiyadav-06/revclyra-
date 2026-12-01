@@ -50,10 +50,43 @@ const classBefore = (html: string, marker: string, tag: 'span' | 'div' | 'button
 };
 
 describe('answer header', () => {
+  it('renders the Sources label and both count badges only for administrators', () => {
+    const message = answer({
+      citations: [{ document: 'Fixture guide', page: 1, score: 0.9, snippet: 'Fixture excerpt' }],
+      web_sources: [{ title: 'Fixture help', url: 'https://help.sap.com/', domain: 'help.sap.com', snippet: 'Fixture help excerpt' }],
+    });
+    auth.user = { is_admin: false };
+    try {
+      expect(render(message)).not.toContain('Sources (2)');
+      auth.user = { is_admin: true };
+      const html = render(message);
+      expect(html).toMatch(/<button[^>]*class="answer-sources [^"]*"[^>]*>.*?<span[^>]*>Sources \(2\)<\/span>/);
+      expect(html).toMatch(/class="answer-sources-kb [^"]*">1 KB<\/span>/);
+      expect(html).toMatch(/class="answer-sources-web [^"]*">1 Web<\/span>/);
+      expect(render(answer())).toContain('Sources (0)');
+      expect(render(message, true)).not.toContain('Sources (2)');
+    } finally {
+      auth.user = null;
+    }
+  });
+
+  it('applies the user message colour to the bubble inside the shared chat canvas', () => {
+    const user = render(answer({ role: 'user' }));
+    expect(user).toContain('transition-colors border-b border-divider bg-canvas');
+    expect(user).toMatch(/class="prose-sap [^"]*\bbg-user-message\b[^"]*"/);
+    expect(render(answer())).not.toContain('bg-user-message');
+  });
+
   it('shows the RC loader, ordered topic labels and original dots together before streaming text', () => {
     const html = render(answer({ content: '', token_usage: undefined }), true, 'Private admin stage', 'How do payment lots work?');
     const row = html.match(/<div role="status" class="[^"]*items-center[^"]*">(.*?)<\/div>/)?.[1];
-    expect(row).toMatch(/<img src="[^"]*signature-rc-loader\.svg[^"]*" alt="" class="size-8 shrink-0 me-1\.5"\/>/);
+    expect(html).toContain('thinking-indicator inline-flex items-center gap-[8px]');
+    expect(row).toContain('<picture class="size-8 shrink-0">');
+    expect(row).toMatch(/<source media="\(prefers-reduced-motion: reduce\)" srcSet="[^"]*signature-rc\.svg[^"]*"\/>/);
+    expect(row).toMatch(/<img src="[^"]*signature-rc-loader\.svg[^"]*" alt="" class="size-full"\/>/);
+    expect(row).toContain('inline-flex items-center gap-[6px]');
+    expect(row).toContain('thinking-dots inline-flex shrink-0 items-center gap-[4px]');
+    expect(row?.match(/>Processing<\/span>/g)).toHaveLength(1);
     expect(Array.from(row!.matchAll(/thinking-label-step" style="animation-delay:(\d+)ms">([^<]+)/g), ([, delay, text]) => [delay, text])).toEqual([
       ['0', 'SOM'], ['1900', 'CC'], ['3800', 'CI'], ['5700', 'FI-CA'],
     ]);
@@ -67,7 +100,6 @@ describe('answer header', () => {
     expect(html).not.toContain('Private admin stage');
     expect(html).not.toContain('>RevClyra</span>');
     expect(html).not.toContain('clyptusap-icon.png');
-    expect(html).not.toContain('signature-rc.svg');
     expect(html).not.toContain('shadow-orange-500/25');
     expect(html).toContain('Counting tokens…');
   });
@@ -110,15 +142,20 @@ describe('answer header', () => {
     }
   });
 
-  it('fades the original Signature RC paths in sequence without moving or clipping them', () => {
-    const paths = (svg: string) => svg.match(/<path\b[^>]*>/g)?.map((path) => path.replace(/ class="[^"]+"/, ''));
-    expect(paths(staticSignature)).toEqual(paths(animatedSignature));
-    expect(paths(staticSignature)).toHaveLength(3);
+  it('fades the original filled RC paths with the Signature pulse timing', () => {
+    const filledPaths = (svg: string) => Array.from(
+      svg.matchAll(/<path[^>]* d="([^"]+)" fill="([^"]+)"/g),
+      ([, path, color]) => [path, color],
+    );
+    expect(filledPaths(animatedSignature)).toHaveLength(3);
+    expect(filledPaths(animatedSignature)).toEqual(filledPaths(staticSignature));
     expect(animatedSignature).toContain('viewBox="0 0 100 100"');
-    expect(animatedSignature).toContain('.c{animation:pulse 1.8s ease-in-out infinite}.r{animation:pulse 1.8s .4s ease-in-out infinite}.m{animation:pulse 1.8s .8s ease-in-out infinite}');
+    expect(animatedSignature).toContain('.c{animation:pulse 1.8s ease-in-out infinite}');
+    expect(animatedSignature).toContain('.r{animation:pulse 1.8s .4s ease-in-out infinite}');
+    expect(animatedSignature).toContain('.m{animation:pulse 1.8s .8s ease-in-out infinite}');
     expect(animatedSignature).toContain('@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}');
     expect(animatedSignature).toContain('@media(prefers-reduced-motion:reduce){.c,.r,.m{animation:none}}');
-    expect(animatedSignature).not.toMatch(/<clipPath\b|transform:|@keyframes burst/);
+    expect(animatedSignature).not.toMatch(/stroke-dash|transform:|filter:|shadow/);
     expect(staticSignature).not.toMatch(/<style\b|<animate\b|animation:/);
   });
 

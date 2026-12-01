@@ -37,7 +37,7 @@ export const TokenBalance: React.FC<{ wallet: TokenWallet | null; now?: number }
       className={`mx-auto mb-2 w-fit px-3 py-1 rounded-full text-[11px] font-medium tabular-nums select-none border ${
         empty
           ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800/50'
-          : 'bg-orange-50 dark:bg-orange-950/30 text-orange-800 dark:text-orange-300 border-orange-200 dark:border-orange-800/50'
+          : 'bg-orange-50 dark:bg-orange-950/30 text-accent-text border-orange-200 dark:border-orange-800/50'
       }`}
     >
       {empty ? OUT_OF_TOKENS_MESSAGE : `${fmt(wallet.balance)} of ${fmt(TOKEN_ALLOWANCE)} tokens left`}

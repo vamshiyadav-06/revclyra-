@@ -15,10 +15,9 @@ describe('organisation sign-in background', () => {
 });
 
 describe('admin Accounts panel theme', () => {
-  it('keeps console-specific dark palette overrides behind the dark theme selector', () => {
+  it('inherits both Signature palettes from the application shell', () => {
     const palettes = rules.filter(({ selector, declarations }) => selector.includes('.org-console') && /--surface\s*:/.test(declarations));
-    expect(palettes.length).toBeGreaterThan(0);
-    for (const { selector } of palettes) expect(selector).toMatch(/^\.dark /);
+    expect(palettes).toHaveLength(0);
     expect(rules.find(({ selector }) => selector === '.org-console')?.declarations).toContain('color:var(--text)');
   });
 
@@ -37,7 +36,7 @@ describe('admin Accounts panel theme', () => {
 });
 
 describe('Knowledge & AI sidebar theme', () => {
-  it('uses the shared grey hover fill across submenus and removes the Hub highlight when a topic is selected', () => {
+  it('uses the shared hover fill across submenus and removes the Hub highlight when a topic is selected', () => {
     const consoleCss = readFileSync(new URL('../../pages/organisation/org-console.css', import.meta.url), 'utf8');
     expect(consoleCss).toMatch(/\.org-console-hub-link\[data-topic-selected\]:not\(:hover\)\s*\{\s*background:\s*transparent;/);
     expect(consoleCss).toMatch(/\.org-console-subnav \.adm-nav-link:hover,\s*\.org-console-hub-link:hover\s*\{\s*background:\s*var\(--adm-sidebar-hover\);/);

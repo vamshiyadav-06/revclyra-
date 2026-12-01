@@ -37,7 +37,7 @@ export const TokenMeterBadge: React.FC<TokenMeterBadgeProps> = ({ streaming = fa
     return (
       <span title={TOKEN_ESTIMATE_NOTE} className={badgeClass}>
         <span aria-hidden="true">😊</span>
-        <Zap className="w-3 h-3 text-orange-500 animate-pulse" aria-hidden="true" />
+        <Zap className="w-3 h-3 text-accent-text animate-pulse" aria-hidden="true" />
         <span>Counting tokens…</span>
       </span>
     );

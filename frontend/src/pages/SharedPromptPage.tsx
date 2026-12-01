@@ -25,30 +25,30 @@ export const SharedPromptPage: React.FC = () => {
   }, [token]);
 
   return (
-    <div className="min-h-screen bg-[#fbfbf9] dark:bg-black text-slate-800 dark:text-slate-100 flex flex-col">
-      <header className="px-4 sm:px-8 py-4 border-b border-slate-200 dark:border-[#14141e]">
+    <div className="min-h-screen bg-canvas text-ink flex flex-col">
+      <header className="px-4 sm:px-8 py-4 border-b border-divider">
         <BrandLogo />
       </header>
 
       <main className="flex-1 w-full max-w-3xl mx-auto px-4 py-10">
         {notFound ? (
-          <p className="text-center text-sm text-slate-500 dark:text-slate-400">This shared prompt doesn't exist or was removed.</p>
+          <p className="text-center text-sm text-secondary">This shared prompt doesn't exist or was removed.</p>
         ) : prompt === null ? (
           <div className="flex justify-center py-10">
-            <Loader2 className="w-6 h-6 animate-spin text-orange-500" />
+            <Loader2 className="w-6 h-6 animate-spin text-accent-text" />
           </div>
         ) : (
           <>
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-4">
+            <p className="text-xs font-semibold uppercase tracking-wider text-secondary mb-4">
               {answer ? 'Shared answer' : 'Shared prompt'}
             </p>
             <div className="flex justify-end">
-              <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-4 py-2.5 bg-orange-50/80 dark:bg-[#13131d] border border-orange-200/70 dark:border-orange-500/20 text-sm leading-relaxed whitespace-pre-wrap break-words">
+              <div className="max-w-[85%] rounded-2xl rounded-tr-sm px-4 py-2.5 bg-user-message border border-divider text-sm leading-relaxed whitespace-pre-wrap break-words">
                 {prompt}
               </div>
             </div>
             {answer && (
-              <div className="mt-6 prose-sap text-sm text-slate-800 dark:text-slate-200 leading-relaxed break-words">
+              <div className="mt-6 prose-sap text-sm text-ink leading-relaxed break-words">
                 <ReactMarkdown remarkPlugins={[remarkGfm]} components={{
                   img: () => null,
                   a: ({ href, children }) => {
@@ -62,7 +62,7 @@ export const SharedPromptPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('/app', { state: { prefillPrompt: prompt } })}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold shadow-md shadow-orange-500/20 transition cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-on-primary text-sm font-semibold shadow-xs transition cursor-pointer"
               >
                 Ask RevClyra this question
                 <ArrowRight className="w-4 h-4" />

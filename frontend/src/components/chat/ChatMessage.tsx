@@ -10,6 +10,7 @@ import { SourceTypeBadge } from './SourceTypeBadge';
 import { TokenMeterBadge } from './TokenMeterBadge';
 import type { TokenWallet } from './TokenBalance';
 import { CitationModal } from './CitationModal';
+import './answer-sources.css';
 import { SharePromptModal } from './SharePromptModal';
 import { isStoredMessage, toSpeechText } from './messageUtils';
 import { AnswerMarkdown } from './AnswerMarkdown';
@@ -62,7 +63,7 @@ const speechChunks = (text: string, max = 200): string[] => {
 };
 
 const promptActionClass =
-  'p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 dark:text-slate-500 dark:hover:text-slate-200 dark:hover:bg-slate-800 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent';
+  'p-1.5 rounded-lg text-secondary hover:text-ink hover:bg-hover transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent';
 
 const parseUserMessageContent = (content: string) => {
   const match = content.match(/^\[Attached:\s*(.+?)\]\n\n([\s\S]*)$/);
@@ -122,7 +123,6 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
   const hasCitations = !!(message.citations && message.citations.length > 0);
   const hasWebSources = !!(message.web_sources && message.web_sources.length > 0);
-  const hasSources = !isUser && (hasCitations || hasWebSources);
   const sourceCount = (message.citations?.length || 0) + (message.web_sources?.length || 0);
 
   // A prompt copies without its "[Attached: …]" prefix; an answer copies as-is.
@@ -225,13 +225,13 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
   return (
     <>
-      <div className={`py-6 px-4 md:px-8 transition-colors ${isUser ? 'bg-[#fbfbf9] dark:bg-[#07070b] border-b border-[#e8e8e3] dark:border-[#14141e]' : 'bg-[#ffffff] dark:bg-[#000000] border-b border-[#ecece8] dark:border-[#101016]'}`}>
+      <div className="py-6 px-4 md:px-8 transition-colors border-b border-divider bg-canvas">
         <div className={`max-w-4xl mx-auto flex gap-4 items-start ${isUser ? 'flex-row-reverse' : ''}`}>
           {/* Avatar */}
           {!isThinking && (isUser ? (
             <div className="shrink-0 mt-0.5">
-              <div className="w-8 h-8 rounded-xl bg-[#f0f0ec] dark:bg-[#12121a] border border-[#dcdcd6] dark:border-[#20202e] flex items-center justify-center text-slate-700 dark:text-slate-200 font-semibold text-xs shadow-sm">
-                <User className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+              <div className="w-8 h-8 rounded-xl bg-panel border border-divider flex items-center justify-center text-ink font-semibold text-xs shadow-sm">
+                <User className="w-4 h-4 text-secondary" />
               </div>
             </div>
           ) : (
@@ -251,7 +251,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                     showFinalTopic={showFinalThinkingTopic}
                   />
                 ) : (
-                  <span className="text-xs leading-6 font-semibold text-slate-800 dark:text-slate-200">
+                  <span className="text-xs leading-6 font-semibold text-ink">
                     {isUser ? 'You' : BRAND_NAME}
                   </span>
                 )}
@@ -278,14 +278,14 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                           </span>
                         )}
                         {message.source_scores && Object.keys(message.source_scores).length > 0 && (
-                          <span className="inline-flex items-center gap-2 flex-wrap px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700/60 shadow-sm">
+                          <span className="inline-flex items-center gap-2 flex-wrap px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-hover dark:bg-panel/90 text-ink border border-divider dark:border-divider/60 shadow-sm">
                             {Object.entries(message.source_scores).map(([source, score]) => (
-                              <span key={source} className={source === message.source_type ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'text-slate-500 dark:text-slate-400'}>
+                              <span key={source} className={source === message.source_type ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'text-secondary'}>
                                 {source === message.source_type ? '🏆 ' : ''}{source.replaceAll('_', ' ')} {Math.round(score * 100)}%
                               </span>
                             ))}
                             {message.winning_score !== undefined && (
-                              <span className="border-l border-slate-300 dark:border-slate-700 pl-2 font-semibold">selected score {Math.round(message.winning_score * 100)}%</span>
+                              <span className="border-l border-divider pl-2 font-semibold">selected score {Math.round(message.winning_score * 100)}%</span>
                             )}
                           </span>
                         )}
@@ -304,7 +304,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
             {/* Body Content */}
             {isUser && isEditing ? (
-              <div className="w-full max-w-[85%] rounded-2xl px-3 py-2.5 bg-white dark:bg-[#0b0b12] border border-orange-300 dark:border-orange-500/40 shadow-sm">
+              <div className="w-full max-w-[85%] rounded-2xl px-3 py-2.5 bg-input border border-control shadow-sm">
                 <textarea
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
@@ -319,13 +319,13 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                   autoFocus
                   rows={Math.min(8, Math.max(2, draft.split('\n').length))}
                   aria-label="Edit your question"
-                  className="w-full resize-y bg-transparent text-sm text-slate-800 dark:text-slate-200 leading-relaxed outline-none"
+                  className="w-full resize-y bg-transparent text-sm text-ink leading-relaxed outline-none"
                 />
                 <div className="mt-2 flex justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => setIsEditing(false)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-secondary bg-hover hover:bg-hover transition cursor-pointer"
                   >
                     Cancel
                   </button>
@@ -333,26 +333,26 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                     type="button"
                     onClick={submitEdit}
                     disabled={!draft.trim() || editDisabled}
-                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold text-on-primary bg-primary hover:bg-primary-hover transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Send
                   </button>
                 </div>
               </div>
             ) : isThinking ? null : (
-              <div className={`prose-sap text-sm text-slate-800 dark:text-slate-200 leading-relaxed break-words ${isUser ? 'max-w-[85%] rounded-2xl rounded-tr-sm px-4 py-2.5 bg-orange-50/80 dark:bg-[#13131d] border border-orange-200/70 dark:border-orange-500/20' : ''}`}>
+              <div className={`prose-sap text-sm text-ink leading-relaxed break-words ${isUser ? 'max-w-[85%] rounded-2xl rounded-tr-sm px-4 py-2.5 bg-user-message border border-divider' : ''}`}>
                 {isUser && effectiveAttachments && effectiveAttachments.length > 0 && (
                   <div className="flex flex-wrap gap-2 mb-3 not-prose">
                     {effectiveAttachments.map((att, idx) => (
                       <div
                         key={idx}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-orange-50/90 dark:bg-[#13131d] border border-orange-200 dark:border-orange-500/30 text-xs text-orange-950 dark:text-orange-200 shadow-xs"
+                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-orange-50/90 dark:bg-panel border border-orange-200 dark:border-orange-500/30 text-xs text-orange-950 dark:text-orange-200 shadow-xs"
                       >
-                        <span className="p-1 rounded-lg bg-orange-100 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400">
+                        <span className="p-1 rounded-lg bg-orange-100 dark:bg-orange-500/20 text-accent-text">
                           <FileText className="w-3.5 h-3.5" />
                         </span>
                         <span className="font-semibold">{att.name}</span>
-                        {att.details && <span className="text-[10px] text-slate-500 dark:text-slate-400">({att.details})</span>}
+                        {att.details && <span className="text-[10px] text-secondary">({att.details})</span>}
                       </div>
                     ))}
                   </div>
@@ -410,7 +410,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                       aria-label="Good response"
                       aria-pressed={feedback === 'up'}
                     >
-                      <ThumbsUp className={`w-4 h-4 ${feedback === 'up' ? 'text-slate-800 dark:text-slate-100' : ''}`} fill={feedback === 'up' ? 'currentColor' : 'none'} />
+                      <ThumbsUp className={`w-4 h-4 ${feedback === 'up' ? 'text-ink' : ''}`} fill={feedback === 'up' ? 'currentColor' : 'none'} />
                     </button>
                     <button
                       type="button"
@@ -420,7 +420,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                       aria-label="Bad response"
                       aria-pressed={feedback === 'down'}
                     >
-                      <ThumbsDown className={`w-4 h-4 ${feedback === 'down' ? 'text-slate-800 dark:text-slate-100' : ''}`} fill={feedback === 'down' ? 'currentColor' : 'none'} />
+                      <ThumbsDown className={`w-4 h-4 ${feedback === 'down' ? 'text-ink' : ''}`} fill={feedback === 'down' ? 'currentColor' : 'none'} />
                     </button>
                   </>
                 )}
@@ -485,8 +485,8 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                 on the inner span: the global `button{color:inherit}` in index.css is unlayered and beats
                 Tailwind colour utilities on <button>. */}
             {!isUser && !isStreaming && displayContent && onRegenerate && (
-              <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                <Info className="mt-[3px] w-3.5 h-3.5 shrink-0 text-slate-400 dark:text-slate-500" aria-hidden="true" />
+              <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-secondary">
+                <Info className="mt-[3px] w-3.5 h-3.5 shrink-0 text-secondary" aria-hidden="true" />
                 <span>
                   {BRAND_NAME} can make mistakes. If you think this answer is not correct, click{' '}
                   <button
@@ -494,9 +494,9 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                     onClick={handleRegenerate}
                     disabled={editDisabled}
                     title={editDisabled ? 'Wait for the current answer to finish' : undefined}
-                    className="group whitespace-nowrap rounded-sm font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="group whitespace-nowrap rounded-sm font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    <span className="text-orange-600 dark:text-orange-400 underline decoration-orange-300 dark:decoration-orange-500/50 underline-offset-2 transition-colors group-hover:text-orange-700 dark:group-hover:text-orange-300 group-hover:decoration-current group-disabled:no-underline">
+                    <span className="text-accent-text underline decoration-orange-300 dark:decoration-orange-500/50 underline-offset-2 transition-colors group-hover:text-accent-text group-hover:decoration-current group-disabled:no-underline">
                       <RefreshCw className="inline-block w-3 h-3 mr-1 align-[-0.125em]" aria-hidden="true" />
                       Regenerate
                     </span>
@@ -529,22 +529,18 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               <div className="mt-3.5 pt-2 flex items-center gap-2">
                 <button
                   onClick={() => setShowSourcesModal(true)}
-                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl transition text-xs font-medium shadow-xs group cursor-pointer ${
-                    hasSources
-                      ? 'bg-orange-50/90 dark:bg-[#12121e] hover:bg-orange-100 dark:hover:bg-[#1a1a2c] text-orange-950 dark:text-orange-200 border border-orange-200 dark:border-orange-500/35 hover:border-orange-400 dark:hover:border-orange-500/60'
-                      : 'bg-slate-100 dark:bg-slate-900/70 hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-800'
-                  }`}
+                  className="answer-sources inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border transition text-xs font-medium shadow-xs group cursor-pointer"
                   title="Admin Only: View internal sources & citations"
                 >
-                  <Eye className="w-3.5 h-3.5 text-orange-500 group-hover:scale-110 transition-transform" />
-                  <span className="font-semibold">Sources ({sourceCount})</span>
+                  <Eye aria-hidden="true" className="answer-sources-eye w-3.5 h-3.5 shrink-0 group-hover:scale-110 transition-transform" />
+                  <span className="font-semibold whitespace-nowrap">Sources ({sourceCount})</span>
                   {hasCitations && (
-                    <span className="px-1.5 py-0.2 rounded bg-orange-200/70 dark:bg-orange-950/80 text-[10px] text-orange-800 dark:text-orange-300 font-mono font-bold">
+                    <span className="answer-sources-kb px-1.5 py-0.2 rounded text-[10px] font-mono font-bold whitespace-nowrap">
                       {message.citations!.length} KB
                     </span>
                   )}
                   {hasWebSources && (
-                    <span className="px-1.5 py-0.2 rounded bg-cyan-200/70 dark:bg-cyan-950/80 text-[10px] text-cyan-800 dark:text-cyan-300 font-mono font-bold">
+                    <span className="answer-sources-web px-1.5 py-0.2 rounded text-[10px] font-mono font-bold whitespace-nowrap">
                       {message.web_sources!.length} Web
                     </span>
                   )}

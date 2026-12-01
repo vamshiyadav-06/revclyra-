@@ -26,28 +26,28 @@ describe('light surfaces outside the main workspace', () => {
   it('renders the admin sign-in page and fields with light backgrounds and dark text', () => {
     vi.stubGlobal('window', { location: { search: '' } });
     const html = render(<AdminLoginPage />);
-    expect(html).toContain('min-h-screen bg-white dark:bg-[#06070b]');
-    expect(html).toContain('bg-white/90 dark:bg-[#0c0e14]/90');
-    expect(html).toMatch(/<input[^>]*bg-white dark:bg-\[#12151f\][^>]*text-slate-900 dark:text-white/);
+    expect(html).toContain('min-h-screen bg-canvas text-ink');
+    expect(html).toContain('bg-panel backdrop-blur-xl border border-divider');
+    expect(html).toMatch(/<input[^>]*bg-input border border-control[^>]*text-ink/);
   });
 
   it('renders the admin loading screen in light mode', () => {
     auth.loading = true;
     const html = render(<AdminProtectedRoute><div>Admin content</div></AdminProtectedRoute>);
-    expect(html).toContain('min-h-screen bg-white dark:bg-[#07090e]');
+    expect(html).toContain('min-h-screen bg-canvas');
     expect(html).not.toContain('Admin content');
   });
 
   it('renders the admin access-denied screen in light mode without granting access', () => {
     const html = render(<AdminProtectedRoute><div>Admin content</div></AdminProtectedRoute>);
-    expect(html).toContain('min-h-screen bg-white dark:bg-[#06080d]');
+    expect(html).toContain('min-h-screen bg-canvas');
     expect(html).toContain('Administrator Privileges Required');
     expect(html).not.toContain('Admin content');
   });
 
   it('renders the Guide modal with light cards and readable text', () => {
     const html = render(<AssistantGuideModal isOpen onClose={vi.fn()} />);
-    expect(html).toContain('bg-white dark:bg-[#09090f]');
-    expect(html).toContain('text-slate-800 dark:text-slate-200');
+    expect(html).toContain('bg-panel border border-divider');
+    expect(html).toContain('text-ink');
   });
 });

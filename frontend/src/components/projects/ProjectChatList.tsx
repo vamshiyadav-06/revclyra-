@@ -29,7 +29,7 @@ export const ProjectChatList: React.FC<{ projectId: string; chats: Chat[] | null
     return (
       <div className="project-chat-list">
         <div className="project-empty">
-          <MessageSquarePlus size={24} className="text-orange-500 mb-2" aria-hidden="true" />
+          <MessageSquarePlus size={24} className="text-accent-text mb-2" aria-hidden="true" />
           <strong>Start a new conversation in this project</strong>
           <span>Chats you start here are saved in this project.</span>
           <Link className="button button-dark button-small mt-3" to={newChatInProjectPath(projectId)}>

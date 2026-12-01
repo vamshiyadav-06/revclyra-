@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 
 export function SettingsSection({ title, description, icon: Icon, children, className = '' }: {
   title: string;
-  description: string;
+  description?: string;
   icon: LucideIcon;
   children: ReactNode;
   className?: string;
@@ -15,7 +15,7 @@ export function SettingsSection({ title, description, icon: Icon, children, clas
         <span className="settings-icon"><Icon size={17} aria-hidden="true" /></span>
         <div>
           <h2 id={id}>{title}</h2>
-          <p>{description}</p>
+          {description && <p>{description}</p>}
         </div>
       </div>
       <div className="settings-group-content">{children}</div>
