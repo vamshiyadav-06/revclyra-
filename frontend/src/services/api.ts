@@ -370,6 +370,110 @@ export const apiDeleteAllMemories = async (): Promise<void> => {
 };
 
 // Messages API
+export interface DiscoveryQuestion {
+  id: string;
+  requirement_key: string;
+  category: string;
+  title?: string;
+  description?: string;
+  text: string;
+  input_type: string;
+  required: boolean;
+  allow_custom: boolean;
+  options?: string[];
+  recommended_option?: string | null;
+  recommendation_explanation?: string | null;
+  resolves_conflict?: boolean;
+}
+
+export interface DiscoveryFinding {
+  requirement_key: string;
+  explanation?: string;
+  description?: string;
+  values?: string[];
+}
+
+export interface DiscoverySession {
+  id: string;
+  chat_id: string;
+  message_id?: string | null;
+  answer_message_id?: string | null;
+  answer_message_content?: string | null;
+  document_type: string;
+  initial_request?: string;
+  status: string;
+  requirements: Record<string, { value: unknown; source: string; confirmation: string; confidence: number }>;
+  assumptions: string[];
+  ambiguities: DiscoveryFinding[];
+  conflicts: DiscoveryFinding[];
+  questions: DiscoveryQuestion[];
+  active_question_batch_id?: string | null;
+  completed_question_batch_ids?: string[];
+  answers: Record<string, unknown>;
+  unresolved_critical: string[];
+  version: number;
+  approved_at?: string | null;
+  generation_status?: string | null;
+  generation_progress?: { stage?: string; completed?: number; total?: number; active_section_id?: string; message?: string } | null;
+  generation_sections: Array<{ id: string; title: string; status: string; technical: boolean; requirement_ids: string[] }>;
+  traceability_matrix: Array<{ requirement_id: string; approved_requirement: string; document_section: string; coverage_status: string; evidence_reference: string }>;
+  quality_report?: Record<string, any> | null;
+  generated_message_id?: string | null;
+}
+
+export const apiStartDocumentDiscovery = async (chatId: string, initialRequest: string): Promise<DiscoverySession> => {
+  const resp = await authFetch(`${API_BASE_URL}/document-discovery`, {
+    method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, initial_request: initialRequest }),
+  });
+  if (!resp.ok) throw new Error('Could not start the RFP questionnaire');
+  return resp.json();
+};
+
+export const apiGetActiveDocumentDiscovery = async (chatId: string): Promise<DiscoverySession | null> => {
+  const resp = await authFetch(`${API_BASE_URL}/document-discovery/chat/${chatId}/active`, { headers: { ...authHeaders() } });
+  if (!resp.ok) throw new Error('Could not restore the RFP questionnaire');
+  return resp.json();
+};
+
+export const apiGetDocumentDiscovery = async (sessionId: string): Promise<DiscoverySession> => {
+  const resp = await authFetch(`${API_BASE_URL}/document-discovery/${sessionId}`, { headers: { ...authHeaders() } });
+  if (!resp.ok) throw new Error('Could not refresh RFP generation status');
+  return resp.json();
+};
+
+export const apiSubmitDocumentDiscoveryAnswers = async (session: DiscoverySession, answers: Record<string, unknown>): Promise<DiscoverySession> => {
+  const resp = await authFetch(`${API_BASE_URL}/document-discovery/${session.id}/answers`, {
+    method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version: session.version, answers }),
+  });
+  if (!resp.ok) throw new Error(resp.status === 409 ? 'The questionnaire changed. Reload it and try again.' : 'Could not save questionnaire answers');
+  return resp.json();
+};
+
+export const apiApproveDocumentDiscovery = async (session: DiscoverySession): Promise<DiscoverySession> => {
+  const resp = await authFetch(`${API_BASE_URL}/document-discovery/${session.id}/approve?version=${session.version}`, {
+    method: 'POST', headers: { ...authHeaders() },
+  });
+  if (!resp.ok) throw new Error('Resolve critical requirements before approving');
+  return resp.json();
+};
+
+export const apiCancelDocumentDiscovery = async (session: DiscoverySession): Promise<DiscoverySession> => {
+  const resp = await authFetch(`${API_BASE_URL}/document-discovery/${session.id}/cancel`, {
+    method: 'POST', headers: { ...authHeaders() },
+  });
+  if (!resp.ok) throw new Error('Could not close discovery');
+  return resp.json();
+};
+
+export const apiStreamRfpGeneration = (session: DiscoverySession, callbacks: StreamCallbacks, signal?: AbortSignal): Promise<void> =>
+  streamSSE(`${API_BASE_URL}/document-discovery/${session.id}/generate`, { version: session.version }, callbacks, signal);
+
+export const apiStreamRfpSectionRegeneration = (session: DiscoverySession, sectionId: string, callbacks: StreamCallbacks, signal?: AbortSignal): Promise<void> =>
+  streamSSE(`${API_BASE_URL}/document-discovery/${session.id}/generate/sections/${encodeURIComponent(sectionId)}`,
+    { version: session.version }, callbacks, signal);
+
 /** GET /auth/me/token-savings: estimated tokens saved across the user's answers. */
 export const apiGetTokenSavings = async (): Promise<TokenSavingsSummary> => {
   const resp = await authFetch(`${API_BASE_URL}/auth/me/token-savings`, { headers: { ...authHeaders() } });
@@ -504,7 +608,7 @@ export interface StreamStatus {
 
 export interface StreamMetadata {
   message_id?: string;
-  source_type?: 'knowledge_base' | 'github_repo' | 'web' | 'combined' | 'abstention' | 'insufficient' | 'insufficient_evidence' | 'refusal' | 'error' | 'interrupted' | 'attached_document' | 'unavailable' | 'sprint' | 'llm_knowledge';
+  source_type?: 'knowledge_base' | 'github_repo' | 'web' | 'combined' | 'abstention' | 'insufficient' | 'insufficient_evidence' | 'refusal' | 'error' | 'interrupted' | 'attached_document' | 'unavailable' | 'sprint' | 'llm_knowledge' | 'rfp_generation';
   grounding_score?: number | null;
   citations?: Citation[];
   web_sources?: WebSource[];

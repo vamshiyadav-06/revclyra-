@@ -2,7 +2,7 @@ import React from 'react';
 import { Database, Globe, Layers, AlertCircle, Sparkles, GitBranch, FileText, Zap } from 'lucide-react';
 
 interface SourceTypeBadgeProps {
-  sourceType?: 'knowledge_base' | 'github_repo' | 'web' | 'combined' | 'abstention' | 'insufficient' | 'insufficient_evidence' | 'refusal' | 'error' | 'interrupted' | 'security_policy' | 'conversational' | 'attached_document' | 'unavailable' | 'sprint' | 'llm_knowledge';
+  sourceType?: 'knowledge_base' | 'github_repo' | 'web' | 'combined' | 'abstention' | 'insufficient' | 'insufficient_evidence' | 'refusal' | 'error' | 'interrupted' | 'security_policy' | 'conversational' | 'attached_document' | 'unavailable' | 'sprint' | 'llm_knowledge' | 'rfp_generation';
 }
 
 export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) => {
@@ -13,6 +13,15 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
       <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-blue-500/15 text-blue-600 dark:text-blue-300 border border-blue-500/30">
         <FileText className="w-3 h-3 text-blue-500 dark:text-blue-400" />
         <span>Attached Document Analysis</span>
+      </span>
+    );
+  }
+
+  if (sourceType === 'rfp_generation') {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30">
+        <FileText className="w-3 h-3" />
+        <span>SAP BRIM RFP</span>
       </span>
     );
   }

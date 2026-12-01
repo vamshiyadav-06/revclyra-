@@ -85,7 +85,9 @@ def _text(name):
 @pytest.mark.parametrize("name", ["deploy.sh", "backup.sh", "restore-check.sh", "install-backup-cron.sh"])
 def test_shell_scripts_parse(name):
     # Script text goes in on stdin, so the check does not depend on how this bash maps Windows paths.
-    result = subprocess.run(["bash", "-n"], input=_text(name).encode("utf-8"), capture_output=True)  # bytes: keep LF
+    # Execute the same interpreter the availability check finds. On Windows a bare name can select
+    # the System32 WSL shim even when a working Git Bash appears first on PATH.
+    result = subprocess.run([shutil.which("bash"), "-n"], input=_text(name).encode("utf-8"), capture_output=True)
     assert result.returncode == 0, result.stderr.decode(errors="replace")
 
 

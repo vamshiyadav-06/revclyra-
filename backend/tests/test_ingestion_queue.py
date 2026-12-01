@@ -69,7 +69,7 @@ def test_cost_estimate_ranks_ocr_and_large_pdfs_above_text():
 # ----------------------------------------------------------------------------- database fixtures
 
 def _make_pdf(path, pages):
-    import fitz
+    import pymupdf as fitz
     document = fitz.open()
     for number in range(1, pages + 1):
         page = document.new_page()

@@ -283,15 +283,19 @@ def test_a_streamed_answer_keeps_its_slot_until_the_stream_has_ended():
 
 # --------------------------------------- slot ownership by the background producer (detached answers)
 
-def test_a_detached_answer_keeps_its_slot_after_the_browser_left_and_gives_it_back_at_the_end():
+@pytest.mark.parametrize("_attempt", range(5))
+def test_a_detached_answer_keeps_its_slot_after_the_browser_left_and_gives_it_back_at_the_end(_attempt):
     answer_bulkhead.configure(2, 0, 0.1, 0)
     ticket = answer_bulkhead.acquire("alice")
     token = capacity._current_ticket.set(ticket)
     finished = threading.Event()
+    producer_waiting = threading.Event()
+    let_producer_finish = threading.Event()
 
     def events():
         yield "first"
-        time.sleep(0.4)  # still generating after the reader is gone
+        producer_waiting.set()
+        assert let_producer_finish.wait(5)
         yield "second"
         finished.set()
 
@@ -301,9 +305,13 @@ def test_a_detached_answer_keeps_its_slot_after_the_browser_left_and_gives_it_ba
         capacity._current_ticket.reset(token)
     assert ticket.detached
     assert next(iter(stream)) == "first"
+    assert producer_waiting.wait(5)
     del stream  # the browser disconnected: nobody reads any more
-    gc.collect()
-    assert answer_bulkhead.stats()["active"] == 1  # the producer thread is still working
+    try:
+        gc.collect()
+        assert answer_bulkhead.stats()["active"] == 1  # the producer thread is still working
+    finally:
+        let_producer_finish.set()
     assert finished.wait(5)
     deadline = time.monotonic() + 3
     while answer_bulkhead.stats()["active"] and time.monotonic() < deadline:

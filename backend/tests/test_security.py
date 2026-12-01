@@ -1,5 +1,6 @@
 import secrets
 from pathlib import Path
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from backend.app.main import app
@@ -24,6 +25,10 @@ def test_admin_ingestion_blocked_for_normal_users():
     assert resp_no_token.status_code == 403
 
 def test_admin_ingestion_allowed_with_admin_key(monkeypatch):
+    from backend.app.api import admin
+
+    ingest = Mock(return_value={"processed": 0})
+    monkeypatch.setattr(admin, "run_ingestion", ingest)
     key = secrets.token_urlsafe(48)
     monkeypatch.setattr(settings, "ADMIN_API_KEY", key)
     resp = client.post(
@@ -32,6 +37,7 @@ def test_admin_ingestion_allowed_with_admin_key(monkeypatch):
     )
     assert resp.status_code == 200
     assert resp.json()["status"] == "success"
+    ingest.assert_called_once()
 
 
 def test_admin_key_rejected_when_wrong_or_unset(monkeypatch):

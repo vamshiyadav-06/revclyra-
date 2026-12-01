@@ -311,7 +311,7 @@ def render_html(markdown: str, title: str) -> bytes:
 
 
 def render_pdf(markdown: str, title: str) -> bytes:
-    import fitz
+    import pymupdf as fitz
 
     story = fitz.Story(html=_html_body(markdown), user_css=_CSS)
     buffer = io.BytesIO()

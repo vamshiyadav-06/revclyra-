@@ -1,0 +1,4 @@
+{"variant": "bge-m3-onnx/onnx", "threads": 8, "ms_per_chunk": 2002.7, "chunk_cos_mean": 1.0, "chunk_cos_min": 1.0, "query_cos_mean": 1.0, "pool_top1_same": 1.0, "pool_overlap@10": 1.0, "peak_rss_mb": 3208}
+{"variant": "bge-m3-int8", "threads": 8, "ms_per_chunk": 961.4, "chunk_cos_mean": 0.98443, "chunk_cos_min": 0.97673, "query_cos_mean": 0.98833, "pool_top1_same": 0.807, "pool_overlap@10": 0.863, "peak_rss_mb": 2430}
+{"variant": "bge-m3-nb8-b32-al4", "threads": 8, "ms_per_chunk": 2145.8, "chunk_cos_mean": 0.99922, "chunk_cos_min": 0.99825, "query_cos_mean": 0.99952, "pool_top1_same": 0.947, "pool_overlap@10": 0.973, "peak_rss_mb": 2529}
+{"variant": "bge-m3-nb8-b32-fp", "threads": 8, "ms_per_chunk": 2009.2, "chunk_cos_mean": 0.9997, "chunk_cos_min": 0.9993, "query_cos_mean": 0.99983, "pool_top1_same": 0.965, "pool_overlap@10": 0.985, "peak_rss_mb": 2456}

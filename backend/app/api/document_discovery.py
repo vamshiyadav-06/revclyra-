@@ -1,0 +1,429 @@
+import json
+import logging
+import hashlib
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from backend.app.config import settings
+from backend.app.database import get_db
+from backend.app.models.document_discovery import DocumentDiscoverySession
+from backend.app.models.message import Message
+from backend.app.models.user import User
+from backend.app.schemas.document_discovery import (DiscoveryAnswerBatch, DiscoveryGenerateRequest,
+    DiscoveryRegenerateSectionRequest, DiscoverySessionView, DiscoveryStart)
+from backend.app.security.auth import get_current_user
+from backend.app.api.chats import verify_chat_ownership
+from backend.app.services import document_discovery as discovery
+from backend.app.services.capacity import answer_capacity
+from backend.app.services import rfp_generation_service
+
+router = APIRouter(prefix="/document-discovery", tags=["Document discovery"])
+logger = logging.getLogger(__name__)
+
+
+def _require_enabled():
+    if not settings.DOCUMENT_DISCOVERY_ENABLED:
+        raise HTTPException(status_code=404, detail="Document discovery is not available")
+
+
+def _requirements(row):
+    raw = json.loads(row.requirements_json or "{}")
+    return raw.get("values", raw), raw.get("metadata", {})
+
+
+def _answers(row):
+    raw = json.loads(row.answers_json or "{}")
+    return raw.get("values", raw), raw.get("asked_questions", [])
+
+
+def _answer_submission_key(version: int, answers: dict) -> str:
+    canonical = json.dumps(answers, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return f"{version}:{digest}"
+
+
+def _question_batch_id(session_id: str, round_number: int, questions: list[dict]) -> str:
+    question_ids = [str(item.get("id", "")) for item in questions]
+    digest = hashlib.sha256(json.dumps(question_ids, separators=(",", ":")).encode("utf-8")).hexdigest()[:16]
+    return f"{session_id}:{round_number}:{digest}" if questions else ""
+
+
+def _view(row: DocumentDiscoverySession) -> dict:
+    requirements, metadata = _requirements(row)
+    answers_envelope = json.loads(row.answers_json or "{}")
+    answers, _ = _answers(row)
+    generation = json.loads(getattr(row, "generation_json", "{}") or "{}")
+    progress = generation.get("progress") or None
+    if progress:
+        progress = {key: progress.get(key) for key in ("stage", "completed", "total", "active_section_id", "message") if key in progress}
+    safe_sections = [{"id": section.get("id"), "title": section.get("title"), "status": section.get("status"),
+                      "technical": section.get("technical", False), "requirement_ids": section.get("requirement_ids", [])}
+                     for section in generation.get("sections", {}).values()]
+    return DiscoverySessionView(
+        id=row.id, chat_id=row.chat_id, document_type=row.document_type, initial_request=row.initial_request, status=row.status,
+        message_id=getattr(row, "message_id", None), requirements=requirements,
+        assumptions=metadata.get("assumptions", []), ambiguities=metadata.get("ambiguities", []),
+        conflicts=metadata.get("conflicts", []), questions=json.loads(row.questions_json or "[]"), answers=answers,
+        active_question_batch_id=answers_envelope.get("active_question_batch_id") or None,
+        completed_question_batch_ids=answers_envelope.get("completed_question_batch_ids", []),
+        unresolved_critical=discovery.unresolved_critical(requirements), version=row.version,
+        approved_at=row.approved_at.isoformat() if row.approved_at else None,
+        generation_status=generation.get("state"), generation_progress=progress, generation_sections=safe_sections,
+        traceability_matrix=generation.get("traceability_matrix", []), quality_report=generation.get("quality_report"),
+        generated_message_id=generation.get("generated_message_id"),
+    ).model_dump()
+
+
+def _owned(session_id: str, user: User, db: Session, lock: bool = False) -> DocumentDiscoverySession:
+    query = db.query(DocumentDiscoverySession).filter(
+        DocumentDiscoverySession.id == session_id, DocumentDiscoverySession.user_id == user.id
+    )
+    if lock:
+        query = query.with_for_update()
+    row = query.first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Discovery session not found")
+    return row
+
+
+def _context(db: Session, chat_id: str):
+    messages = db.query(Message).filter(Message.chat_id == chat_id).order_by(Message.created_at.desc()).limit(20).all()
+    messages.reverse()
+    history, attachments = [], []
+    for message in messages:
+        if message.role not in ("user", "assistant"):
+            continue
+        history.append({"role": message.role, "content": (message.content or "")[:6000]})
+        if message.role == "user":
+            for attachment in getattr(message, "uploaded_attachments", []) or []:
+                if attachment.extracted_text:
+                    attachments.append({"name": attachment.name[:200], "text": attachment.extracted_text[:6000]})
+    return history, attachments
+
+
+def _answer_text(value):
+    if value is None or value == "Skip":
+        return "Skipped"
+    if isinstance(value, list):
+        return ", ".join(str(item) for item in value)
+    if isinstance(value, dict):
+        return "; ".join(f"{key}: {item}" for key, item in value.items())
+    return str(value)
+
+
+def _run_analysis(row, db, requirements, values, metadata, asked):
+    history, attachments = _context(db, row.chat_id)
+    try:
+        reqs, result = discovery.analyze(row.initial_request, history=history, attachments=attachments,
+            requirements=requirements, values=values, metadata=metadata, asked=asked, session_id=row.id)
+    except discovery.DiscoveryAnalysisError as exc:
+        raise HTTPException(status_code=503, detail="RFP analysis is temporarily unavailable. Your answers were not saved; please retry.") from exc
+    return reqs, result
+
+
+@router.post("", response_model=DiscoverySessionView, status_code=status.HTTP_201_CREATED)
+def start_discovery(body: DiscoveryStart, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    verify_chat_ownership(body.chat_id, current_user.id, db)
+    from backend.app.models.chat import Chat
+    db.query(Chat).filter(Chat.id == body.chat_id, Chat.user_id == current_user.id).with_for_update().first()
+    if not discovery.is_rfp_request(body.initial_request):
+        raise HTTPException(status_code=422, detail="This request does not clearly ask to create an RFP")
+    existing = db.query(DocumentDiscoverySession).filter(
+        DocumentDiscoverySession.chat_id == body.chat_id, DocumentDiscoverySession.user_id == current_user.id,
+        DocumentDiscoverySession.status.notin_(["cancelled", "completed"]),
+    ).order_by(DocumentDiscoverySession.created_at.desc()).first()
+    if existing:
+        return _view(existing)
+    row = DocumentDiscoverySession(user_id=current_user.id, chat_id=body.chat_id,
+        initial_request=body.initial_request, status="analyzing")
+    db.add(row)
+    db.flush()
+    user_message = Message(chat_id=body.chat_id, role="user", content=body.initial_request)
+    db.add(user_message)
+    try:
+        requirements, result = _run_analysis(row, db, {}, {}, {}, [])
+    except Exception:
+        db.rollback()
+        raise
+    row.requirements_json = discovery.json_dump({"values": requirements, "metadata": {k: result[k] for k in ("assumptions", "ambiguities", "conflicts")}})
+    row.questions_json = discovery.json_dump(result["questions"])
+    row.answers_json = discovery.json_dump({"values": {}, "asked_questions": result["questions"], "round": 1,
+        "active_question_batch_id": _question_batch_id(row.id, 1, result["questions"]), "completed_question_batch_ids": []})
+    row.status = "awaiting_user_input" if result["questions"] else "requirements_review"
+    logger.info("RFP discovery session started session=%s state=%s questions=%d", row.id, row.status, len(result["questions"]))
+    db.commit()
+    db.refresh(row)
+    view = _view(row)
+    view["message_id"] = user_message.id
+    return view
+
+
+@router.get("/{session_id}", response_model=DiscoverySessionView)
+def get_discovery(session_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    return _view(_owned(session_id, current_user, db))
+
+
+@router.get("/chat/{chat_id}/active", response_model=DiscoverySessionView | None)
+def get_active_discovery(chat_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    verify_chat_ownership(chat_id, current_user.id, db)
+    row = db.query(DocumentDiscoverySession).filter(
+        DocumentDiscoverySession.chat_id == chat_id, DocumentDiscoverySession.user_id == current_user.id,
+        DocumentDiscoverySession.status != "cancelled",
+    ).order_by(DocumentDiscoverySession.created_at.desc()).first()
+    return _view(row) if row else None
+
+
+@router.post("/{session_id}/answers", response_model=DiscoverySessionView)
+def submit_answers(session_id: str, body: DiscoveryAnswerBatch, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    row = _owned(session_id, current_user, db, lock=True)
+    submission_key = _answer_submission_key(body.version, body.answers)
+    answer_envelope = json.loads(row.answers_json or "{}")
+    receipt = (answer_envelope.get("submission_receipts") or {}).get(submission_key)
+    if row.version != body.version and receipt:
+        view = _view(row)
+        view["answer_message_id"] = receipt.get("message_id")
+        view["answer_message_content"] = receipt.get("message_content")
+        return view
+    if row.status not in ("awaiting_user_input", "requirements_review"):
+        raise HTTPException(status_code=409, detail="This discovery session is not accepting answers")
+    if row.version != body.version:
+        raise HTTPException(status_code=409, detail="This questionnaire changed. Reload the latest session before submitting.")
+    requirements, metadata = _requirements(row)
+    prior_values, asked = _answers(row)
+    try:
+        new_requirements = discovery.apply_answers(requirements, body.answers)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    values = dict(prior_values)
+    values.update(body.answers)
+    next_round = answer_envelope.get("round", 1) + 1
+    history_questions = asked + json.loads(row.questions_json or "[]")
+    history_questions = list({q.get("id"): q for q in history_questions if q.get("id")}.values())
+    # Include the incoming answers in context without committing them until analysis succeeds.
+    consolidated = "RFP questionnaire answers:\n" + "\n".join(
+        f"- {discovery.REQUIREMENT_CATALOG[key][0]}: {_answer_text(value)}"
+        for key, value in body.answers.items()
+    )
+    row.status = "analyzing"
+    db.flush()
+    answer_message = Message(chat_id=row.chat_id, role="user", content=consolidated)
+    db.add(answer_message)
+    # Make this pending message visible to context assembly; rollback removes it on errors.
+    db.flush()
+    try:
+        history, attachments = _context(db, row.chat_id)
+        new_requirements, result = discovery.analyze(row.initial_request,
+            history=history, attachments=attachments,
+            requirements=new_requirements, values=values, metadata=metadata, asked=history_questions,
+            session_id=row.id)
+    except discovery.DiscoveryAnalysisError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="RFP analysis is temporarily unavailable. Your answers were not saved; please retry.") from exc
+    except Exception:
+        db.rollback()
+        raise
+    blocking_findings = any(discovery.REQUIREMENT_CATALOG.get(item.get("requirement_key"), ("", False))[1]
+                            for item in result["ambiguities"] + result["conflicts"])
+    optional_batch_submitted = any(not discovery.REQUIREMENT_CATALOG[key][1] for key in body.answers)
+    if (optional_batch_submitted and not discovery.unresolved_critical(new_requirements) and not blocking_findings):
+        if result["questions"]:
+            result["assumptions"].append("Unanswered optional details are deferred for vendor response and will be marked TBD.")
+        result["questions"] = []
+    elif (next_round > discovery.MAX_OPTIONAL_CLARIFICATION_ROUNDS
+          and not discovery.unresolved_critical(new_requirements) and not blocking_findings):
+        if result["questions"]:
+            result["assumptions"].append("Remaining optional details are deferred for vendor response and will be marked TBD.")
+        result["questions"] = []
+    new_metadata = {k: result[k] for k in ("assumptions", "ambiguities", "conflicts")}
+    row.requirements_json = discovery.json_dump({"values": new_requirements, "metadata": new_metadata})
+    receipts = answer_envelope.get("submission_receipts") or {}
+    receipts[submission_key] = {"result_version": row.version + 1, "message_id": answer_message.id,
+                                "message_content": consolidated}
+    # Keep only the most recent receipts to make the JSON envelope bounded.
+    receipts = dict(list(receipts.items())[-5:])
+    completed_batches = list(dict.fromkeys(answer_envelope.get("completed_question_batch_ids", [])
+        + ([answer_envelope["active_question_batch_id"]] if answer_envelope.get("active_question_batch_id") else [])))
+    active_batch = _question_batch_id(row.id, next_round, result["questions"])
+    row.answers_json = discovery.json_dump({"values": values, "asked_questions": history_questions + result["questions"],
+                                            "round": next_round, "active_question_batch_id": active_batch or None,
+                                            "completed_question_batch_ids": completed_batches,
+                                            "submission_receipts": receipts})
+    row.questions_json = discovery.json_dump(result["questions"])
+    row.status = "awaiting_user_input" if result["questions"] else "requirements_review"
+    row.version += 1
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    logger.info("RFP discovery answers processed session=%s round=%d state=%s answered_keys=%d next_questions=%d",
+                row.id, next_round, row.status,
+                len(body.answers), len(result["questions"]))
+    db.refresh(row)
+    view = _view(row)
+    view["answer_message_id"] = answer_message.id
+    view["answer_message_content"] = consolidated
+    return view
+
+
+@router.post("/{session_id}/approve", response_model=DiscoverySessionView)
+def approve_requirements(session_id: str, version: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    row = _owned(session_id, current_user, db, lock=True)
+    if row.version != version:
+        raise HTTPException(status_code=409, detail="Requirements changed. Review the latest version before approval.")
+    requirements, metadata = _requirements(row)
+    missing = discovery.unresolved_critical(requirements)
+    blocking_ambiguities = [item.get("requirement_key") for item in metadata.get("ambiguities", [])
+                            if item.get("requirement_key") in discovery.REQUIREMENT_CATALOG
+                            and discovery.REQUIREMENT_CATALOG[item["requirement_key"]][1]]
+    if missing or metadata.get("conflicts") or blocking_ambiguities:
+        raise HTTPException(status_code=409, detail={"message": "Resolve critical requirements and conflicts before approval", "requirements": missing})
+    if row.status not in ("requirements_review", "awaiting_approval"):
+        raise HTTPException(status_code=409, detail="Requirements are not ready for approval")
+    if row.approved_snapshot_json:
+        if rfp_generation_service.snapshot_digest(row.approved_snapshot_json) != row.approved_snapshot_sha256:
+            raise HTTPException(status_code=409, detail="The approved requirements snapshot failed its integrity check")
+        return _view(row)
+    snapshot = {
+        "schema_version": 1,
+        "approved_at": datetime.now(timezone.utc).isoformat(),
+        "approved_by": current_user.id,
+        "initial_request": row.initial_request,
+        "requirements": {key: {"value": (item.get("value") if isinstance(item, dict) else item),
+                                "source": (item.get("source") if isinstance(item, dict) else "unknown"),
+                                "confirmation": (item.get("confirmation") if isinstance(item, dict) else "approved")}
+                         for key, item in requirements.items()},
+        "assumptions": metadata.get("assumptions", []),
+        "ambiguities": metadata.get("ambiguities", []),
+    }
+    row.approved_snapshot_json = rfp_generation_service.canonical_json(snapshot)
+    row.approved_snapshot_sha256 = rfp_generation_service.snapshot_digest(row.approved_snapshot_json)
+    row.generation_json = discovery.json_dump({"state": "approved", "sections": {}, "progress": {"stage": "approved", "completed": 0, "total": 0, "message": "Approved requirements are ready for RFP generation."}})
+    row.status = "awaiting_approval"
+    row.approved_at = datetime.now(timezone.utc)
+    row.version += 1
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(row)
+    return _view(row)
+
+
+def _begin_generation(row, version: int, current_user: User, db: Session, section_id: Optional[str] = None):
+    if row.version != version:
+        raise HTTPException(status_code=409, detail="Requirements changed. Reload the latest session before generation.")
+    if not row.approved_snapshot_json or rfp_generation_service.snapshot_digest(row.approved_snapshot_json) != row.approved_snapshot_sha256:
+        raise HTTPException(status_code=409, detail="Approve the requirements before generation.")
+    generation = json.loads(row.generation_json or "{}")
+    if generation.get("state") in ("planning", "generating"):
+        raise HTTPException(status_code=409, detail="RFP generation is already in progress.")
+    if section_id:
+        if row.status != "completed" or section_id not in generation.get("sections", {}):
+            raise HTTPException(status_code=409, detail="This RFP section cannot be regenerated.")
+        assistant = db.query(Message).filter(Message.id == generation.get("generated_message_id"),
+            Message.chat_id == row.chat_id, Message.role == "assistant").first()
+        if assistant is None:
+            raise HTTPException(status_code=404, detail="Generated RFP message not found")
+        prompt = f"Regenerate the approved RFP section: {generation['sections'][section_id].get('title', section_id)}"
+    else:
+        if row.status not in ("awaiting_approval", "generation_failed"):
+            raise HTTPException(status_code=409, detail="Approve the requirements before generation.")
+        prompt = "Generate the SAP BRIM RFP from the approved requirements."
+        assistant = Message(chat_id=row.chat_id, role="assistant", content="Starting RFP generation…", source_type="rfp_generation")
+        db.add(assistant)
+        db.flush()
+    user_message = Message(chat_id=row.chat_id, role="user", content=prompt)
+    db.add(user_message)
+    generation["state"] = "generating"
+    generation["generation_user_message_id"] = user_message.id
+    generation["progress"] = {"stage": "queued", "completed": 0, "total": len(generation.get("sections", {})),
+                               "message": "Starting RFP generation…"}
+    row.generation_json = rfp_generation_service.canonical_json(generation)
+    row.status = "generating"
+    row.version += 1
+    row.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(user_message)
+    db.refresh(assistant)
+    return user_message, assistant
+
+
+def _generation_stream(session_id: str, chat_id: str, owner_id: str, user_message_id: str, assistant_id: str,
+                       section_id: Optional[str] = None):
+    from backend.app.database import SessionLocal
+    from backend.app.services.token_meter import TokenMeter, metered
+    from backend.app.api.messages import _charge_tokens
+
+    meter = TokenMeter()
+    with SessionLocal() as db:
+        session = db.query(DocumentDiscoverySession).filter(DocumentDiscoverySession.id == session_id,
+            DocumentDiscoverySession.user_id == owner_id).first()
+        snapshot = json.loads(session.approved_snapshot_json or "{}") if session else {}
+    yield f"data: {json.dumps({'type': 'user_message', 'message_id': user_message_id})}\n\n"
+    yield f"data: {json.dumps({'type': 'status', 'stage': 'generating', 'message': 'Starting section-wise Scholar retrieval…'})}\n\n"
+    try:
+        events = rfp_generation_service.run_generation(session_id, owner_id, chat_id, assistant_id, section_id)
+        for event in metered(events, meter):
+            if event.get("type") == "done":
+                usage = meter.summary(question="Generate the approved SAP BRIM RFP", answer=event.get("answer", ""),
+                                      conversation_chars=len(row_snapshot(snapshot)))
+                with SessionLocal() as charge_db:
+                    assistant = charge_db.query(Message).filter(Message.id == assistant_id, Message.chat_id == chat_id).first()
+                    account = charge_db.query(User).filter(User.id == owner_id).first()
+                    if assistant:
+                        assistant.tokens_used = usage["used"]
+                        assistant.tokens_baseline = usage["baseline"]
+                        if account:
+                            _charge_tokens(charge_db, account, usage)
+                        charge_db.commit()
+                event["token_usage"] = usage
+                event["token_balance"] = None
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+    except Exception:
+        yield f"data: {json.dumps({'type': 'error', 'message': 'RFP generation could not be completed.'})}\n\n"
+
+
+def row_snapshot(snapshot: dict) -> str:
+    return json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+
+
+@router.post("/{session_id}/generate")
+@answer_capacity
+def generate_approved_rfp(session_id: str, body: DiscoveryGenerateRequest,
+                          current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    row = _owned(session_id, current_user, db, lock=True)
+    verify_chat_ownership(row.chat_id, current_user.id, db)
+    user_message, assistant = _begin_generation(row, body.version, current_user, db)
+    return StreamingResponse(_generation_stream(session_id, row.chat_id, current_user.id, user_message.id, assistant.id),
+        media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/{session_id}/generate/sections/{section_id}")
+@answer_capacity
+def regenerate_rfp_section(session_id: str, section_id: str, body: DiscoveryRegenerateSectionRequest,
+                           current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    row = _owned(session_id, current_user, db, lock=True)
+    verify_chat_ownership(row.chat_id, current_user.id, db)
+    user_message, assistant = _begin_generation(row, body.version, current_user, db, section_id=section_id)
+    return StreamingResponse(_generation_stream(session_id, row.chat_id, current_user.id, user_message.id, assistant.id,
+        section_id=section_id), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/{session_id}/cancel", response_model=DiscoverySessionView)
+def cancel_discovery(session_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    row = _owned(session_id, current_user, db, lock=True)
+    if row.status != "completed":
+        row.status = "cancelled"
+        row.version += 1
+        row.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(row)
+    return _view(row)

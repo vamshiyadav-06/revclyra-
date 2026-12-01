@@ -252,23 +252,36 @@ def test_trace_id_is_present_in_every_step_of_a_detached_stream(trace_on, captur
     assert current_trace_id.get() is None
 
 
-def test_trace_id_is_present_when_each_step_runs_in_a_different_thread(trace_on, capture):
+@pytest.mark.parametrize("_attempt", range(5))
+def test_trace_id_is_present_when_each_step_runs_in_a_different_thread(trace_on, capture, _attempt):
     inner = _Inner(steps=3)
     wrapped = run_in_trace_context("tid-thr", inner.events())
     results: List[Any] = []
     threads_seen = []
+    turns = [threading.Event() for _ in range(4)]
+    all_stepped = threading.Barrier(5)
 
-    def step():
+    def step(index: int):
+        assert turns[index].wait(WAIT_SECONDS)
         threads_seen.append(threading.get_ident())
         try:
             results.append(("event", next(wrapped)))
         except StopIteration as stop:
             results.append(("return", stop.value))
+        finally:
+            if index + 1 < len(turns):
+                turns[index + 1].set()
+            all_stepped.wait(WAIT_SECONDS)
 
-    for _ in range(4):  # three steps and the final StopIteration
+    workers = []
+    for index in range(4):  # three steps and the final StopIteration
         context = contextvars.copy_context()
-        worker = threading.Thread(target=context.run, args=(step,))
+        worker = threading.Thread(target=context.run, args=(step, index))
         worker.start()
+        workers.append(worker)
+    turns[0].set()
+    all_stepped.wait(WAIT_SECONDS)  # keep every worker alive so the OS cannot recycle an earlier thread id
+    for worker in workers:
         worker.join(WAIT_SECONDS)
         assert not worker.is_alive()
         assert current_trace_id.get() is None

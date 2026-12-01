@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
 from pathlib import Path
+import json
 
 from backend.app.config import settings
 from backend.app.retrieval.license_manager import LicenseManager
@@ -127,7 +128,42 @@ def test_identifier_index_integrity():
     assert IDENTIFIER_INDEX_PATH.exists()
     gate = BRIMRelevanceGate()
     assert gate.index_count == 638
-    assert gate.index_hash == "140df782434a3f2f83252d6cc734f6da05dfdb7ec54ddb905f6d53e466b8240c"
+    # corpus_builder exports canonical LF newlines with a final newline; the gate also normalizes older
+    # Windows checkouts before hashing, so the integrity check means the same thing on every platform.
+    assert gate.index_hash == "9dfd9ce0dfd884e9d51d383f47ddecc4a172d5bd94aa9f7b2e913617d947ea7b"
+
+
+def test_identifier_export_reproduces_the_validated_artifact(tmp_path, monkeypatch):
+    from backend.app.corpus import corpus_builder
+
+    original = IDENTIFIER_INDEX_PATH.read_bytes().replace(b"\r\n", b"\n")
+    monkeypatch.setattr(corpus_builder, "CORPUS_DIR", tmp_path)
+    corpus_builder.export_identifier_index(json.loads(original))
+    exported = tmp_path / IDENTIFIER_INDEX_PATH.name
+    assert exported.read_bytes() == original
+    corpus_builder.export_identifier_index(json.loads(original))
+    assert exported.read_bytes() == original
+
+
+def test_identifier_integrity_normalizes_newlines_but_detects_content_changes(tmp_path, monkeypatch):
+    from importlib import import_module
+
+    module = import_module("backend.app.retrieval.brim_relevance_gate")
+
+    original = IDENTIFIER_INDEX_PATH.read_bytes().replace(b"\r\n", b"\n")
+    artifact = tmp_path / "index.json"
+    monkeypatch.setattr(module, "IDENTIFIER_INDEX_PATH", artifact)
+    monkeypatch.setattr(BRIMRelevanceGate, "_init_anchor_embeddings", lambda self: None)
+    artifact.write_bytes(original)
+    expected = BRIMRelevanceGate().index_hash
+    artifact.write_bytes(original.replace(b"\n", b"\r\n"))
+    assert BRIMRelevanceGate().index_hash == expected
+    content = json.loads(original)
+    content.pop("DFKK_VT_I")
+    artifact.write_text(json.dumps(content), encoding="utf-8")
+    modified = BRIMRelevanceGate()
+    assert modified.index_hash != expected
+    assert modified.index_count == 637
 
 
 def test_relevance_gate_verified_identifier_plus_similarity():

@@ -2,6 +2,7 @@
 venv/
 __pycache__/
 *.pyc
+*.pyo
 .pytest_cache/
 .pytest_tmp_*/
 .env
@@ -61,6 +62,7 @@ bandit*.json
 # Tool caches and coverage output
 .mypy_cache/
 .ruff_cache/
+.hf-cache/
 .coverage
 htmlcov/
 *.tsbuildinfo
@@ -76,3 +78,9 @@ Thumbs.db
 # Generated reports and run outputs (evaluation runs, GitHub repository discovery); regenerate them locally.
 backend/evaluation/results/
 REPO_CANDIDATE_DISCOVERY_REPORT.md
+
+.venv/
+.venv-*/
+venv/
+__pycache__/
+node_modules/

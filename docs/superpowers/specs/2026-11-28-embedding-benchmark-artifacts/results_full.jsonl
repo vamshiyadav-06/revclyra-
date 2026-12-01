@@ -1,0 +1,5 @@
+{"variant": "st_minilm", "threads": 8, "batch": 32, "chunks": 2135, "seconds": 58.4, "chunks_per_s": 36.53, "peak_rss_mb": 749}
+{"variant": "st_small", "threads": 8, "batch": 32, "chunks": 2135, "seconds": 228.5, "chunks_per_s": 9.34, "peak_rss_mb": 976}
+{"variant": "ort_small_int8", "threads": 8, "batch": 32, "chunks": 2135, "seconds": 172.3, "chunks_per_s": 12.39, "peak_rss_mb": 2316}
+{"variant": "ort_m3_int8", "threads": 8, "batch": 8, "chunks": 2135, "seconds": 758.6, "chunks_per_s": 2.81, "peak_rss_mb": 2651}
+{"variant": "st_m3", "threads": 8, "batch": 8, "chunks": 2135, "seconds": 3145.0, "chunks_per_s": 0.68, "peak_rss_mb": 2417}

@@ -225,6 +225,7 @@ class Settings(BaseSettings):
     # Files are stored for their owner only and deleted after the TTL; point the directory at a volume to keep
     # them across container restarts.
     DOCUMENT_GENERATION_ENABLED: bool = os.getenv("DOCUMENT_GENERATION_ENABLED", "True").lower() in ("true", "1")
+    DOCUMENT_DISCOVERY_ENABLED: bool = os.getenv("DOCUMENT_DISCOVERY_ENABLED", "False").lower() in ("true", "1")
     GENERATED_FILES_DIR: Path = Path(os.getenv("GENERATED_FILES_DIR", "") or (Path(tempfile.gettempdir()) / "clyptus_generated_files"))
     GENERATED_FILE_TTL_DAYS: int = int(os.getenv("GENERATED_FILE_TTL_DAYS", "14"))
     # Reference mode: retrieved passages are reference notes, not ground truth. The model answers as a senior SAP
