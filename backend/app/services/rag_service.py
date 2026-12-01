@@ -2168,7 +2168,7 @@ class RAGService:
         if document_formats:  # the user asked for a file: the model writes the document itself
             guidance = (f"{guidance}\n\n" if guidance else "") + document_generator.content_instructions(document_formats)
         # Layout only (answer type, tables, headings); routed once and reused by generation and repair.
-        answer_plan = answer_style_router.route(cleaned_query, selected_passages, raw_question=query)
+        answer_plan = answer_style_router.route(cleaned_query, selected_passages, raw_question=query, is_follow_up=is_follow_up)
 
         # The draft is generated in full and never shown before verification (F-03).
         yield {"type": "status", "stage": "generating", "message": "Generating response..."}
@@ -2246,7 +2246,7 @@ class RAGService:
                 retry_passages = self._prepare_evidence(list(top_kb_chunks) + list(web_retry_results))
                 retry_source_type = "combined" if top_kb_chunks else "web"
                 retry_guidance = self._generation_guidance(scope, retry_passages)
-                retry_plan = answer_style_router.route(cleaned_query, retry_passages, raw_question=query)
+                retry_plan = answer_style_router.route(cleaned_query, retry_passages, raw_question=query, is_follow_up=is_follow_up)
                 yield {"type": "status", "stage": "generating", "message": "Preparing an answer from retrieved and web evidence..."}
                 with strict_grounding(policy_active):
                     retry_result = self._generate_grounded_answer(

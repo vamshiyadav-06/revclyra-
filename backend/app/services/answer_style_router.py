@@ -51,6 +51,7 @@ class AnswerPlan(BaseModel):
     # Formatting the user asked for in their own words; overrides the defaults above.
     explicit_requests: List[str] = Field(default_factory=list)
     domain_archetype: str = "conceptual"
+    is_follow_up: bool = False
     routed_by: Literal["explicit", "rules", "llm", "fallback"] = "rules"
 
 
@@ -100,13 +101,17 @@ _EXPLAIN = re.compile(
     re.I,
 )
 _CONCISE = re.compile(
-    r"\b(?:brief(?:ly)?|short(?:ly)?|concise(?:ly)?|summar(?:y|ise|ize)|one[\s-]liner|tl;?dr|quick(?:ly)?"
-    r"|in\s+(?:one|a\s+few|two|three|2|3)\s+(?:lines?|sentences?|words?|points?))\b",
+    r"\b(?:brief(?:ly)?|short(?:ly)?|concise(?:ly)?|one[\s-]liner|tl;?dr|quick(?:ly)?"
+    r"|in\s+(?:one|a\s+few|two|three|2|3)\s+(?:lines?|sentences?|words?|points?))\b"
+    r"|\b(?:brief|short|concise|quick)\s+summar(?:y|ise|ize)\b"
+    r"|\bsummar(?:y|ise|ize)\s+(?:briefly|shortly|concisely|quickly)\b",
     re.I,
 )
 _DETAILED = re.compile(
     r"\b(?:in\s+detail|detailed|deep[\s-]dive|comprehensive(?:ly)?|thorough(?:ly)?|elaborate|exhaustive"
-    r"|in[\s-]depth|everything\s+about)\b",
+    r"|in[\s-]depth|everything\s+about|complete\s+(?:explanation|architecture)|end[\s-]to[\s-]end\s+process"
+    r"|step[\s-]by[\s-]step\s+implementation)\b"
+    r"|\bsummar(?:y|ise|ize)\b",
     re.I,
 )
 # Design, interview and experience framing: the user wants a senior consultant's solution, not one fact.
@@ -178,27 +183,34 @@ class AnswerStyleRouter:
         question: str,
         evidence: Optional[List[Dict[str, Any]]] = None,
         raw_question: Optional[str] = None,
+        is_follow_up: bool = False,
     ) -> AnswerPlan:
         """
         question: the (possibly follow-up-resolved) question the answer is generated for.
         raw_question: what the user literally typed; formatting instructions are read from both.
         """
         try:
-            return self._route(question or "", evidence or [], raw_question)
+            return self._route(question or "", evidence or [], raw_question, is_follow_up=is_follow_up)
         except Exception as exc:  # routing must never break answer generation
             logger.warning("Answer style routing failed (%s); using safe fallback.", exc)
             return self.fallback_plan(evidence or [])
 
-    def _route(self, question: str, evidence: List[Dict[str, Any]], raw_question: Optional[str]) -> AnswerPlan:
+    def _route(
+        self,
+        question: str,
+        evidence: List[Dict[str, Any]],
+        raw_question: Optional[str],
+        is_follow_up: bool = False,
+    ) -> AnswerPlan:
         text = question if not raw_question or raw_question.strip() == question.strip() else f"{raw_question}\n{question}"
-        archetype = answer_planner.plan_answer(question)["question_type"]
+        archetype = answer_planner.plan_answer(question, is_follow_up=is_follow_up)["question_type"]
         if archetype in {"conceptual", "tcode_table", "version_specific", "followup"} and is_cross_component_handoff(question):
             archetype = "integration"
         has_attachment = any(e.get("source_type") == "attached_document" for e in evidence)
         explicit = self._explicit_requests(text)
 
         answer_type, routed_by, extra = self._classify(question, text, archetype, has_attachment, explicit)
-        detail = self._detail_level(question, answer_type, archetype, explicit, extra.get("detail_level"))
+        detail = self._detail_level(question, answer_type, archetype, explicit, extra.get("detail_level"), is_follow_up=is_follow_up)
 
         needs_table = (
             answer_type == "comparison"
@@ -227,6 +239,7 @@ class AnswerStyleRouter:
             max_sections=self._max_sections(answer_type, detail, archetype),
             explicit_requests=explicit,
             domain_archetype=archetype,
+            is_follow_up=is_follow_up,
             routed_by=routed_by,
         )
 
@@ -266,6 +279,8 @@ class AnswerStyleRouter:
         if has_attachment or _DOC_REFERENCE.search(text):
             return "document_research", "rules", {}
         if self._is_short_factual(question):
+            return "direct_answer", "rules", {}
+        if archetype == "tcode_table" and "detailed" not in explicit and question.count("?") <= 1 and len(question.split()) <= 20:
             return "direct_answer", "rules", {}
         if _EXPLAIN.search(question):
             return "technical_explanation", "rules", {}
@@ -338,7 +353,14 @@ class AnswerStyleRouter:
         return found
 
     @staticmethod
-    def _detail_level(question: str, answer_type: str, archetype: str, explicit: List[str], hinted: Optional[str]) -> str:
+    def _detail_level(
+        question: str,
+        answer_type: str,
+        archetype: str,
+        explicit: List[str],
+        hinted: Optional[str],
+        is_follow_up: bool = False,
+    ) -> str:
         if "concise" in explicit:
             return "concise"
         if "detailed" in explicit:
@@ -349,6 +371,8 @@ class AnswerStyleRouter:
             return "concise"
         if question.count("?") >= 2 or len(question.split()) >= 45:
             return "detailed"  # multi-part questions need room for every part
+        if is_follow_up and len(question.split()) <= 18 and answer_type in ("technical_explanation", "document_research"):
+            return "concise"
         if hinted in DETAIL_LEVELS:
             return hinted
         default = getattr(settings, "ANSWER_STYLE_DEFAULT_DETAIL", "balanced")
@@ -408,13 +432,13 @@ class AnswerStyleRouter:
 # ---------------------------------------------------------------------------
 
 FORMATTING_RULES = """FORMATTING RULES:
-- Answer the user's actual question in the first sentence or two. No introduction that restates the question.
-- Structure every answer that is longer than a few sentences: a bolded one-sentence answer first, then short sections each under its own "## " Markdown heading, with bullets for related items, numbered lists for ordered procedures, and **bold** for key terms, identifiers and T-codes. Keep paragraphs to three sentences or fewer; never return one unbroken block of text.
+- Answer the user's actual question immediately in the first sentence or two. Avoid unnecessary introductions, restating the question, closing conclusions, or unsolicited follow-up questions.
+- Adapt the layout naturally to the question instead of forcing every answer into the same template: use concise prose for short answers, "## " Markdown headings only when they genuinely improve readability, bullet points only when listing distinct items, numbered lists for ordered procedures, and **bold** for key terms, identifiers, table names, and T-codes. Keep paragraphs short (3 sentences or fewer).
 - Never write HTML tags such as <br> in an answer. In a table cell keep one short phrase; put longer lists in bullets below the table.
 - Do not default to Markdown tables. Use a table only for a real comparison or genuinely tabular data, with short cells (no paragraphs inside cells).
 - Give each heading a short, specific title. Never repeat a heading's content in another section.
 - State each fact once. Do not add a summary or conclusion that repeats what was already said, and no closing "Key points", "Summary" or "Overview" section that restates earlier content.
-- Keep important technical details, identifiers and source terminology; never drop critical evidence just to be shorter.
+- Keep all essential technical details, T-codes, tables, fields, prerequisites, conditions, exceptions, limitations, and source terminology; reduce unnecessary words, never essential knowledge.
 - Formatting never relaxes the evidence rules: cite with [E#] markers exactly as instructed, and do not invent facts, references, URLs or citations.
 - Use only the individual evidence IDs shown, such as [E2] or [E1][E3]; never ranges like [E1-E5] or labels like [All evidence].
 - State uncertainty and conflicting evidence plainly."""
@@ -425,9 +449,9 @@ _LAYOUTS = {
         "No headings, no table, no closing summary."
     ),
     "technical_explanation": (
-        "Open with a bolded one- or two-sentence direct answer. Then use \"## \" sections such as the key components, "
-        "how it works (a numbered list when it is a flow) and the relevant technical details, each as short bullets or "
-        "paragraphs. Add a final \"## Limitations\" section only where the evidence states caveats."
+        "Open with a clear, direct answer to the question. Then explain the relevant mechanism, components, "
+        "and technical details using short paragraphs, bullets, or \"## \" headings only where they improve readability "
+        "(use a numbered list when describing a sequence or flow). Mention limitations only where the evidence states caveats."
     ),
     "comparison": (
         "Start with one or two sentences naming the main distinction. Then, if it genuinely helps, one comparison "
@@ -514,11 +538,23 @@ def render_style_instructions(plan: AnswerPlan) -> str:
         )
 
     if plan.detail_level == "concise":
-        lines.append("Keep it concise, clear, and direct with an example when useful (typically 100-250 words).")
+        lines.append(
+            "Keep it concise, clear, and direct (1–3 sentences for simple factual, definition, T-code, or table lookups; "
+            "add a short example or key fields only if they are essential)."
+        )
     elif plan.detail_level == "detailed":
         lines.append("Be comprehensive and thorough on every part the evidence supports, providing senior-level technical depth without unnecessary padding or repetition.")
     else:
-        lines.append("Cover what the question needs with detailed explanation, component interactions, and practical examples, without background it did not ask for.")
+        lines.append(
+            "Provide the right level of technical detail for the question—clear, practical, and complete without "
+            "unnecessary background, padding, or repetition."
+        )
+
+    if plan.is_follow_up:
+        lines.append(
+            "This is a follow-up question: answer the specific follow-up directly using conversation history and "
+            "do not repeat previously explained information unless requested."
+        )
 
     if plan.needs_table:
         lines.append("A table is appropriate here; keep cells short.")
