@@ -25,10 +25,10 @@ interface SharePromptModalProps {
 const OrganisationShare: React.FC<OrgShareControl> = ({ shared, sharing, error, onShare }) => (
   <div className="mx-6 mb-4 rounded-2xl border border-orange-200 dark:border-orange-500/30 bg-orange-50/70 dark:bg-orange-500/5 p-4">
     <div className="flex items-center gap-2 text-sm font-semibold">
-      <Building2 className="w-4 h-4 text-orange-600 dark:text-orange-400" aria-hidden="true" />
+      <Building2 className="w-4 h-4 text-accent-text" aria-hidden="true" />
       <span>Share with your organisation</span>
     </div>
-    <p className="pt-1.5 text-xs text-slate-600 dark:text-slate-400">
+    <p className="pt-1.5 text-xs text-secondary">
       Members of your organisation can find the question and this answer in the Knowledge Hub.
     </p>
     <div className="pt-3 flex flex-wrap items-center gap-3 text-xs">
@@ -38,7 +38,6 @@ const OrganisationShare: React.FC<OrgShareControl> = ({ shared, sharing, error, 
             <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
             Shared
           </span>
-          {/* Styling on the span: index.css a{color:inherit;text-decoration:none} beats utilities on <a> (UI-001). */}
           <Link to={ORG_HUB_PATH} className="group rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600">
             <span className="font-medium text-emerald-700 dark:text-emerald-300 underline underline-offset-2 group-hover:text-emerald-900 dark:group-hover:text-emerald-100">
               View in Knowledge Hub
@@ -50,15 +49,15 @@ const OrganisationShare: React.FC<OrgShareControl> = ({ shared, sharing, error, 
           type="button"
           onClick={onShare}
           disabled={sharing}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 transition cursor-pointer disabled:opacity-60 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-500"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-on-primary transition cursor-pointer disabled:opacity-60 disabled:cursor-wait focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
         >
           {/* Text size and colour on the span: index.css button{font:inherit;color:inherit} (KNOWN_ISSUES UI-001). */}
           {sharing ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-950" aria-hidden="true" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
           ) : (
-            <Building2 className="w-3.5 h-3.5 text-slate-950" aria-hidden="true" />
+            <Building2 className="w-3.5 h-3.5" aria-hidden="true" />
           )}
-          <span className="text-xs font-semibold text-slate-950">{sharing ? 'Sharing…' : 'Share to Knowledge Hub'}</span>
+          <span className="text-xs font-semibold">{sharing ? 'Sharing…' : 'Share to Knowledge Hub'}</span>
         </button>
       )}
       {error && !shared && (
@@ -135,18 +134,18 @@ export const SharePromptModal: React.FC<SharePromptModalProps> = ({
   ];
 
   const circleClass =
-    'w-12 h-12 rounded-full flex items-center justify-center bg-slate-100 dark:bg-[#1a1a26] text-slate-800 dark:text-slate-100 group-hover:bg-slate-200 dark:group-hover:bg-[#242434] transition';
+    'w-12 h-12 rounded-full flex items-center justify-center bg-hover dark:bg-panel text-ink group-hover:bg-hover transition';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 dark:bg-black/70 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)]/40 dark:bg-[var(--scrim)]/70 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="share-prompt-title"
-        className="w-full max-w-xl rounded-2xl bg-white dark:bg-[#0d0d14] border border-slate-200 dark:border-[#1e1e2c] shadow-2xl text-slate-800 dark:text-slate-100"
+        className="w-full max-w-xl rounded-2xl bg-panel border border-divider shadow-2xl text-ink"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 pt-5 pb-4">
@@ -155,7 +154,7 @@ export const SharePromptModal: React.FC<SharePromptModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition cursor-pointer"
+            className="p-1.5 rounded-lg text-secondary hover:text-ink hover:bg-hover transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -164,12 +163,12 @@ export const SharePromptModal: React.FC<SharePromptModalProps> = ({
         {organisation && isAnswer && <OrganisationShare {...organisation} />}
 
         {/* Prompt preview, faded at the bottom like a snapshot card */}
-        <div className="mx-6 rounded-2xl border border-slate-200 dark:border-[#1e1e2c] bg-white dark:bg-[#08080c] p-4">
+        <div className="mx-6 rounded-2xl border border-divider bg-panel dark:bg-canvas p-4">
           <div className={`relative max-h-64 overflow-hidden flex ${isAnswer ? 'justify-start' : 'justify-end'}`}>
-            <div className={`text-sm leading-relaxed whitespace-pre-wrap break-words ${isAnswer ? '' : 'max-w-[80%] rounded-2xl px-4 py-2.5 bg-slate-100 dark:bg-[#161622]'}`}>
+            <div className={`text-sm leading-relaxed whitespace-pre-wrap break-words ${isAnswer ? '' : 'max-w-[80%] rounded-2xl px-4 py-2.5 bg-hover dark:bg-panel'}`}>
               {prompt}
             </div>
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-white dark:from-[#08080c] to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-panel dark:from-canvas to-transparent" />
           </div>
         </div>
 
@@ -177,14 +176,14 @@ export const SharePromptModal: React.FC<SharePromptModalProps> = ({
           <Globe className="w-4 h-4" />
           <span>Share a public link to this {noun}</span>
         </div>
-        <p className="px-6 pt-2 text-xs text-slate-500 dark:text-slate-400">
+        <p className="px-6 pt-2 text-xs text-secondary">
           Anyone with this link can read the shared prompt and answer. Attachments and internal sources are excluded.
         </p>
         {error && (
           <p className="px-6 pt-2 text-xs text-red-600 dark:text-red-400">Could not create a link. Please try again.</p>
         )}
 
-        <div className="mt-4 border-t border-slate-200 dark:border-[#1e1e2c] px-6 py-5 flex justify-center gap-10 sm:gap-14">
+        <div className="mt-4 border-t border-divider px-6 py-5 flex justify-center gap-10 sm:gap-14">
           <button
             type="button"
             onClick={copyLink}

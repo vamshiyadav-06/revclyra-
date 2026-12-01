@@ -27,7 +27,7 @@ const Heart = ({ x, y }: { x: number; y: number }) => (
   <path
     transform={`translate(${x} ${y})`}
     d="M5 9C5 9 0 6 0 3C0 0.6 3.4-0.6 5 2C6.6-0.6 10 0.6 10 3C10 6 5 9 5 9Z"
-    fill="#ff6600"
+    fill="var(--orange)"
   />
 );
 
@@ -50,8 +50,8 @@ export const OrgVisual: React.FC<{ className?: string }> = ({ className }) => (
   >
     <defs>
       <linearGradient id="ov-link" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0" stopColor="#ff6600" stopOpacity="0.25" />
-        <stop offset="1" stopColor="#ff6600" stopOpacity="0.85" />
+        <stop offset="0" stopColor="var(--orange)" stopOpacity="0.25" />
+        <stop offset="1" stopColor="var(--orange)" stopOpacity="0.85" />
       </linearGradient>
       <filter id="ov-soft" x="-20%" y="-20%" width="140%" height="140%">
         <feGaussianBlur stdDeviation="14" />
@@ -85,23 +85,23 @@ export const OrgVisual: React.FC<{ className?: string }> = ({ className }) => (
     <g className="lv-label">
       <rect x="22" y="342" width="102" height="24" rx="12" className="lv-chip" />
       <path d="M36 352V349.5A3.5 3.5 0 0 1 43 349.5V352" fill="none" className="ov-stroke-muted" strokeWidth="1.4" />
-      <rect x="34" y="352" width="11" height="8" rx="2" fill="#ff6600" />
+      <rect x="34" y="352" width="11" height="8" rx="2" fill="var(--orange)" />
       <text x="51" y="358" fontSize="9.5" fontWeight="600" className="lv-muted">
         Members only
       </text>
     </g>
 
     {/* The shared Knowledge Hub */}
-    <rect x="206" y="52" width="312" height="300" rx="18" fill="#ff6600" opacity="0.12" filter="url(#ov-soft)" />
+    <rect x="206" y="52" width="312" height="300" rx="18" fill="var(--orange)" opacity="0.12" filter="url(#ov-soft)" />
     <rect x="196" y="34" width="332" height="312" rx="18" className="lv-card" />
-    <circle cx={HUB_ENTRY.x} cy={HUB_ENTRY.y} r="4.5" fill="#ff6600" />
+    <circle cx={HUB_ENTRY.x} cy={HUB_ENTRY.y} r="4.5" fill="var(--orange)" />
 
     <g className="lv-label">
-      <rect x="216" y="54" width="34" height="34" rx="9" fill="#ff6600" fillOpacity="0.14" stroke="#ff6600" strokeOpacity="0.45" />
+      <rect x="216" y="54" width="34" height="34" rx="9" fill="var(--orange)" fillOpacity="0.14" stroke="var(--orange)" strokeOpacity="0.45" />
       <path
         d="M226 81V63H240V81M223 81H243M230 67H231.5M234.5 67H236M230 71H231.5M234.5 71H236M230 75H231.5M234.5 75H236"
         fill="none"
-        stroke="#ff6600"
+        stroke="var(--orange)"
         strokeWidth="1.6"
         strokeLinecap="round"
       />
@@ -134,9 +134,9 @@ export const OrgVisual: React.FC<{ className?: string }> = ({ className }) => (
             height="22"
             rx="11"
             className={active ? undefined : 'lv-chip'}
-            fill={active ? '#ff6600' : undefined}
+            fill={active ? 'var(--orange)' : undefined}
             fillOpacity={active ? 0.14 : undefined}
-            stroke={active ? '#ff6600' : undefined}
+            stroke={active ? 'var(--orange)' : undefined}
             strokeOpacity={active ? 0.5 : undefined}
           />
           <text
@@ -146,7 +146,7 @@ export const OrgVisual: React.FC<{ className?: string }> = ({ className }) => (
             fontWeight="700"
             textAnchor="middle"
             className={active ? undefined : 'lv-muted'}
-            fill={active ? '#ff6600' : undefined}
+            fill={active ? 'var(--orange)' : undefined}
           >
             {label}
           </text>
@@ -155,7 +155,7 @@ export const OrgVisual: React.FC<{ className?: string }> = ({ className }) => (
 
       {/* A shared answer, liked and discussed by the team */}
       <rect x="216" y="178" width="294" height="86" rx="12" className="lv-node" />
-      <text x="230" y="197" fontSize="8.5" fontWeight="700" letterSpacing="0.08em" fill="#ff6600">
+      <text x="230" y="197" fontSize="8.5" fontWeight="700" letterSpacing="0.08em" fill="var(--orange-text)">
         CONVERGENT INVOICING
       </text>
       <text x="230" y="214" fontSize="11.5" fontWeight="600" className="lv-text">
@@ -171,7 +171,7 @@ export const OrgVisual: React.FC<{ className?: string }> = ({ className }) => (
           cy="251"
           r="7"
           className={cx === 238 ? undefined : 'lv-node'}
-          fill={cx === 238 ? '#ff6600' : undefined}
+          fill={cx === 238 ? 'var(--orange)' : undefined}
           stroke={cx === 238 ? 'var(--lv-card)' : undefined}
           strokeWidth="1.5"
         />
@@ -189,7 +189,7 @@ export const OrgVisual: React.FC<{ className?: string }> = ({ className }) => (
       </text>
 
       <rect x="216" y="274" width="294" height="56" rx="12" className="lv-node" opacity="0.85" />
-      <text x="230" y="293" fontSize="8.5" fontWeight="700" letterSpacing="0.08em" fill="#ff6600">
+      <text x="230" y="293" fontSize="8.5" fontWeight="700" letterSpacing="0.08em" fill="var(--orange-text)">
         SAP BRIM INTEGRATION
       </text>
       <text x="230" y="311" fontSize="11.5" fontWeight="600" className="lv-text">

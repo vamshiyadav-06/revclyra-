@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import signatureRcLoader from '../../assets/signature-rc-loader.svg?no-inline';
+import { brandMark } from '../../brand';
 import './thinking-indicator.css';
 
 const moduleTerms = {
@@ -44,31 +45,35 @@ export function ThinkingIndicator({ prompt = '', stage, showFinalTopic = false }
   const stepStyle = (index: number): CSSProperties => ({ animationDelay: `${index * stepMs}ms` });
 
   return (
-    <div role="status" title={tooltip || undefined} className="thinking-indicator flex min-w-0 items-center gap-2.5 text-sm select-none">
+    <div role="status" title={tooltip || undefined} className="thinking-indicator inline-flex items-center gap-[8px] text-sm select-none">
       <span className="sr-only">Processing</span>
-      <img src={signatureRcLoader} alt="" className="size-8 shrink-0 me-1.5" />
-      <span aria-hidden="true" className="thinking-label font-medium text-orange-500 dark:text-orange-400">
-        <span className="invisible">Processing</span>
-        {isCycling && moduleSequence.map((label, index) => (
-          <span key={label} className="thinking-label-step" style={stepStyle(index)}>{label}</span>
-        ))}
-        <span className={isCycling ? 'thinking-label-reduced' : 'thinking-label-final'}>
-          {topic}
+      <picture className="size-8 shrink-0">
+        <source media="(prefers-reduced-motion: reduce)" srcSet={brandMark} />
+        <img src={signatureRcLoader} alt="" className="size-full" />
+      </picture>
+      <span aria-hidden="true" className="inline-flex items-center gap-[6px]">
+        <span className="thinking-label font-medium text-accent-text">
+          {isCycling && moduleSequence.map((label, index) => (
+            <span key={label} className="thinking-label-step" style={stepStyle(index)}>{label}</span>
+          ))}
+          <span className={isCycling ? 'thinking-label-reduced' : 'thinking-label-final'}>
+            {topic}
+          </span>
         </span>
-      </span>
-      <span aria-hidden="true" className="thinking-dots inline-flex shrink-0 items-center gap-1">
-        <span
-          className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce"
-          style={{ animationDuration: '0.9s', animationDelay: '0ms' }}
-        />
-        <span
-          className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce"
-          style={{ animationDuration: '0.9s', animationDelay: '180ms' }}
-        />
-        <span
-          className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce"
-          style={{ animationDuration: '0.9s', animationDelay: '360ms' }}
-        />
+        <span className="thinking-dots inline-flex shrink-0 items-center gap-[4px]">
+          <span
+            className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce"
+            style={{ animationDuration: '0.9s', animationDelay: '0ms' }}
+          />
+          <span
+            className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce"
+            style={{ animationDuration: '0.9s', animationDelay: '180ms' }}
+          />
+          <span
+            className="w-1.5 h-1.5 rounded-full bg-orange-500 animate-bounce"
+            style={{ animationDuration: '0.9s', animationDelay: '360ms' }}
+          />
+        </span>
       </span>
     </div>
   );

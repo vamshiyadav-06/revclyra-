@@ -1,0 +1,19 @@
+.answer-sources {
+  background: var(--sources-surface);
+  border-color: var(--line);
+  color: var(--sources-ink);
+}
+
+.answer-sources:hover {
+  background: var(--raised);
+  color: var(--orange-text);
+}
+
+.answer-sources:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.answer-sources-eye { color: var(--orange); }
+.answer-sources-kb { background: var(--selected); color: var(--primary); }
+.answer-sources-web { background: var(--sources-web-surface); color: var(--sources-web-ink); }

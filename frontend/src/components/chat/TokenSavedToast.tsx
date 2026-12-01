@@ -29,7 +29,7 @@ export const TokenSavedToast: React.FC<TokenSavedToastProps> = ({ usage, onClose
       className={`fixed z-50 bottom-28 left-4 right-4 sm:left-auto sm:right-6 sm:w-96 flex items-start gap-3 rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md animate-[modal-enter_.25s_ease-out] ${
         message.saved
           ? 'bg-emerald-50/95 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-100'
-          : 'bg-slate-50/95 dark:bg-slate-900/90 border-slate-200 dark:border-slate-700/60 text-slate-800 dark:text-slate-100'
+          : 'bg-panel/95 dark:bg-panel/90 border-divider dark:border-divider/60 text-ink'
       }`}
     >
       <span className="text-2xl leading-none" aria-hidden="true">{message.emoji}</span>

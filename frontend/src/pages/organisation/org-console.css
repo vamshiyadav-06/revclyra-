@@ -79,11 +79,11 @@
 }
 
 .org-console-topics .adm-nav-link[data-active="true"] {
-  color: #0f172a;
+  color: var(--ink);
   font-weight: 700;
 }
 
-.dark .org-console-topics .adm-nav-link[data-active="true"] { color: #fff; }
+.dark .org-console-topics .adm-nav-link[data-active="true"] { color: var(--ink); }
 
 @media (min-width: 1025px) {
   .org-admin-shell.is-compact .org-console-nav-heading,

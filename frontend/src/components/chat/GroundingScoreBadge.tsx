@@ -28,7 +28,7 @@ export const GroundingScoreBadge: React.FC<GroundingScoreBadgeProps> = ({
     Icon = CheckCircle2;
     description = `Strong grounding (${pct}%). Answer well-supported by internal SAP documentation with high claim verification.`;
   } else if (pct >= 65) {
-    colorStyles = 'bg-orange-500/15 text-orange-700 dark:text-orange-400 border-orange-500/35 shadow-sm shadow-orange-100 dark:shadow-orange-950/30';
+    colorStyles = 'bg-orange-500/15 text-accent-text border-orange-500/35 shadow-sm shadow-orange-100 dark:shadow-orange-950/30';
     label = 'Grounding';
     Icon = Target;
     description = `Good grounding (${pct}%). Most claims verified against indexed documentation. Some supplementation.`;
@@ -61,9 +61,9 @@ export const GroundingScoreBadge: React.FC<GroundingScoreBadgeProps> = ({
       </button>
 
       {showTooltip && (
-        <div className="absolute bottom-full left-0 mb-2 w-72 p-3 bg-white dark:bg-[#0a0a10] border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl z-30 text-xs text-slate-700 dark:text-slate-300 pointer-events-none animate-in fade-in zoom-in-95">
-          <div className="font-semibold text-slate-900 dark:text-slate-100 mb-1 flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-orange-700 dark:text-orange-400">
+        <div className="absolute bottom-full left-0 mb-2 w-72 p-3 bg-panel border border-divider rounded-xl shadow-2xl z-30 text-xs text-ink dark:text-secondary pointer-events-none animate-in fade-in zoom-in-95">
+          <div className="font-semibold text-ink mb-1 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-accent-text">
               <CheckCircle2 className="w-3.5 h-3.5" />
               Evidence Verification
             </span>
@@ -71,7 +71,7 @@ export const GroundingScoreBadge: React.FC<GroundingScoreBadgeProps> = ({
               {verificationStatus || 'Verified'} • {pct}%
             </span>
           </div>
-          <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400 mt-1">
+          <p className="text-[11px] leading-relaxed text-secondary mt-1">
             {description}
           </p>
         </div>

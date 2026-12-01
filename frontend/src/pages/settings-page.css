@@ -94,9 +94,10 @@
 }
 .settings-page .appearance-option { position: relative; padding-inline: 6px; }
 .settings-page :is(.appearance-option, .settings-button, .settings-icon-button):hover:where(:not(:disabled, .selected)) { background: var(--raised); }
-.settings-page .appearance-option.selected { border-color: var(--orange); color: var(--orange-text); background: var(--orange-soft); }
+.settings-page .appearance-option.selected { border-color: var(--line-strong); color: var(--ink); background: var(--selected); }
+.settings-page .appearance-option.selected svg { color: var(--orange-text); }
 .appearance-option i { position: absolute; width: 4px; height: 4px; top: 5px; right: 5px; border-radius: 50%; background: var(--orange); }
-.settings-page :is(button, input, select):focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.settings-page :is(button, input, select):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .settings-page :is(button, input, select):disabled { opacity: .65; cursor: not-allowed; }
 .settings-action .settings-button, .settings-danger .settings-button, .settings-group-content > .settings-button { justify-self: start; }
 .settings-page .settings-icon-button { width: 36px; min-height: 36px; padding: 6px; }

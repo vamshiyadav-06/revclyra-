@@ -585,11 +585,11 @@ export const ChatPage: React.FC = () => {
     : undefined;
 
   return (
-    <div className="flex-1 flex flex-col h-full min-h-0 min-w-0 bg-[#ffffff] dark:bg-[#000000] relative text-slate-800 dark:text-slate-100 font-sans transition-colors overflow-hidden">
+    <div className="flex-1 flex flex-col h-full min-h-0 min-w-0 bg-canvas relative text-ink font-sans transition-colors overflow-hidden">
       <div
         ref={messagesContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto flex flex-col relative bg-[#ffffff] dark:bg-[#000000] transition-colors"
+        className="flex-1 overflow-y-auto flex flex-col relative bg-canvas transition-colors"
       >
         {messages.length === 0 && streamingContent === null ? (
           <div className="flex-1 flex items-center justify-center py-6">
@@ -681,9 +681,9 @@ export const ChatPage: React.FC = () => {
               setIsUserScrolledUp(false);
               scrollToBottom(false);
             }}
-            className="sticky bottom-4 self-center z-20 flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white/95 dark:bg-slate-900/95 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-800 shadow-xl text-xs font-medium transition cursor-pointer backdrop-blur-md hover:scale-105 active:scale-95"
+            className="sticky bottom-4 self-center z-20 flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-panel/95 hover:bg-hover text-ink border border-divider shadow-xl text-xs font-medium transition cursor-pointer backdrop-blur-md hover:scale-105 active:scale-95"
           >
-            <ChevronDown className="w-4 h-4 text-orange-400 animate-bounce" />
+            <ChevronDown className="w-4 h-4 text-accent-text animate-bounce" />
             <span>Jump to latest</span>
           </button>
         )}

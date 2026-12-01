@@ -42,19 +42,19 @@ export function GeneratedFileLink({ fileId, filename }: { fileId: string; filena
         onClick={() => void download()}
         disabled={busy}
         title={`Download ${filename}`}
-        className="inline-flex items-center gap-3 max-w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-[#2a2a3a] bg-white dark:bg-[#12121a] hover:border-orange-400 dark:hover:border-orange-500/60 text-left transition cursor-pointer disabled:opacity-70"
+        className="inline-flex items-center gap-3 max-w-full px-3 py-2 rounded-xl border border-divider bg-panel hover:border-orange-400 dark:hover:border-orange-500/60 text-left transition cursor-pointer disabled:opacity-70"
       >
-        <span className="w-9 h-9 rounded-lg bg-orange-500/10 text-orange-600 dark:text-orange-400 flex items-center justify-center border border-orange-500/25 shrink-0">
+        <span className="w-9 h-9 rounded-lg bg-orange-500/10 text-accent-text flex items-center justify-center border border-orange-500/25 shrink-0">
           <Icon className="w-4 h-4" />
         </span>
         <span className="flex flex-col min-w-0">
-          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">{filename}</span>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">{busy ? 'Preparing download…' : 'Click to download'}</span>
+          <span className="text-sm font-semibold text-ink truncate">{filename}</span>
+          <span className="text-[11px] text-secondary">{busy ? 'Preparing download…' : 'Click to download'}</span>
         </span>
         {busy ? (
-          <Loader2 className="w-4 h-4 text-orange-500 animate-spin shrink-0" />
+          <Loader2 className="w-4 h-4 text-accent-text animate-spin shrink-0" />
         ) : (
-          <Download className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+          <Download className="w-4 h-4 text-secondary shrink-0" />
         )}
       </button>
       {error && <span role="alert" className="text-[11px] text-rose-500">{error}</span>}

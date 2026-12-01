@@ -193,7 +193,7 @@ export function KnowledgeAnswerDrawer({
                 </p>
               )}
 
-              <div className="org-answer prose-sap text-slate-800 dark:text-slate-200 leading-relaxed break-words">
+              <div className="org-answer prose-sap text-ink leading-relaxed break-words">
                 <AnswerMarkdown content={detail.answer} />
               </div>
 

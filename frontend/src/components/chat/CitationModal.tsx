@@ -67,37 +67,37 @@ export const CitationModal: React.FC<CitationModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/65 dark:bg-black/80 backdrop-blur-sm animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-[var(--scrim)]/65 dark:bg-[var(--scrim)]/80 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-3xl bg-white dark:bg-[#0c0c14] border border-slate-200 dark:border-[#222234] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        className="relative w-full max-w-3xl bg-panel border border-divider rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-slate-200 dark:border-[#1a1a28] bg-slate-50/90 dark:bg-[#08080f] shrink-0">
+        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-divider bg-panel/90 dark:bg-panel shrink-0">
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-orange-500/10 dark:bg-orange-500/20 text-orange-600 dark:text-orange-400 border border-orange-500/25 dark:border-orange-500/35">
+            <div className="p-2.5 rounded-xl bg-orange-500/10 dark:bg-orange-500/20 text-accent-text border border-orange-500/25 dark:border-orange-500/35">
               <FileText className="w-5 h-5" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                <h3 className="text-base font-bold text-ink">
                   Verified Evidence Sources
                 </h3>
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/10 dark:bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/20">
-                  <ShieldCheck className="w-3 h-3 text-orange-500" />
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/10 dark:bg-orange-500/15 text-accent-text border border-orange-500/20">
+                  <ShieldCheck className="w-3 h-3 text-accent-text" />
                   {totalSources} {totalSources === 1 ? 'Source' : 'Sources'}
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p className="text-xs text-secondary mt-0.5">
                 Exact documents, manuals, and official SAP portals where this response was retrieved
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800 transition cursor-pointer"
+            className="p-1.5 rounded-lg text-secondary hover:text-ink hover:bg-hover/60 dark:hover:bg-hover transition cursor-pointer"
             aria-label="Close modal"
           >
             <X className="w-5 h-5" />
@@ -105,15 +105,15 @@ export const CitationModal: React.FC<CitationModalProps> = ({
         </div>
 
         {/* Filter bar & Tabs */}
-        <div className="px-5 sm:px-6 py-3 border-b border-slate-200 dark:border-[#1a1a28] bg-slate-100/50 dark:bg-[#07070b] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-5 sm:px-6 py-3 border-b border-divider bg-hover/50 dark:bg-canvas flex flex-wrap items-center justify-between gap-3 shrink-0">
           {/* Tabs */}
-          <div className="inline-flex items-center p-1 rounded-xl bg-slate-200/70 dark:bg-[#12121e] text-xs font-medium">
+          <div className="inline-flex items-center p-1 rounded-xl bg-hover/70 dark:bg-panel text-xs font-medium">
             <button
               onClick={() => setActiveTab('all')}
               className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${
                 activeTab === 'all'
-                  ? 'bg-white dark:bg-[#1e1e30] text-slate-900 dark:text-white shadow-xs font-semibold'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-panel text-ink shadow-xs font-semibold'
+                  : 'text-secondary hover:text-ink'
               }`}
             >
               All Sources ({totalSources})
@@ -123,11 +123,11 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                 onClick={() => setActiveTab('kb')}
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
                   activeTab === 'kb'
-                    ? 'bg-white dark:bg-[#1e1e30] text-orange-600 dark:text-orange-400 shadow-xs font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-panel text-accent-text shadow-xs font-semibold'
+                    : 'text-secondary hover:text-ink'
                 }`}
               >
-                <BookOpen className="w-3.5 h-3.5 text-orange-500" />
+                <BookOpen className="w-3.5 h-3.5 text-accent-text" />
                 <span>Internal KB ({citations.length})</span>
               </button>
             )}
@@ -136,11 +136,11 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                 onClick={() => setActiveTab('web')}
                 className={`px-3 py-1.5 rounded-lg transition cursor-pointer flex items-center gap-1.5 ${
                   activeTab === 'web'
-                    ? 'bg-white dark:bg-[#1e1e30] text-cyan-600 dark:text-cyan-400 shadow-xs font-semibold'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    ? 'answer-sources-web shadow-xs font-semibold'
+                    : 'text-secondary hover:text-ink'
                 }`}
               >
-                <Globe className="w-3.5 h-3.5 text-cyan-500" />
+                <Globe className="w-3.5 h-3.5 text-accent-text" />
                 <span>SAP Web ({webSources.length})</span>
               </button>
             )}
@@ -149,13 +149,13 @@ export const CitationModal: React.FC<CitationModalProps> = ({
           {/* Search filter within sources */}
           {totalSources > 2 && (
             <div className="relative min-w-[200px] flex-1 sm:flex-initial">
-              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary" />
               <input
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Filter by keyword..."
-                className="w-full pl-8 pr-3 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-800 bg-white dark:bg-[#10101a] text-slate-800 dark:text-slate-200 placeholder-slate-400 focus:outline-none focus:border-orange-500"
+                className="w-full pl-8 pr-3 py-1 text-xs rounded-lg border border-divider bg-panel text-ink placeholder-secondary focus:outline-none focus:border-orange-500"
               />
             </div>
           )}
@@ -166,12 +166,12 @@ export const CitationModal: React.FC<CitationModalProps> = ({
           {/* Knowledge Base Citations */}
           {(activeTab === 'all' || activeTab === 'kb') && filteredCitations.length > 0 && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              <div className="flex items-center justify-between text-xs font-bold text-secondary uppercase tracking-wider">
                 <span className="flex items-center gap-1.5">
-                  <BookOpen className="w-3.5 h-3.5 text-orange-500" />
+                  <BookOpen className="w-3.5 h-3.5 text-accent-text" />
                   SAP Enterprise Internal Documentation
                 </span>
-                <span className="text-[11px] font-medium text-slate-400">
+                <span className="text-[11px] font-medium text-secondary">
                   {filteredCitations.length} {filteredCitations.length === 1 ? 'file match' : 'file matches'}
                 </span>
               </div>
@@ -184,26 +184,26 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                 return (
                   <div
                     key={idx}
-                    className="p-4 sm:p-5 rounded-2xl bg-slate-50/80 dark:bg-[#0e0e18] border border-slate-200 dark:border-[#1e1e2c] hover:border-orange-500/40 dark:hover:border-orange-500/40 transition-all space-y-3.5 shadow-xs"
+                    className="p-4 sm:p-5 rounded-2xl bg-panel/80 dark:bg-panel border border-divider hover:border-orange-500/40 dark:hover:border-orange-500/40 transition-all space-y-3.5 shadow-xs"
                   >
                     {/* Header meta */}
-                    <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200/80 dark:border-[#181826]">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-divider/80 dark:border-divider">
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-6 h-6 rounded-lg bg-orange-500/15 dark:bg-orange-500/20 border border-orange-500/30 text-orange-600 dark:text-orange-300 text-xs font-bold flex items-center justify-center shrink-0">
+                        <span className="w-6 h-6 rounded-lg bg-orange-500/15 dark:bg-orange-500/20 border border-orange-500/30 text-accent-text text-xs font-bold flex items-center justify-center shrink-0">
                           {idx + 1}
                         </span>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-bold text-slate-900 dark:text-slate-100 break-all sm:break-normal">
+                            <span className="text-xs font-bold text-ink break-all sm:break-normal">
                               {c.document}
                             </span>
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-orange-100 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 border border-orange-300 dark:border-orange-500/30 shrink-0">
+                            <span className="px-1.5 py-0.2 rounded text-[10px] font-semibold bg-orange-100 dark:bg-orange-950/60 text-accent-text border border-orange-300 dark:border-orange-500/30 shrink-0">
                               Official Manual
                             </span>
                           </div>
                           {c.section && (
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                              Section: <strong className="text-slate-700 dark:text-slate-300 font-semibold">{c.section}</strong>
+                            <p className="text-[11px] text-secondary mt-0.5 truncate">
+                              Section: <strong className="text-ink dark:text-secondary font-semibold">{c.section}</strong>
                             </p>
                           )}
                         </div>
@@ -216,8 +216,8 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                         </span>
 
                         {c.score > 0 && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-700 dark:text-orange-300 bg-orange-100/80 dark:bg-orange-950/50 px-2 py-0.5 rounded-md border border-orange-300 dark:border-orange-500/30">
-                            <Award className="w-3 h-3 text-orange-500" />
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent-text bg-orange-100/80 dark:bg-orange-950/50 px-2 py-0.5 rounded-md border border-orange-300 dark:border-orange-500/30">
+                            <Award className="w-3 h-3 text-accent-text" />
                             {matchPct}% Match
                           </span>
                         )}
@@ -227,13 +227,13 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                     {/* Verbatim Excerpt */}
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-secondary">
                           Real Retrieved Passage (Verbatim Grounding Chunk)
                         </span>
                         <button
                           type="button"
                           onClick={() => handleCopyText(c.snippet, copyKey)}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-secondary hover:text-ink transition cursor-pointer"
                           title="Copy snippet text"
                         >
                           {isCopied ? (
@@ -249,7 +249,7 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                           )}
                         </button>
                       </div>
-                      <div className="p-3.5 bg-white dark:bg-[#07070d] border border-slate-200 dark:border-[#1a1a28] rounded-xl text-xs leading-relaxed text-slate-700 dark:text-slate-300 font-mono whitespace-pre-wrap select-text max-h-48 overflow-y-auto">
+                      <div className="p-3.5 bg-panel dark:bg-canvas border border-divider rounded-xl text-xs leading-relaxed text-ink dark:text-secondary font-mono whitespace-pre-wrap select-text max-h-48 overflow-y-auto">
                         "{c.snippet}"
                       </div>
                     </div>
@@ -262,12 +262,12 @@ export const CitationModal: React.FC<CitationModalProps> = ({
           {/* Web Sources Fallback */}
           {(activeTab === 'all' || activeTab === 'web') && filteredWebSources.length > 0 && (
             <div className="space-y-4 pt-2">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+              <div className="flex items-center justify-between text-xs font-bold text-secondary uppercase tracking-wider">
                 <span className="flex items-center gap-1.5">
-                  <Globe className="w-3.5 h-3.5 text-cyan-500" />
+                  <Globe className="w-3.5 h-3.5 text-accent-text" />
                   Official SAP Web Portal Sources (help.sap.com)
                 </span>
-                <span className="text-[11px] font-medium text-slate-400">
+                <span className="text-[11px] font-medium text-secondary">
                   {filteredWebSources.length} {filteredWebSources.length === 1 ? 'web reference' : 'web references'}
                 </span>
               </div>
@@ -279,18 +279,18 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                 return (
                   <div
                     key={idx}
-                    className="p-4 sm:p-5 rounded-2xl bg-slate-50/80 dark:bg-[#0e0e18] border border-slate-200 dark:border-[#1e1e2c] hover:border-cyan-500/40 dark:hover:border-cyan-500/40 transition-all space-y-3.5 shadow-xs"
+                    className="p-4 sm:p-5 rounded-2xl bg-panel/80 dark:bg-panel border border-divider hover:border-orange-500/40 transition-all space-y-3.5 shadow-xs"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200/80 dark:border-[#181826]">
+                    <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-divider/80 dark:border-divider">
                       <div className="flex items-center gap-2 min-w-0">
-                        <Globe className="w-4 h-4 text-cyan-600 dark:text-cyan-400 shrink-0" />
-                        <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                        <Globe className="w-4 h-4 text-accent-text shrink-0" />
+                        <span className="text-xs font-bold text-ink">
                           {w.title}
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] font-semibold text-cyan-800 dark:text-cyan-300 bg-cyan-100 dark:bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-300 dark:border-cyan-800/40">
+                        <span className="answer-sources-web text-[10px] font-semibold px-2 py-0.5 rounded border border-divider">
                           {w.domain}
                         </span>
                         {w.url && (
@@ -298,7 +298,7 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                             href={w.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-cyan-600 dark:text-cyan-400 hover:text-cyan-700 dark:hover:text-cyan-300 hover:underline px-2 py-0.5 rounded bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800/30 transition cursor-pointer"
+                            className="answer-sources-web inline-flex items-center gap-1 text-[11px] font-semibold hover:underline px-2 py-0.5 rounded border border-divider transition cursor-pointer"
                           >
                             <span>Open in help.sap.com</span>
                             <ExternalLink className="w-3 h-3" />
@@ -310,13 +310,13 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                     {/* Excerpt */}
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-secondary">
                           Real Web Documentation Snippet
                         </span>
                         <button
                           type="button"
                           onClick={() => handleCopyText(w.snippet, copyKey)}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-secondary hover:text-ink transition cursor-pointer"
                           title="Copy snippet text"
                         >
                           {isCopied ? (
@@ -332,7 +332,7 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                           )}
                         </button>
                       </div>
-                      <div className="p-3.5 bg-white dark:bg-[#07070d] border border-slate-200 dark:border-[#1a1a28] rounded-xl text-xs leading-relaxed text-slate-700 dark:text-slate-300 font-mono whitespace-pre-wrap select-text max-h-48 overflow-y-auto">
+                      <div className="p-3.5 bg-panel dark:bg-canvas border border-divider rounded-xl text-xs leading-relaxed text-ink dark:text-secondary font-mono whitespace-pre-wrap select-text max-h-48 overflow-y-auto">
                         "{w.snippet}"
                       </div>
                     </div>
@@ -344,16 +344,16 @@ export const CitationModal: React.FC<CitationModalProps> = ({
 
           {/* Empty fallback */}
           {filteredCitations.length === 0 && filteredWebSources.length === 0 && (
-            <div className="text-center py-12 text-slate-400 text-xs space-y-2">
-              <BookOpen className="w-9 h-9 text-slate-400 dark:text-slate-600 mx-auto opacity-70" />
-              <p className="font-semibold text-slate-600 dark:text-slate-300">
+            <div className="text-center py-12 text-secondary text-xs space-y-2">
+              <BookOpen className="w-9 h-9 text-secondary mx-auto opacity-70" />
+              <p className="font-semibold text-secondary">
                 {searchTerm ? 'No sources match your filter keyword.' : 'No verified source citations found for this answer.'}
               </p>
               {searchTerm && (
                 <button
                   type="button"
                   onClick={() => setSearchTerm('')}
-                  className="text-orange-500 hover:underline text-xs"
+                  className="text-accent-text hover:underline text-xs"
                 >
                   Clear filter
                 </button>
@@ -363,7 +363,7 @@ export const CitationModal: React.FC<CitationModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-5 sm:px-6 py-3 border-t border-slate-200 dark:border-[#1a1a28] bg-slate-50/90 dark:bg-[#08080f] flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 shrink-0">
+        <div className="px-5 sm:px-6 py-3 border-t border-divider bg-panel/90 dark:bg-panel flex items-center justify-between text-xs text-secondary shrink-0">
           <span className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             <span>Hybrid Dense + Lexical + Rerank Provenance</span>
@@ -371,7 +371,7 @@ export const CitationModal: React.FC<CitationModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 rounded-xl bg-slate-200 dark:bg-[#1a1a26] hover:bg-slate-300 dark:hover:bg-[#252538] text-slate-800 dark:text-slate-200 font-semibold transition cursor-pointer"
+            className="px-4 py-1.5 rounded-xl bg-hover dark:bg-panel hover:bg-hover text-ink font-semibold transition cursor-pointer"
           >
             Done
           </button>

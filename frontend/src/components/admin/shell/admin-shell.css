@@ -1,33 +1,21 @@
 /* Super Admin shell and pages, in the same visual language as the chat workspace (index.css .app-*):
-   light grey sidebar, plain text rows, a 55px top bar, flat white pages, hairline dividers, small controls.
-   Scoped to .adm-shell so the organisation portal (which shares organisation.css) is unaffected.
-   Buttons on orange use charcoal text (--on-orange, 6.1:1, WCAG AA). Text colours on buttons and links are
-   set with class selectors because index.css has unlayered `button{color:inherit}` / `a{color:inherit}`
-   rules that override Tailwind utilities (KNOWN_ISSUES UI-001). */
+   Signature sidebar, plain text rows, a 55px top bar, flat pages, hairline dividers, small controls.
+   The shell uses the application palette and owns the navigation dimensions and layout. */
 
 /* ---------- Tokens (light values match the chat workspace sidebar and top bar) ---------- */
 .adm-shell{
   --adm-sidebar-w:260px;
   --adm-header-h:55px;
-  --adm-sidebar-bg:#f9f9f9;
-  --adm-sidebar-line:#e5e5e5;
-  --adm-sidebar-hover:#ececec;
-  --adm-sidebar-active:#e2e8f0;
-  --adm-sidebar-text:#1e293b;
-  --adm-sidebar-muted:#64748b;
-  --adm-sidebar-icon:#94a3b8;
-  --paper:#ffffff;--surface:#ffffff;--raised:#f8fafc;--line:#e6ebf3;--line-strong:#d6dde8;
+  --adm-sidebar-bg:var(--sidebar);
+  --adm-sidebar-line:var(--line);
+  --adm-sidebar-hover:var(--raised);
+  --adm-sidebar-active:var(--selected);
+  --adm-sidebar-text:var(--ink);
+  --adm-sidebar-muted:var(--muted-on-tint);
+  --adm-sidebar-icon:var(--icon);
   min-height:100vh;background:var(--paper);color:var(--ink);font-family:"DM Sans",sans-serif;font-size:13px
 }
-.dark .adm-shell,.dark .adm-shell .org-console{
-  --paper:#000000;--surface:#0a0a0e;--raised:#12121a;--line:#1f1f28;--line-strong:#2e2e38;
-  --ink:#fcfcfc;--text:#e2e8f0;--muted:#94a3b8;--faint:#64748b;--orange-text:#ff8a38;--orange-soft:rgba(255,102,0,.12)
-}
-.dark .adm-shell{
-  --adm-sidebar-bg:#171717;--adm-sidebar-line:#262626;--adm-sidebar-hover:#212121;--adm-sidebar-active:#2a2a2a;
-  --adm-sidebar-text:#e4e4e7;--adm-sidebar-muted:#a1a1aa;--adm-sidebar-icon:#71717a
-}
-.adm-shell *:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.adm-shell *:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 
 .adm-skip{position:absolute;left:12px;top:-60px;z-index:100;padding:8px 12px;border-radius:8px;background:var(--orange);color:var(--on-orange);font-weight:700;font-size:13px}
 .adm-skip:focus{top:12px}
@@ -39,19 +27,19 @@
 /* Close button only exists in the mobile drawer (specific enough to beat .adm-icon-btn's display). */
 .adm-icon-btn.adm-sidebar-close{display:none}
 
-.adm-icon-btn{flex:none;width:32px;height:32px;display:inline-grid;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:#475569;cursor:pointer;transition:background .15s,color .15s}
-.adm-icon-btn:hover{background:var(--adm-sidebar-hover);color:#0f172a}
-.dark .adm-icon-btn{color:#a1a1aa}
-.dark .adm-icon-btn:hover{color:#fff}
+.adm-icon-btn{flex:none;width:32px;height:32px;display:inline-grid;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;transition:background .15s,color .15s}
+.adm-icon-btn:hover{background:var(--adm-sidebar-hover);color:var(--ink)}
+.dark .adm-icon-btn{color:var(--muted)}
+.dark .adm-icon-btn:hover{color:var(--ink)}
 .adm-icon-btn-sm{width:24px;height:24px;border-radius:6px}
 
-.adm-nav{flex:1;overflow-y:auto;padding:0 2px 8px 0;scrollbar-width:thin;scrollbar-color:rgba(148,163,184,.3) transparent}
+.adm-nav{flex:1;overflow-y:auto;padding:0 2px 8px 0;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--surface) 30%,transparent) transparent}
 .adm-nav-link{position:relative;display:flex;align-items:center;gap:9px;padding:7px 10px;margin-bottom:2px;border-radius:8px;color:var(--adm-sidebar-text);font-size:13px;font-weight:600;line-height:1.3;transition:background .15s}
 .adm-nav-link:hover{background:var(--adm-sidebar-hover)}
 .adm-nav-icon{flex:none;color:var(--adm-sidebar-icon);transition:color .15s}
 /* The one highlighted item: the current page (NavLink sets aria-current="page"), like the selected chat. */
-.adm-nav-link[aria-current="page"]{background:var(--adm-sidebar-active);font-weight:700;color:#0f172a}
-.dark .adm-nav-link[aria-current="page"]{color:#fff}
+.adm-nav-link[aria-current="page"]{background:var(--adm-sidebar-active);font-weight:700;color:var(--ink)}
+.dark .adm-nav-link[aria-current="page"]{color:var(--ink)}
 .adm-nav-link:hover .adm-nav-icon,.adm-nav-link[aria-current="page"] .adm-nav-icon{color:var(--orange)}
 .adm-nav-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
@@ -81,7 +69,7 @@
   .is-compact .adm-nav-group-btn{display:none}
   .is-compact .adm-nav-panel{grid-template-rows:1fr}
   .is-compact .adm-nav-panel .adm-nav-list{visibility:visible}
-  .is-compact .adm-tip{display:block;position:absolute;left:calc(100% + 12px);top:50%;transform:translateY(-50%);z-index:60;padding:5px 9px;border-radius:6px;background:#0f172a;color:#f8fafc;font-size:12px;font-weight:600;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s}
+  .is-compact .adm-tip{display:block;position:absolute;left:calc(100% + 12px);top:50%;transform:translateY(-50%);z-index:60;padding:5px 9px;border-radius:6px;background:var(--surface);color:var(--ink);font-size:12px;font-weight:600;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s}
   .is-compact .adm-nav-link:hover .adm-tip,.is-compact .adm-nav-link:focus-visible .adm-tip{opacity:1}
   .is-compact .adm-profile-btn{justify-content:center;padding:6px 0}
   .is-compact .adm-profile-text,.is-compact .adm-profile-chevron{display:none}
@@ -96,7 +84,7 @@
 .adm-icon-btn.adm-menu-btn{display:none}
 .adm-header-title{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
 .adm-header-title h1{margin:0;font-size:14px;font-weight:700;color:var(--ink);white-space:nowrap}
-.adm-header-tag{flex:none;padding:2px 8px;border-radius:999px;border:1px solid rgba(255,102,0,.3);background:var(--orange-soft);color:var(--orange-text);font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.adm-header-tag{flex:none;padding:2px 8px;border-radius:999px;border:1px solid color-mix(in srgb,var(--orange) 30%,transparent);background:var(--orange-soft);color:var(--orange-text);font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
 .adm-header-actions{display:flex;align-items:center;gap:8px;flex:none}
 
 /* Small outline buttons in the top bar (like "New chat") */
@@ -110,17 +98,17 @@
 .dark .adm-signup-error{color:#fda4af}
 
 /* Small switch. OFF: white on slate (4.8:1). ON: charcoal on orange. */
-.adm-switch{position:relative;flex:none;width:34px;height:18px;border-radius:999px;background:#94a3b8;transition:background .2s}
+.adm-switch{position:relative;flex:none;width:34px;height:18px;border-radius:999px;background:var(--surface);transition:background .2s}
 .adm-switch-text{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.adm-switch-knob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .18s ease}
+.adm-switch-knob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--surface);box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .18s ease}
 .adm-switch.is-on{background:var(--orange)}
 .adm-switch.is-on .adm-switch-knob{transform:translateX(16px)}
 
 /* Bell, badge, avatar */
-.adm-round-btn{position:relative;flex:none;width:32px;height:32px;display:grid;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:#475569;cursor:pointer;transition:background .15s,color .15s}
+.adm-round-btn{position:relative;flex:none;width:32px;height:32px;display:grid;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;transition:background .15s,color .15s}
 .adm-round-btn:hover{background:var(--raised);color:var(--ink)}
-.dark .adm-round-btn{color:#a1a1aa}
-.dark .adm-round-btn:hover{color:#fff}
+.dark .adm-round-btn{color:var(--muted)}
+.dark .adm-round-btn:hover{color:var(--ink)}
 .adm-badge{position:absolute;top:1px;right:1px;min-width:15px;height:15px;padding:0 4px;border-radius:999px;display:grid;place-items:center;background:var(--orange);color:var(--on-orange);font-size:9.5px;font-weight:800;line-height:1;box-shadow:0 0 0 2px var(--paper)}
 .adm-avatar{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--orange);color:var(--on-orange);font:800 11px/1 "Manrope",sans-serif;letter-spacing:.02em}
 
@@ -139,10 +127,10 @@
 /* Popovers (mirror .chatgpt-profile-menu) */
 .adm-popover-root{position:relative}
 .adm-popover{position:absolute;right:0;top:calc(100% + 8px);z-index:60;width:260px;padding:6px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);box-shadow:0 12px 30px rgba(0,0,0,.12)}
-.dark .adm-popover{background:#1c1c1c;border-color:#2e2e2e;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.dark .adm-popover{background:var(--surface);border-color:var(--line);box-shadow:0 14px 34px rgba(0,0,0,.5)}
 .adm-popover-wide{width:320px}
 .adm-popover-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px 8px;margin-bottom:4px;border-bottom:1px solid var(--line);font-size:13px}
-.dark .adm-popover-head{border-color:#2e2e2e}
+.dark .adm-popover-head{border-color:var(--line)}
 .adm-popover-note{margin:0;padding:8px;font-size:12.5px;color:var(--muted)}
 .adm-popover-error{color:#be123c}
 .dark .adm-popover-error{color:#fda4af}
@@ -155,7 +143,7 @@
 .adm-notice-list{list-style:none;margin:0;padding:0;display:grid;gap:1px}
 .adm-notice-item{display:flex;align-items:center;gap:9px;padding:8px;border-radius:8px;color:var(--ink);font-size:13px;line-height:1.4;transition:background .12s}
 .adm-notice-item:hover{background:var(--raised)}
-.dark .adm-notice-item:hover{background:#282828}
+
 .adm-notice-item>svg{flex:none;color:var(--faint)}
 .adm-notice-text{flex:1;min-width:0}
 .adm-notice-list-card{border:1px solid var(--line);border-radius:10px;gap:0;overflow:hidden}
@@ -168,13 +156,13 @@
 
 .adm-menu{padding:6px}
 /* Menu rows: same as .chatgpt-profile-menu (34px rows, 12px semibold, icon in the text colour). */
-.adm-menu-item{display:flex;align-items:center;gap:9px;width:100%;height:34px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:#334155;font-size:12px;font-weight:600;text-align:left;text-decoration:none;cursor:pointer;transition:background .12s ease}
-.dark .adm-menu-item{color:#e2e8f0}
-.adm-menu-item:hover,.adm-menu-item:focus-visible{background:#f1f5f9}
-.dark .adm-menu-item:hover,.dark .adm-menu-item:focus-visible{background:#282828}
+.adm-menu-item{display:flex;align-items:center;gap:9px;width:100%;height:34px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--ink);font-size:12px;font-weight:600;text-align:left;text-decoration:none;cursor:pointer;transition:background .12s ease}
+.dark .adm-menu-item{color:var(--ink)}
+.adm-menu-item:hover,.adm-menu-item:focus-visible{background:var(--raised)}
+.dark .adm-menu-item:hover,.dark .adm-menu-item:focus-visible{background:var(--raised)}
 .adm-menu-item>svg{flex:none}
-.adm-menu-divider{height:1px;margin:4px 0;background:#e2e8f0}
-.dark .adm-menu-divider{background:#27272a}
+.adm-menu-divider{height:1px;margin:4px 0;background:var(--line)}
+.dark .adm-menu-divider{background:var(--line)}
 .adm-menu-danger{color:#be123c}
 .adm-menu-danger>svg{color:#be123c}
 .dark .adm-menu-danger,.dark .adm-menu-danger>svg{color:#fda4af}
@@ -204,8 +192,8 @@
 .adm-btn:hover:not(:disabled){background:var(--raised);border-color:var(--faint)}
 .adm-btn:disabled{opacity:.55;cursor:not-allowed}
 .adm-btn>svg{flex:none;width:15px;height:15px}
-.adm-btn-primary{background:var(--orange);border-color:var(--orange);color:var(--on-orange)}
-.adm-btn-primary:hover:not(:disabled){background:#ff8a38;border-color:#ff8a38}
+.adm-btn-primary{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.adm-btn-primary:hover:not(:disabled){background:var(--primary-hover);border-color:var(--primary-hover)}
 .adm-btn-sm{height:28px;padding:0 10px;font-size:12px;border-radius:7px}
 .adm-grow{flex:1;min-width:0}
 
@@ -218,7 +206,7 @@
 .adm-shell .org-filter-pills.adm-filter-pills{gap:6px;margin:0 0 16px}
 .adm-shell .adm-filter-pills button{min-height:28px;padding:0 11px;border-radius:999px;border:1px solid var(--line-strong);background:transparent;color:var(--text);font-size:12.5px;font-weight:600}
 .adm-shell .adm-filter-pills button:hover{border-color:var(--faint);color:var(--ink)}
-.adm-shell .adm-filter-pills button[aria-pressed="true"]{background:var(--orange-soft);border-color:rgba(255,102,0,.45);color:var(--orange-text)}
+.adm-shell .adm-filter-pills button[aria-pressed="true"]{background:var(--selected);border-color:var(--line-strong);color:var(--ink)}
 .adm-shell .org-table-wrap{border:1px solid var(--line);border-radius:10px;background:var(--surface)}
 .adm-shell .org-table{font-size:13px;min-width:720px}
 .adm-shell .org-table th{padding:9px 12px;background:var(--raised);color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
@@ -289,7 +277,7 @@
 .adm-fill-pending_activation{background:#d97706}
 .adm-fill-active{background:#059669}
 .adm-fill-suspended{background:#7c3aed}
-.adm-fill-deactivated{background:#94a3b8}
+.adm-fill-deactivated{background:var(--surface)}
 .adm-fill-rejected{background:#e11d48}
 
 /* Sources table bits */
@@ -351,10 +339,10 @@
 .adm-dl dd{margin:0;color:var(--ink);font-weight:600;text-align:right;overflow-wrap:anywhere}
 
 /* One-time unlock key */
-.adm-secret{margin-bottom:16px;padding:12px 14px;border-radius:10px;border:1px solid rgba(255,102,0,.35);background:var(--orange-soft)}
+.adm-secret{margin-bottom:16px;padding:12px 14px;border-radius:10px;border:1px solid color-mix(in srgb,var(--orange) 35%,transparent);background:var(--orange-soft)}
 .adm-secret h3{margin:0;font-size:13px;font-weight:700;color:var(--ink)}
 .adm-secret p{margin:4px 0 0;font-size:12.5px;line-height:1.55;color:var(--text)}
-.adm-secret code{display:block;margin-top:10px;padding:9px 12px;border-radius:8px;border:1px dashed rgba(255,102,0,.5);background:var(--surface);color:var(--ink);font:700 14px/1.3 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.04em;user-select:all;word-break:break-all}
+.adm-secret code{display:block;margin-top:10px;padding:9px 12px;border-radius:8px;border:1px dashed color-mix(in srgb,var(--orange) 50%,transparent);background:var(--surface);color:var(--ink);font:700 14px/1.3 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.04em;user-select:all;word-break:break-all}
 
 /* Account pages (/admin/settings, /admin/profile) reuse the chat workspace pages; the admin content area already
    provides the top spacing, so their own top padding is dropped here. */
@@ -414,7 +402,7 @@
 .dark .adm-brim-stale{color:#fcd34d}
 .adm-folder-row:focus-visible{outline-offset:-2px}
 .adm-focus-target:focus{outline:none}
-.adm-focus-target:focus-visible{outline:2px solid var(--orange);outline-offset:2px;border-radius:4px}
+.adm-focus-target:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
 .adm-badge-cell{display:grid;gap:3px;white-space:normal;max-width:240px}
 .adm-badge-note{font-size:11.5px;line-height:1.35;color:var(--muted)}
 .adm-move-cell{display:inline-flex;align-items:center;gap:6px}
@@ -441,7 +429,7 @@
   .adm-icon-btn.adm-sidebar-close{display:inline-grid}
   .adm-main{margin-left:0}
   .adm-icon-btn.adm-menu-btn{display:inline-grid}
-  .adm-scrim{display:block;position:fixed;inset:0;z-index:45;background:rgba(2,6,23,.4)}
+  .adm-scrim{display:block;position:fixed;inset:0;z-index:45;background:color-mix(in srgb,var(--scrim) 40%,transparent)}
   .adm-header{padding:0 16px}
   .adm-content{padding:24px 20px 40px}
   .adm-pill-label{display:none}

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { WelcomeScreen } from './WelcomeScreen';
 import { MODES, SUGGESTIONS } from './welcomeContent';
 import { DEFAULT_CHAT_MODE, type ChatMode } from '../../types';
-import { nextChatMode } from './ModeToggle';
+import { ModeToggle, nextChatMode } from './ModeToggle';
 
 const render = (mode: ChatMode) =>
   renderToStaticMarkup(<WelcomeScreen mode={mode} onModeChange={() => {}} onSelectPrompt={() => {}} />);
@@ -24,6 +24,14 @@ describe('WelcomeScreen', () => {
     expect(DEFAULT_CHAT_MODE).toBe('scholar');
     expect(nextChatMode(DEFAULT_CHAT_MODE)).toBe('sprint');
     expect(nextChatMode('sprint')).toBe('scholar');
+  });
+
+  it('uses Signature orange on the lightning icon in both High controls and mode states', () => {
+    for (const mode of ['scholar', 'sprint'] as const) {
+      const composer = renderToStaticMarkup(<ModeToggle mode={mode} onModeChange={() => {}} />);
+      expect(composer).toMatch(/<svg[^>]*class="[^"]*lucide-zap text-orange-500 h-3\.5 w-3\.5"/);
+      expect(render(mode)).toMatch(/<svg[^>]*class="[^"]*lucide-zap text-orange-500 h-4 w-4"/);
+    }
   });
 
   it.each<ChatMode>(['sprint', 'scholar'])('shows the %s suggestions only', (mode) => {
