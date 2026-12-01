@@ -3,3 +3,5 @@
 # Read inside Linux containers / by Docker as well (docker-compose.prod.yml, DEPLOYMENT.md).
 Dockerfile text eol=lf
 Caddyfile text eol=lf
+# This integrity-checked generated artifact must hash identically on Windows and Linux.
+backend/app/corpus/corpus_identifier_index.json text eol=lf

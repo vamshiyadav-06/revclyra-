@@ -183,7 +183,6 @@ def test_mandatory_narrative_sections_cannot_trigger_broad_retrieval(monkeypatch
 
     class StubProvider:
         def generate_completion(self, prompt, **_kwargs):
-            topic = prompt.split("Topic: ", 1)[1].splitlines()[0]
             return json.dumps({"title": "Utilities SAP Architecture",
                 "purpose": "Address SAP technical architecture and evidence boundaries.",
                 "generation_instructions": "Describe verified SAP architecture evidence and customer scope.",

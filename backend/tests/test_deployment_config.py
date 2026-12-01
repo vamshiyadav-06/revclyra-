@@ -21,6 +21,16 @@ SECRET_KEYS = ("JWT_SECRET", "ADMIN_API_KEY", "SUPER_ADMIN_EMAIL", "SUPER_ADMIN_
 PRIVATE_JWT = "x" * 48
 
 
+def test_ci_compose_validation_passes_its_template_to_both_service_env_files():
+    workflow = yaml.safe_load((ROOT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    command = workflow["jobs"]["compose"]["steps"][1]["run"]
+    assert 'APP_ENV_FILE="$RUNNER_TEMP/ci.env" docker compose' in command
+    assert '--env-file "$RUNNER_TEMP/ci.env"' in command
+    services = yaml.safe_load(PROD_COMPOSE.read_text(encoding="utf-8"))["services"]
+    for name in ("backend", "ingest-worker"):
+        assert services[name]["env_file"] == "${APP_ENV_FILE:-.env}"
+
+
 def _pairs(path):
     return ASSIGNMENT.findall(path.read_text(encoding="utf-8"))
 

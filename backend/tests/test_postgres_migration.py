@@ -305,13 +305,19 @@ def test_document_ingest_retrieve_and_delete_via_api(monkeypatch, tmp_path):
             db.commit()
 
 
-def test_pgvector_nearest_neighbour_on_stored_vectors(temp_document):  # stored vectors exist even in CI
+def test_pgvector_nearest_neighbour_on_stored_vectors(temp_document):
     with engine.connect() as conn:
-        chunk_id = conn.execute(text("SELECT id FROM document_chunks ORDER BY insertion_order LIMIT 1")).scalar()
-        top = conn.execute(text(
-            "SELECT id, embedding <=> (SELECT embedding FROM document_chunks WHERE id = :id) AS dist "
-            "FROM document_chunks ORDER BY dist LIMIT 1"), {"id": chunk_id}).one()
-    assert top.dist == pytest.approx(0.0, abs=1e-6)
+        rows = conn.execute(text(
+            "SELECT id, chunk_index, embedding <=> ("
+            "SELECT embedding FROM document_chunks WHERE document_id = :document_id "
+            "ORDER BY chunk_index LIMIT 1) AS dist "
+            "FROM document_chunks WHERE document_id = :document_id "
+            "ORDER BY dist, chunk_index"), {"document_id": temp_document}).all()
+    assert [row.chunk_index for row in rows] == [0, 1]
+    assert rows[0].dist == pytest.approx(0.0, abs=1e-6)
+    first, second = np.asarray(_float32_vector(0)), np.asarray(_float32_vector(1))
+    expected_distance = 1 - np.dot(first, second) / (np.linalg.norm(first) * np.linalg.norm(second))
+    assert rows[1].dist == pytest.approx(expected_distance, abs=1e-6)
 
 
 def test_concurrent_sessions_read_and_write(temp_document):  # chunks to read exist even in CI

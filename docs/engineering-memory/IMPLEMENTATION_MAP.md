@@ -2,6 +2,8 @@
 
 Last reviewed: 2026-12-01
 
+CI remediation: `.github/workflows/ci.yml` supplies absolute APP_ENV_FILE for both production services and excludes explicitly marked external-corpus checks. `test_deployment_config.py` guards wiring; `test_capacity_and_resilience.py` and `test_rag_trace_context.py` use deterministic synchronization/repeated cases; `test_postgres_migration.py` checks fixture-scoped real vector ordering/distances. `corpus_builder.export_identifier_index` emits LF/final newline; `BRIMRelevanceGate` normalizes CRLF before its checksum; repo comparison tests guard export reproducibility and tamper detection. `test_sap_brim_quality_v2_dataset.py` separates structure from original private-file availability. See `docs/CI_REMEDIATION_2026-12-01.md` for results and limits.
+
 Adaptive document discovery (2026-12-01, opt-in; see `docs/DOCUMENT_DISCOVERY.md`):
 - API/router and authenticated ownership/version checks: `backend/app/api/document_discovery.py`; schemas: `schemas/document_discovery.py`.
 - `services/document_discovery.py` uses the existing tiered LLM provider helper for structured extraction and context-specific questions; strict Pydantic schemas plus deterministic evidence, key, option, completion, retry, and duplicate checks guard results. It reads recent user-authored chat turns and extracted attachment text. Unsupported extractions remain unconfirmed assumptions.

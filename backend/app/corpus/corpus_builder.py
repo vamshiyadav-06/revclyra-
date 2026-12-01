@@ -278,10 +278,11 @@ def export_document_tiers(docs: List[Dict[str, Any]]):
 
 
 def export_identifier_index(ident_export: Dict[str, Any]):
-    """Exports identifier index to JSON."""
+    """Exports the identifier index with canonical LF newlines on every platform."""
     json_path = CORPUS_DIR / "corpus_identifier_index.json"
-    with open(json_path, "w", encoding="utf-8") as f:
+    with open(json_path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(ident_export, f, indent=2)
+        f.write("\n")
     print(f"Exported identifier index to {json_path}")
 
 

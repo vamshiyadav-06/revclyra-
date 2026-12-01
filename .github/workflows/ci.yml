@@ -78,7 +78,7 @@ jobs:
               empty.cursor().execute("CREATE EXTENSION vector")
           PY
       - name: Backend tests
-        run: python -m pytest backend/tests -m "not live" -q
+        run: python -m pytest backend/tests -m "not live and not external_corpus" -q
 
   lint:
     runs-on: ubuntu-24.04
@@ -127,7 +127,9 @@ jobs:
           sed -e 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/' \
               -e 's/^SAP_BRIM_DB_PASSWORD=.*/SAP_BRIM_DB_PASSWORD=ci/' \
               -e 's/^REDIS_PASSWORD=.*/REDIS_PASSWORD=ci/' .env.example > "$RUNNER_TEMP/ci.env"
-          docker compose --env-file "$RUNNER_TEMP/ci.env" -f docker-compose.prod.yml config --quiet
+          APP_ENV_FILE="$RUNNER_TEMP/ci.env" docker compose \
+            --env-file "$RUNNER_TEMP/ci.env" \
+            -f docker-compose.prod.yml config --quiet
       - name: Deployment scripts parse
         run: for f in scripts/production/*.sh scripts/staging/*.sh; do bash -n "$f"; done
       - name: The unfilled template is refused by the production env check

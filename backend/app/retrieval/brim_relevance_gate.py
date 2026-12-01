@@ -134,7 +134,9 @@ class BRIMRelevanceGate:
 
         with open(IDENTIFIER_INDEX_PATH, "rb") as f:
             content = f.read()
-            self.index_hash = hashlib.sha256(content).hexdigest()
+            # The artifact is generated and checked out with LF, but normalize an older Windows checkout too.
+            # This keeps the integrity guarantee about JSON content independent of transport line endings.
+            self.index_hash = hashlib.sha256(content.replace(b"\r\n", b"\n")).hexdigest()
 
         with open(IDENTIFIER_INDEX_PATH, "r", encoding="utf-8") as f:
             self.identifier_index = json.load(f)

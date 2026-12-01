@@ -8,7 +8,6 @@ from typing import Any, Dict, Generator, List, Optional, Sequence, Tuple
 
 from pydantic import ValidationError
 
-from backend.app.config import settings
 from backend.app.models.document_discovery import DocumentDiscoverySession
 from backend.app.models.message import Message
 from backend.app.models.user import User
@@ -703,7 +702,6 @@ def _persist(db, row, generation: Dict[str, Any], assistant: Optional[Message] =
 def run_generation(session_id: str, owner_id: str, chat_id: str, assistant_message_id: str,
                    section_id: Optional[str] = None) -> Generator[Dict[str, Any], None, None]:
     """Run one full generation or one-section correction and persist progress after each bounded step."""
-    from backend.app.services.llm_service import llm_service
     from backend.app.database import SessionLocal
 
     db = SessionLocal()

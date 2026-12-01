@@ -363,7 +363,6 @@ def _generation_stream(session_id: str, chat_id: str, owner_id: str, user_messag
     with SessionLocal() as db:
         session = db.query(DocumentDiscoverySession).filter(DocumentDiscoverySession.id == session_id,
             DocumentDiscoverySession.user_id == owner_id).first()
-        owner = db.query(User).filter(User.id == owner_id).first()
         snapshot = json.loads(session.approved_snapshot_json or "{}") if session else {}
     yield f"data: {json.dumps({'type': 'user_message', 'message_id': user_message_id})}\n\n"
     yield f"data: {json.dumps({'type': 'status', 'stage': 'generating', 'message': 'Starting section-wise Scholar retrieval…'})}\n\n"

@@ -1,5 +1,7 @@
 # Project context
 
+CI remediation (2026-12-01): ordinary CI explicitly excludes authorized `external_corpus` evidence-availability checks while retaining dataset schema assertions. See `docs/QUALITY_EVIDENCE_VALIDATION.md` for the independent command and limitations. Identifier index hashes canonical LF bytes (including final newline); all 638 entries retained. Frontend router security floor is 7.18.5. Verification and open environment limits are in `docs/CI_REMEDIATION_2026-12-01.md` and `NEXT_SESSION.md`.
+
 Adaptive RFP Builder (2026-12-01): keep the approved `DocumentQuestionnaire` popup styling intact. Discovery is opt-in; the LLM provider fallback supplies structured questions/options, while Pydantic and deterministic provenance/completion rules prevent assumptions from becoming confirmed customer requirements. Approved requirements are stored as an immutable digest-checked snapshot; migration `0023_rfp_generation_state` adds generation state. Phase 6/7 uses section-scoped calls to existing Scholar RAG and document export, plus bounded verification/correction and traceability. Live provider planning passed synthetic telecom/utility/subscription checks; live retrieval and export remain unverified against a real corpus. See `NEXT_SESSION.md` and `docs/DOCUMENT_DISCOVERY.md`.
 
 ## Brand colors
