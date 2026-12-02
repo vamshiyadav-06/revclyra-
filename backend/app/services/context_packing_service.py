@@ -1,4 +1,9 @@
-from backend.app.services.query_terms import BASE_STOP_WORDS
+from backend.app.services.query_terms import BASE_STOP_WORDS, contains_exact_word
+from backend.app.services.sap_technical_patterns import (
+    SAP_MODULE_PATTERNS,
+    detect_sap_modules,
+    extract_sap_identifiers,
+)
 import re
 import logging
 from typing import List, Dict, Any, Set, Optional
@@ -10,16 +15,8 @@ logger = logging.getLogger(__name__)
 
 STOP_WORDS = set(BASE_STOP_WORDS)  # shared base set (services/query_terms.py)
 
-# Module detection regex and keywords
-MODULE_PATTERNS = {
-    "SOM": [r"\bsom\b", r"subscription\s+order\s+management", r"provider\s+order", r"solution\s+quotation", r"provider\s+contract"],
-    "CC": [r"\bcc\b", r"convergent\s+charging", r"charge\s+plan", r"range\s+table", r"rating\s+logic", r"pricing\s+tree", r"core\s+tool"],
-    "CI": [r"\bci[0-9]?\b", r"convergent\s+invoicing", r"billable\s+item", r"consumption\s+item", r"\bbit\b", r"\bcit\b", r"billing\s+order"],
-    "FI-CA": [r"fi[- ]?ca\b", r"\bfica\b", r"contract\s+accounts?\s+receivable", r"contract\s+account", r"open\s+items?", r"dfkkop", r"payment\s+lot"],
-    "RAR": [r"\brar\b", r"revenue\s+accounting", r"\brai\b", r"\bpob\b", r"\bssp\b", r"ifrs\s*15", r"standalone\s+selling\s+price", r"performance\s+obligation"],
-    "RAP": [r"\brap\b", r"abap\s+restful", r"behavior\s+definition", r"cds\s+view"],
-    "Security": [r"authorization", r"pfcg", r"fiori\s+catalog", r"security\s+role"]
-}
+# Module detection regex and keywords (single source of truth in sap_technical_patterns)
+MODULE_PATTERNS = SAP_MODULE_PATTERNS
 
 # Document tier definitions and mapping
 from backend.app.corpus.tier_definitions import DOCUMENT_TIER_MAPPING
@@ -59,14 +56,7 @@ class ContextPackingService:
     @staticmethod
     def detect_modules(text: str) -> List[str]:
         """Detects SAP modules mentioned in query or chunk text."""
-        detected = []
-        text_lower = text.lower()
-        for mod, patterns in MODULE_PATTERNS.items():
-            for p in patterns:
-                if re.search(p, text_lower):
-                    detected.append(mod)
-                    break
-        return detected
+        return detect_sap_modules(text)
 
     def infer_chunk_tier(self, chunk: Dict[str, Any]) -> str:
         """
@@ -163,9 +153,13 @@ class ContextPackingService:
         return {w for w in words if w not in STOP_WORDS and len(w) > 2}
 
     def _is_near_duplicate(self, text_a: str, text_b: str) -> bool:
-        """Calculates Jaccard token overlap between two texts."""
-        set_a = self._token_set(text_a)
-        set_b = self._token_set(text_b)
+        """Calculates Jaccard token overlap between two texts, preserving chunks with distinct SAP identifiers."""
+        ids_a = set(extract_sap_identifiers(text_a))
+        ids_b = set(extract_sap_identifiers(text_b))
+        if ids_a != ids_b and (ids_a - ids_b or ids_b - ids_a):
+            return False
+        set_a = self._token_set(text_a) | ids_a
+        set_b = self._token_set(text_b) | ids_b
         if not set_a or not set_b:
             return False
         inter = len(set_a.intersection(set_b))
@@ -237,18 +231,26 @@ class ContextPackingService:
                 token_budget=dynamic_budget
             )
 
+        def _chunk_score(c: Dict[str, Any]) -> float:
+            if c.get("rerank_score") is not None:
+                return float(c["rerank_score"])
+            return float(c.get("score") or c.get("similarity") or 0.0)
+
         # 1. Top relevance score check
         top_score = max(
-            [float(c.get("score") or c.get("rerank_score") or c.get("similarity") or 0.0) for c in retrieved_chunks],
+            [_chunk_score(c) for c in retrieved_chunks],
             default=0.0
         )
 
         closest_sources = [
             {
                 "chunk_id": str(c.get("chunk_id") or c.get("id") or ""),
+                "document_id": c.get("document_id"),
                 "document_name": c.get("document_name") or c.get("source") or "Document",
+                "sap_release": c.get("sap_release"),
+                "source_type": c.get("source_type") or "knowledge_base",
                 "page_number": int(c.get("page_number") or c.get("page") or 1),
-                "score": float(c.get("score") or c.get("rerank_score") or c.get("similarity") or 0.0),
+                "score": _chunk_score(c),
                 "tier": self.infer_chunk_tier(c),
                 "module": self.infer_chunk_module(c)
             }
@@ -280,7 +282,7 @@ class ContextPackingService:
             page = int(c.get("page_number") or c.get("page") or 1)
             raw_text = (c.get("chunk_text") or c.get("text") or "").strip()
             compressed_text = self._compress_sentences(raw_text)
-            relevance_score = float(c.get("score") or c.get("rerank_score") or c.get("similarity") or 0.0)
+            relevance_score = _chunk_score(c)
             weight = self.get_tier_weight(tier)
             final_score = relevance_score * weight
 
@@ -294,7 +296,11 @@ class ContextPackingService:
                     text=compressed_text,
                     score=relevance_score,
                     tier_weight=weight,
-                    final_rank_score=final_score
+                    final_rank_score=final_score,
+                    document_id=str(c["document_id"]) if c.get("document_id") is not None else None,
+                    sap_release=c.get("sap_release"),
+                    source_type=c.get("source_type") or "knowledge_base",
+                    object_type=c.get("object_type"),
                 )
             )
 
@@ -309,6 +315,8 @@ class ContextPackingService:
             # Check if near-duplicate exists in already accepted deduped list
             dup_found = False
             for existing in deduped:
+                if cand.sap_release and existing.sap_release and cand.sap_release != existing.sap_release:
+                    continue
                 if self._is_near_duplicate(cand.text, existing.text):
                     dup_found = True
                     break
@@ -318,38 +326,51 @@ class ContextPackingService:
         # 4. Rank by relevance * configurable tier weight (final_rank_score descending)
         ranked = sorted(deduped, key=lambda x: x.final_rank_score, reverse=True)
 
-        # 5. Module guarantee: ensure at least one chunk for each detected question module if available
+        # 5. Module and identifier guarantee: prioritize at least one chunk per detected module
+        # and chunks matching requested SAP technical identifiers before general ranked chunks.
         selected_chunks: List[PackedChunk] = []
-        covered_mods: Set[str] = set()
+        selected_ids: Set[int] = set()
+        query_tech_ids = set(extract_sap_identifiers(query))
 
         for q_mod in detected_modules:
             best_mod_cand = next(
-                (item for item in ranked if item.module == q_mod and item not in selected_chunks),
+                (item for item in ranked if item.module == q_mod and id(item) not in selected_ids),
                 None
             )
             if best_mod_cand:
                 selected_chunks.append(best_mod_cand)
-                covered_mods.add(q_mod)
+                selected_ids.add(id(best_mod_cand))
+
+        if query_tech_ids:
+            for item in ranked:
+                if id(item) in selected_ids:
+                    continue
+                text_lower = item.text.lower()
+                if any(contains_exact_word(text_lower, tid) for tid in query_tech_ids):
+                    selected_chunks.append(item)
+                    selected_ids.add(id(item))
 
         for item in ranked:
-            if item not in selected_chunks:
+            if id(item) not in selected_ids:
                 selected_chunks.append(item)
-                if item.module in detected_modules:
-                    covered_mods.add(item.module)
+                selected_ids.add(id(item))
 
-        # 6. Fit within dynamic token budget
+        # 6. Fit within dynamic token budget; skip oversized chunks instead of aborting so smaller relevant chunks fit.
         packed_list: List[PackedChunk] = []
         packed_blocks: List[str] = []
         current_tokens = 0
+        covered_mods: Set[str] = set()
 
         for chunk_item in selected_chunks:
             block = chunk_item.format_chunk()
             block_tokens = self._estimate_tokens(block)
             if current_tokens + block_tokens > dynamic_budget and packed_list:
-                break
+                continue
             packed_list.append(chunk_item)
             packed_blocks.append(block)
             current_tokens += block_tokens
+            if chunk_item.module in detected_modules:
+                covered_mods.add(chunk_item.module)
 
         packed_text = "\n\n".join(packed_blocks)
         uncovered_mods = [m for m in detected_modules if m not in covered_mods]

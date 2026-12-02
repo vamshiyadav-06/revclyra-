@@ -74,6 +74,10 @@ class PackedChunk(BaseModel):
     score: float = 0.0
     tier_weight: float = 1.0
     final_rank_score: float = 0.0
+    document_id: Optional[str] = None
+    sap_release: Optional[str] = None
+    source_type: str = "knowledge_base"
+    object_type: Optional[str] = None
 
     def to_context_header(self) -> str:
         return f"[{self.chunk_id} | {self.tier} | {self.module} | {self.source} | {self.page}]"

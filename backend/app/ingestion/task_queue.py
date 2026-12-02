@@ -97,12 +97,42 @@ def latest_job(db: Session) -> Optional[IngestionJob]:
 
 
 def select_target_documents(db: Session, document_ids: Optional[List[str]], force: bool) -> List[Document]:
-    query = db.query(Document)
+    if not getattr(settings, "INGESTION_PHASE3_INCREMENTAL_ENABLED", True):
+        query = db.query(Document)
+        if document_ids:
+            query = query.filter(Document.id.in_(list(document_ids)))
+        elif not force:
+            query = query.filter(Document.status.in_(["pending", "failed", "processing"]))
+        return query.order_by(Document.created_at.asc()).all()
+
+    from backend.app.ingestion.incremental import evaluate_document_ingestion
+    from backend.app.ingestion.paths import document_file_path
+
+    query = db.query(Document).order_by(Document.created_at.asc())
     if document_ids:
-        query = query.filter(Document.id.in_(list(document_ids)))
-    elif not force:
-        query = query.filter(Document.status.in_(["pending", "failed", "processing"]))
-    return query.order_by(Document.created_at.asc()).all()
+        docs = query.filter(Document.id.in_(list(document_ids))).all()
+    elif force:
+        docs = query.all()
+    else:
+        docs = query.all()
+
+    targets: List[Document] = []
+    for doc in docs:
+        if force:
+            targets.append(doc)
+            continue
+        try:
+            disk_path = document_file_path(doc)
+        except ValueError:
+            disk_path = None
+        needs, reason, disk_hash = evaluate_document_ingestion(db, doc, disk_path=disk_path, force=False)
+        if needs:
+            if reason == "content_changed" and disk_hash is not None:
+                doc.file_hash = disk_hash
+                if disk_path is not None and disk_path.is_file():
+                    doc.file_size_bytes = disk_path.stat().st_size
+            targets.append(doc)
+    return targets
 
 
 def enqueue(
@@ -517,7 +547,8 @@ def _cancel_task_rows(db: Session, task: IngestionTask) -> None:
 
 
 def _fail_task_rows(db: Session, task: IngestionTask, error_code: str) -> None:
-    """Final failure. Matches the original pipeline: the document is marked failed and holds no chunks."""
+    """Final failure. A first-time document is marked failed and holds no chunks; a failed replacement of
+    an already-indexed document preserves its previous valid chunks and completed status."""
     _discard_staged(db, task.id)
     task.status = TASK_FAILED
     task.error_code = error_code
@@ -527,12 +558,19 @@ def _fail_task_rows(db: Session, task: IngestionTask, error_code: str) -> None:
     task.stage = f"Failed ({error_code})"
     document = db.get(Document, task.document_id)
     if document is not None:
-        db.query(DocumentChunk).filter(DocumentChunk.document_id == document.id).delete(synchronize_session=False)
-        document.status = "failed"
-        document.stage = "Failed"
-        document.error_message = GENERIC_FAILURE
-        document.vector_indexed = False
-        document.updated_at = utcnow()
+        if task.previous_status == "completed":
+            document.status = "completed"
+            document.stage = "Indexed"
+            document.error_message = None
+            document.vector_indexed = True
+            document.updated_at = utcnow()
+        else:
+            db.query(DocumentChunk).filter(DocumentChunk.document_id == document.id).delete(synchronize_session=False)
+            document.status = "failed"
+            document.stage = "Failed"
+            document.error_message = GENERIC_FAILURE
+            document.vector_indexed = False
+            document.updated_at = utcnow()
 
 
 def _after_final(document_id: str) -> None:

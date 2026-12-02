@@ -115,6 +115,39 @@ class Settings(BaseSettings):
     # Newly indexed documents reach the chat retrieval index through a background rebuild at most this often;
     # queries keep using the current index meanwhile instead of rebuilding it inside a user request.
     INGESTION_INDEX_REFRESH_SECONDS: float = float(os.getenv("INGESTION_INDEX_REFRESH_SECONDS", "15"))
+    # Lightweight stage-wise ingestion performance instrumentation (time.perf_counter + structured logs).
+    INGESTION_PERF_ENABLED: bool = os.getenv("INGESTION_PERF_ENABLED", "True").lower() in ("true", "1", "yes")
+    INGESTION_PERF_LOG_SEGMENTS: bool = os.getenv("INGESTION_PERF_LOG_SEGMENTS", "False").lower() in ("true", "1", "yes")
+    # Phase 2: Embedding batching, CPU thread allocation, and cross-platform resource throttling.
+    INGESTION_PHASE2_BATCH_OPT_ENABLED: bool = os.getenv("INGESTION_PHASE2_BATCH_OPT_ENABLED", "True").lower() in ("true", "1", "yes")
+    INGESTION_EMBED_BATCH_SIZE: int = int(os.getenv("INGESTION_EMBED_BATCH_SIZE", "128"))
+    EMBEDDING_INTERNAL_BATCH_SIZE: int = int(os.getenv("EMBEDDING_INTERNAL_BATCH_SIZE", "16"))
+    # 0 = auto-select safe physical-core count (leaving headroom in embedded mode); >0 = explicit torch threads.
+    INGESTION_TORCH_THREADS: int = int(os.getenv("INGESTION_TORCH_THREADS", "0"))
+    INGESTION_RESOURCE_WAIT_MAX_SECONDS: float = float(os.getenv("INGESTION_RESOURCE_WAIT_MAX_SECONDS", "120"))
+    INGESTION_USE_PSUTIL_CPU: bool = os.getenv("INGESTION_USE_PSUTIL_CPU", "True").lower() in ("true", "1", "yes")
+    # Phase 3: PDF reader reuse, document metadata caching, and incremental ingestion validation.
+    INGESTION_PHASE3_PDF_REUSE_ENABLED: bool = os.getenv("INGESTION_PHASE3_PDF_REUSE_ENABLED", "True").lower() in ("true", "1", "yes")
+    INGESTION_PHASE3_METADATA_CACHE_ENABLED: bool = os.getenv("INGESTION_PHASE3_METADATA_CACHE_ENABLED", "True").lower() in ("true", "1", "yes")
+    INGESTION_PHASE3_INCREMENTAL_ENABLED: bool = os.getenv("INGESTION_PHASE3_INCREMENTAL_ENABLED", "True").lower() in ("true", "1", "yes")
+    INGESTION_EXTRACTION_VERSION: str = os.getenv("INGESTION_EXTRACTION_VERSION", "1")
+    INGESTION_CHUNK_SIZE: int = int(os.getenv("INGESTION_CHUNK_SIZE", "1200"))
+    INGESTION_CHUNK_OVERLAP: int = int(os.getenv("INGESTION_CHUNK_OVERLAP", "200"))
+    # Phase 6B: Opt-in structure-aware token-bounded chunking (disabled by default).
+    INGESTION_TOKEN_AWARE_CHUNKING_ENABLED: bool = os.getenv("INGESTION_TOKEN_AWARE_CHUNKING_ENABLED", "False").lower() in ("true", "1", "yes")
+    INGESTION_TOKEN_CHUNK_TARGET: int = int(os.getenv("INGESTION_TOKEN_CHUNK_TARGET", "230"))
+    INGESTION_TOKEN_CHUNK_OVERLAP: int = int(os.getenv("INGESTION_TOKEN_CHUNK_OVERLAP", "35"))
+    INGESTION_TOKEN_MAX_CONTENT: int = int(os.getenv("INGESTION_TOKEN_MAX_CONTENT", "254"))
+    # Phase 6D: Opt-in same-page sibling chunk expansion for LLM evidence context (disabled by default).
+    RAG_SIBLING_EXPANSION_ENABLED: bool = os.getenv("RAG_SIBLING_EXPANSION_ENABLED", "False").lower() in ("true", "1", "yes")
+    RAG_SIBLING_EXPANSION_WINDOW: int = int(os.getenv("RAG_SIBLING_EXPANSION_WINDOW", "1"))
+    RAG_SIBLING_EXPANSION_MAX_TOKENS: int = int(os.getenv("RAG_SIBLING_EXPANSION_MAX_TOKENS", "1800"))
+    # Phase 4: Safe embedding cache and bulk database insertion.
+    INGESTION_EMBED_CACHE_ENABLED: bool = os.getenv("INGESTION_EMBED_CACHE_ENABLED", "True").lower() in ("true", "1", "yes")
+    INGESTION_EMBED_CACHE_MAX_ENTRIES: int = int(os.getenv("INGESTION_EMBED_CACHE_MAX_ENTRIES", "10000"))
+    INGESTION_EMBED_CACHE_ON_FORCE: bool = os.getenv("INGESTION_EMBED_CACHE_ON_FORCE", "True").lower() in ("true", "1", "yes")
+    INGESTION_PHASE4_BULK_INSERT_ENABLED: bool = os.getenv("INGESTION_PHASE4_BULK_INSERT_ENABLED", "True").lower() in ("true", "1", "yes")
+    INGESTION_DB_BULK_BATCH_SIZE: int = int(os.getenv("INGESTION_DB_BULK_BATCH_SIZE", "500"))
     MAX_REQUEST_BODY_BYTES: int = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(12 * 1024 * 1024)))
     ATTACHMENT_RETENTION_DAYS: int = int(os.getenv("ATTACHMENT_RETENTION_DAYS", "365"))
 

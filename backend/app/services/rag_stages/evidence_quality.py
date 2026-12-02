@@ -13,9 +13,14 @@ from typing import Any, Dict, List, Set
 
 from backend.app.config import settings
 from backend.app.services.context_packing_service import ContextPackingService, context_packing_service
-from backend.app.services.retrieval_service import RetrievalService
 from backend.app.services.sap_identifier_validator import passage_text
 from backend.app.services.sap_release import extract_releases
+from backend.app.services.sap_technical_patterns import (
+    extract_query_sap_identifiers,
+    is_boilerplate_only_chunk,
+    is_evaluation_question_chunk,
+    is_index_or_toc_chunk,
+)
 
 RELEASE_CONFLICT_PENALTY = 0.85
 
@@ -100,9 +105,15 @@ def assess_evidence(
         if int(row.get("evidence_count", 0) or 0) <= 0
     ]
     corpus = " ".join(passage_text(p) for p in ordered)
-    corpus_lower = corpus.lower()
-    for ident in RetrievalService.extract_technical_identifiers(query or ""):
-        if not re.search(r"(?<![a-z0-9_])" + re.escape(ident) + r"(?![a-z0-9_])", corpus_lower):
+    auth_corpus = " ".join(
+        passage_text(p) for p in ordered
+        if not is_evaluation_question_chunk(passage_text(p), str(p.get("document_name") or ""))
+        and not is_boilerplate_only_chunk(passage_text(p))
+        and not is_index_or_toc_chunk(passage_text(p))
+    )
+    auth_corpus_lower = auth_corpus.lower()
+    for ident in extract_query_sap_identifiers(query or ""):
+        if not re.search(r"(?<![a-z0-9_])" + re.escape(ident) + r"(?![a-z0-9_])", auth_corpus_lower):
             shown = re.search(re.escape(ident), query, re.IGNORECASE)
             missing.append(MissingItem("identifier", shown.group(0) if shown else ident))
     corpus_modules = set(packer.detect_modules(corpus))

@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from backend.app.services.sap_identifier_validator import extract_identifiers
+from backend.app.services.sap_technical_patterns import is_evaluation_question_chunk
 
 MIN_COVERAGE = 0.8
 MIN_MATCHED_TERMS = 3
@@ -78,6 +79,7 @@ class LookupIntent:
 class Entry:
     identifier: str                # uppercase
     description: str
+    object_type: str = "identifier"  # transaction | fiori_app | table | identifier
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,7 @@ class EntryMatch:
     coverage: float                # share of the question's content terms found in the description
     matched: int
     strength: float                # 0 = not an answer; 1 = verified answer
+    object_type: str = "identifier"
     extra: Dict[str, Any] = field(default_factory=dict)
 
 
@@ -158,7 +161,12 @@ def _is_head(code: str) -> bool:
         return False
     if "_" in code:
         return True
-    return code.upper() == code and bool(re.search(r"\d", code)) and bool(re.match(r"^/?[A-Z]", code))
+    if code.upper() == code and bool(re.search(r"\d", code)) and bool(re.match(r"^/?[A-Z]", code)):
+        return True
+    if code.upper() == code and bool(re.match(r"^/?[A-Z]{4,12}$", code)):
+        from backend.app.services.sap_entity_service import sap_entity_service
+        return sap_entity_service.lookup_entity(code) is not None
+    return False
 
 
 _CONNECTIVE_END = re.compile(r"(?:,|(?:to|of|and|or|for|from|with|in|into|on|by|the|a|an)$)", re.IGNORECASE)
@@ -170,31 +178,85 @@ def _continues(description: str, line: str) -> bool:
     return line[:1].islower() or bool(_CONNECTIVE_END.search(description.rstrip()))
 
 
+_APP_ID_LINE = re.compile(r"^App\s+ID\s*:\s*(?P<code>/?[A-Za-z][A-Za-z0-9_/]{2,39})\s*$", re.IGNORECASE)
+_PURPOSE_LINE = re.compile(r"^Purpose\s*[-:]\s*(?P<code>/?[A-Za-z][A-Za-z0-9_/]{2,39})\s*:\s*(?P<desc>\S.*)$", re.IGNORECASE)
+_STANDALONE_CODE_LINE = re.compile(r"^(?P<code>/?[A-Za-z][A-Za-z0-9_/]{2,39})$")
+
+
 def extract_entries(text: str) -> List[Entry]:
-    """Code/description rows in a passage; wrapped continuation lines are joined to their row."""
+    """Code/description rows in a passage; supports inline rows, App ID blocks, Purpose lines, and multi-line cards."""
     entries: List[Entry] = []
-    current: Optional[List[str]] = None  # [code, description]
+    current: Optional[List[str]] = None  # [code, description, object_type]
     continuation = 0
 
     def close() -> None:
         nonlocal current
         if current is not None:
             description = re.sub(r"\s*\|\s*$", "", current[1]).strip()
-            entries.append(Entry(current[0].upper(), description[:MAX_DESCRIPTION_CHARS]))
+            entries.append(Entry(current[0].upper(), description[:MAX_DESCRIPTION_CHARS], current[2]))
         current = None
 
-    for raw in (text or "").splitlines():
-        line = raw.strip()
+    lines = [raw.strip() for raw in (text or "").splitlines()]
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
         if not line:
             close()
             continuation = 0
+            idx += 1
             continue
+        if re.search(r"expected\s+t-?code\s*:", line, re.IGNORECASE):
+            close()
+            continuation = 0
+            idx += 1
+            continue
+
+        m_app = _APP_ID_LINE.match(line)
+        if m_app and _is_head(m_app.group("code")):
+            close()
+            title = lines[idx - 1] if idx > 0 and lines[idx - 1] and not _is_head(lines[idx - 1]) else ""
+            body = lines[idx + 1] if idx + 1 < len(lines) and lines[idx + 1] else ""
+            desc = " — ".join(p for p in (title, body) if p) or "Fiori Application"
+            entries.append(Entry(m_app.group("code").upper(), desc[:MAX_DESCRIPTION_CHARS], "fiori_app"))
+            continuation = 0
+            idx += 1
+            continue
+
+        m_purpose = _PURPOSE_LINE.match(line)
+        if m_purpose and _is_head(m_purpose.group("code")):
+            close()
+            current = [m_purpose.group("code"), m_purpose.group("desc"), "transaction"]
+            continuation = 0
+            idx += 1
+            continue
+
         m = _ROW.match(line)
         if m and _is_head(m.group("code")):
             close()
-            current = [m.group("code"), m.group("desc")]
+            desc = m.group("desc")
+            obj_type = "fiori_app" if re.search(r"\b(?:fiori\s+app|app\s+id)\b", desc, re.IGNORECASE) else "transaction"
+            current = [m.group("code"), desc, obj_type]
             continuation = 0
-        elif (
+            idx += 1
+            continue
+
+        m_standalone = _STANDALONE_CODE_LINE.match(line)
+        if (
+            m_standalone
+            and _is_head(m_standalone.group("code"))
+            and idx + 1 < len(lines)
+            and lines[idx + 1]
+            and not _is_head(lines[idx + 1])
+            and not _ROW.match(lines[idx + 1])
+            and not re.match(r"^(?:Chunk\s+\d+|Related\s+identifiers)", lines[idx + 1], re.IGNORECASE)
+        ):
+            close()
+            current = [m_standalone.group("code"), lines[idx + 1], "transaction"]
+            continuation = 0
+            idx += 2
+            continue
+
+        if (
             current is not None and continuation < MAX_CONTINUATION_LINES and not _ROW.match(line)
             and _continues(current[1], line)
         ):
@@ -203,6 +265,7 @@ def extract_entries(text: str) -> List[Entry]:
         else:
             close()
             continuation = 0
+        idx += 1
     close()
     return entries
 
@@ -229,12 +292,15 @@ def match_entry(intent: LookupIntent, entry: Entry) -> EntryMatch:
         strength = round(min(1.0, coverage), 4)
     else:
         strength = 0.0
-    return EntryMatch(entry.identifier, entry.description, exact, partial, round(coverage, 4), matched, strength)
+    return EntryMatch(
+        entry.identifier, entry.description, exact, partial, round(coverage, 4), matched, strength,
+        object_type=entry.object_type,
+    )
 
 
 def best_entry(intent: Optional[LookupIntent], text: str) -> Optional[EntryMatch]:
     """The row of `text` that best answers the question, or None when no row verifiably does."""
-    if intent is None:
+    if intent is None or is_evaluation_question_chunk(text):
         return None
     best: Optional[EntryMatch] = None
     for entry in extract_entries(text):
@@ -263,4 +329,5 @@ def entry_summary(match: EntryMatch) -> Dict[str, Any]:
         "partial": match.partial,
         "coverage": match.coverage,
         "strength": match.strength,
+        "object_type": match.object_type,
     }

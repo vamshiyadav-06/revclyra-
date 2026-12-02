@@ -1,10 +1,66 @@
 import re
 import sys
+import threading
+import time
 import hashlib
+from contextlib import contextmanager
 from pathlib import Path
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Iterator, Optional, Tuple
 
+from backend.app.config import settings
 from backend.app.services.document_extractor import clean_knowledge_text, extract_knowledge_pdf_pages
+
+_DOC_META_LOCAL = threading.local()
+_TOKENIZER_LOCK = threading.Lock()
+_MINILM_TOKENIZER = None
+
+
+def _get_minilm_tokenizer():
+    """Lazily obtain the local MiniLM WordPiece tokenizer without network calls."""
+    global _MINILM_TOKENIZER
+    if _MINILM_TOKENIZER is not None:
+        return _MINILM_TOKENIZER
+    with _TOKENIZER_LOCK:
+        if _MINILM_TOKENIZER is not None:
+            return _MINILM_TOKENIZER
+        try:
+            from backend.app.services.embedding_service import embedding_service
+            tag, model = embedding_service._get_model()
+            if tag == "st" and getattr(model, "tokenizer", None) is not None:
+                _MINILM_TOKENIZER = model.tokenizer
+                return _MINILM_TOKENIZER
+        except Exception:
+            pass
+        from transformers import AutoTokenizer
+        model_id = settings.EMBEDDING_MODEL
+        if "/" not in model_id:
+            model_id = f"sentence-transformers/{model_id}"
+        _MINILM_TOKENIZER = AutoTokenizer.from_pretrained(
+            model_id,
+            local_files_only=True,
+        )
+        return _MINILM_TOKENIZER
+
+
+@contextmanager
+def bind_document_metadata_cache(
+    filename: str,
+    file_hash: str = "",
+    document_id: str = "",
+) -> Iterator[None]:
+    """Binds a per-attempt, thread-local metadata cache for a single document."""
+    if not getattr(settings, "INGESTION_PHASE3_METADATA_CACHE_ENABLED", True):
+        yield
+        return
+    prev = getattr(_DOC_META_LOCAL, "cache", None)
+    _DOC_META_LOCAL.cache = {
+        "key": (document_id, filename, file_hash),
+        "doc_info": None,
+    }
+    try:
+        yield
+    finally:
+        _DOC_META_LOCAL.cache = prev
 
 
 class DocumentService:
@@ -147,10 +203,32 @@ class DocumentService:
         """
         Dynamically derives title, module, and product from lookup or content heuristics.
         """
-        if filename in DocumentService.SAP_DOC_METADATA:
-            return DocumentService.SAP_DOC_METADATA[filename]
+        cache = (
+            getattr(_DOC_META_LOCAL, "cache", None)
+            if getattr(settings, "INGESTION_PHASE3_METADATA_CACHE_ENABLED", True)
+            else None
+        )
+        if cache is not None and cache["key"][1] == filename and cache["doc_info"] is not None:
+            return dict(cache["doc_info"])
 
-        lower_fn = filename.lower()
+        if filename in DocumentService.SAP_DOC_METADATA:
+            info = dict(DocumentService.SAP_DOC_METADATA[filename])
+            if cache is not None and cache["key"][1] == filename:
+                # Known SAP publications have fixed document-level metadata independent of sample_text.
+                cache["doc_info"] = dict(info)
+            return info
+
+        if cache is not None and cache["key"][1] == filename and "clean_title" in cache:
+            lower_fn = cache["lower_fn"]
+            clean_title = cache["clean_title"]
+        else:
+            lower_fn = filename.lower()
+            clean_title = re.sub(r"[\-_]+", " ", Path(filename).stem).strip()
+            clean_title = re.sub(r"\s+", " ", clean_title).title()
+            if cache is not None and cache["key"][1] == filename:
+                cache["lower_fn"] = lower_fn
+                cache["clean_title"] = clean_title
+
         lower_txt = sample_text[:1000].lower() if sample_text else ""
         combined = f"{lower_fn} {lower_txt}"
 
@@ -185,9 +263,6 @@ class DocumentService:
             module = "S/4HANA Core"
             product = "SAP S/4HANA"
 
-        clean_title = re.sub(r"[\-_]+", " ", Path(filename).stem).strip()
-        clean_title = re.sub(r"\s+", " ", clean_title).title()
-
         return {
             "title": clean_title,
             "module": module,
@@ -197,11 +272,17 @@ class DocumentService:
     @staticmethod
     def compute_file_hash(file_path: Path) -> str:
         """Computes SHA-256 hash for strict idempotency."""
+        from backend.app.ingestion.perf import get_active_tracker
+        tracker = get_active_tracker()
+        t0 = time.perf_counter() if tracker else 0.0
         hasher = hashlib.sha256()
         with open(file_path, "rb") as f:
             while chunk := f.read(65536):
                 hasher.update(chunk)
-        return hasher.hexdigest()
+        result = hasher.hexdigest()
+        if tracker:
+            tracker.add_stage("metadata_calc_s", time.perf_counter() - t0)
+        return result
 
     @staticmethod
     def clean_text(text: str) -> str:
@@ -231,6 +312,9 @@ class DocumentService:
         """Adds the active chapter/section to each cleaned page ("page" or "page_number" key), carrying the last
         heading forward across pages. Returns the annotated pages and the state after the last page, so a
         caller that reads a document in segments (the upload queue) continues exactly where it stopped."""
+        from backend.app.ingestion.perf import get_active_tracker
+        tracker = get_active_tracker()
+        t0 = time.perf_counter() if tracker else 0.0
         annotated = []
         for page in pages:
             text = page.get("text", "") or ""
@@ -245,6 +329,8 @@ class DocumentService:
                 "active_section": active_section,
                 "active_subsection": active_subsection,
             })
+        if tracker:
+            tracker.add_stage("text_preprocessing_s", time.perf_counter() - t0)
         return annotated, (active_section, active_subsection)
 
     @staticmethod
@@ -319,6 +405,179 @@ class DocumentService:
         return "concept"
 
     @staticmethod
+    def _build_chunk_record(
+        chunk_idx: int,
+        page_number: int,
+        document_name: str,
+        active_section: str,
+        active_subsection: str,
+        chunk_content: str,
+        doc_info: Dict[str, Any],
+        token_count: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        seg_type = DocumentService._detect_chunk_type(chunk_content)
+        meta: Dict[str, Any] = {
+            "document_title": doc_info["title"],
+            "filename": document_name,
+            "page_number": page_number,
+            "section": active_section,
+            "subsection": active_subsection,
+            "chunk_type": seg_type,
+            "product": doc_info["product"],
+            "module": doc_info["module"],
+            "source": "knowledge_base",
+            "char_length": len(chunk_content),
+            "has_procedure": (seg_type == "procedure"),
+            "has_table": (seg_type == "table"),
+        }
+        if token_count is not None:
+            meta["token_count"] = token_count
+        return {
+            "chunk_index": chunk_idx,
+            "page_number": page_number,
+            "document_name": document_name,
+            "section": active_section,
+            "subsection": active_subsection,
+            "chunk_text": chunk_content,
+            "chunk_type": seg_type,
+            "metadata": meta,
+        }
+
+    @staticmethod
+    def _chunk_page_token_aware(
+        cleaned: str,
+        page_number: int,
+        document_name: str,
+        active_section: str,
+        active_subsection: str,
+        doc_info: Dict[str, Any],
+        target_tokens: int,
+        overlap_tokens: int,
+        max_content_tokens: int,
+    ) -> List[Dict[str, Any]]:
+        """Structure-aware token-bounded chunker using MiniLM WordPiece offsets.
+
+        Never splits inside SAP identifiers/words and strictly caps each chunk
+        at <= max_content_tokens (254) so zero tokens are truncated by MiniLM (256).
+        """
+        tokenizer = _get_minilm_tokenizer()
+        enc = tokenizer(
+            cleaned,
+            add_special_tokens=False,
+            return_offsets_mapping=True,
+            truncation=False,
+        )
+        ids = enc["input_ids"]
+        offsets = enc["offset_mapping"]
+        n = len(ids)
+        if n == 0:
+            return []
+
+        effective_target = min(max(32, int(target_tokens)), int(max_content_tokens))
+        effective_overlap = min(max(0, int(overlap_tokens)), effective_target // 2)
+
+        if n <= effective_target:
+            return [
+                DocumentService._build_chunk_record(
+                    0, page_number, document_name, active_section, active_subsection,
+                    cleaned, doc_info, token_count=n,
+                )
+            ]
+
+        def _snap_end_to_word(pos: int, floor_pos: int) -> int:
+            if pos >= len(cleaned) or pos <= floor_pos:
+                return pos
+            # Avoid splitting an SAP identifier, path, or word (alnum, _, /, -)
+            if cleaned[pos - 1] not in " \t\r\n" and cleaned[pos] not in " \t\r\n":
+                ws = max(cleaned.rfind(" ", floor_pos, pos), cleaned.rfind("\n", floor_pos, pos), cleaned.rfind("\t", floor_pos, pos))
+                if ws > floor_pos:
+                    return ws
+            return pos
+
+        def _snap_start_to_word(pos: int, ceil_pos: int) -> int:
+            if pos <= 0 or pos >= ceil_pos:
+                return pos
+            if cleaned[pos - 1] not in " \t\r\n" and cleaned[pos] not in " \t\r\n":
+                # Move forward to next whitespace so we don't start mid-identifier
+                m = re.search(r"\s+", cleaned[pos:ceil_pos])
+                if m:
+                    return pos + m.end()
+            return pos
+
+        chunks: List[Dict[str, Any]] = []
+        chunk_idx = 0
+        start_tok = 0
+
+        while start_tok < n:
+            end_tok = min(start_tok + effective_target, n)
+            char_start = offsets[start_tok][0]
+            if chunk_idx > 0:
+                char_start = _snap_start_to_word(char_start, offsets[min(end_tok - 1, n - 1)][1])
+            char_end = offsets[end_tok - 1][1]
+
+            if end_tok < n and char_end > char_start:
+                min_char = char_start + int((char_end - char_start) * 0.60)
+                window = cleaned[char_start:char_end]
+                rel_min = max(0, min_char - char_start)
+                chosen_end: Optional[int] = None
+
+                # 1. Paragraph break
+                p_break = window.rfind("\n\n", rel_min)
+                if p_break != -1:
+                    chosen_end = char_start + p_break
+                else:
+                    # 2. Numbered step / bullet break
+                    step_match = None
+                    for m in re.finditer(r"\n(?:\d+\.|\-|\*|Step\s+\d+:?)\s+", window[rel_min:]):
+                        step_match = char_start + rel_min + m.start()
+                    if step_match and step_match > char_start:
+                        chosen_end = step_match
+                    else:
+                        # 3. Sentence break
+                        sent_break = max(window.rfind(". ", rel_min), window.rfind(".\n", rel_min))
+                        if sent_break != -1:
+                            chosen_end = char_start + sent_break + 1
+                        else:
+                            # 4. Line break (preserves table rows)
+                            line_break = window.rfind("\n", rel_min)
+                            if line_break != -1:
+                                chosen_end = char_start + line_break
+
+                if chosen_end and chosen_end > char_start:
+                    char_end = chosen_end
+                else:
+                    char_end = _snap_end_to_word(char_end, char_start + 1)
+
+                # Sync end_tok to char_end
+                while end_tok > start_tok + 1 and offsets[end_tok - 1][1] > char_end:
+                    end_tok -= 1
+
+            chunk_content = cleaned[char_start:char_end].strip()
+            if chunk_content:
+                # Guarantee zero truncation on re-tokenization
+                actual_ids = tokenizer(chunk_content, add_special_tokens=False, truncation=False)["input_ids"]
+                while len(actual_ids) > max_content_tokens and end_tok > start_tok + 1:
+                    end_tok = max(start_tok + 1, end_tok - max(1, len(actual_ids) - max_content_tokens))
+                    char_end = _snap_end_to_word(offsets[end_tok - 1][1], char_start + 1)
+                    chunk_content = cleaned[char_start:char_end].strip()
+                    actual_ids = tokenizer(chunk_content, add_special_tokens=False, truncation=False)["input_ids"]
+
+                if len(chunk_content) >= 60 or chunk_idx == 0:
+                    chunks.append(
+                        DocumentService._build_chunk_record(
+                            chunk_idx, page_number, document_name, active_section, active_subsection,
+                            chunk_content, doc_info, token_count=len(actual_ids),
+                        )
+                    )
+                    chunk_idx += 1
+
+            if end_tok >= n:
+                break
+            start_tok = max(end_tok - effective_overlap, start_tok + 1)
+
+        return chunks
+
+    @staticmethod
     def chunk_page_text(
         text: str,
         page_number: int,
@@ -326,7 +585,11 @@ class DocumentService:
         active_section: str,
         active_subsection: str = "",
         target_chunk_size: int = 1200,
-        chunk_overlap: int = 200
+        chunk_overlap: int = 200,
+        token_aware: Optional[bool] = None,
+        target_tokens: Optional[int] = None,
+        overlap_tokens: Optional[int] = None,
+        max_content_tokens: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
         """
         Structure-aware hierarchical chunker designed for SAP enterprise documentation:
@@ -338,8 +601,39 @@ class DocumentService:
         if not text or len(text.strip()) < 30:
             return []
 
+        from backend.app.ingestion.perf import get_active_tracker
+        tracker = get_active_tracker()
+        t_chunk_start = time.perf_counter() if tracker else 0.0
         cleaned = text.strip()
+        t_meta = time.perf_counter() if tracker else 0.0
         doc_info = DocumentService.get_document_info(document_name, sample_text=cleaned)
+        meta_elapsed = (time.perf_counter() - t_meta) if tracker else 0.0
+        if tracker:
+            tracker.add_stage("metadata_calc_s", meta_elapsed)
+
+        use_token_aware = (
+            bool(token_aware)
+            if token_aware is not None
+            else bool(getattr(settings, "INGESTION_TOKEN_AWARE_CHUNKING_ENABLED", False))
+        )
+        if use_token_aware:
+            tok_target = int(target_tokens if target_tokens is not None else getattr(settings, "INGESTION_TOKEN_CHUNK_TARGET", 230))
+            tok_overlap = int(overlap_tokens if overlap_tokens is not None else getattr(settings, "INGESTION_TOKEN_CHUNK_OVERLAP", 35))
+            tok_max = int(max_content_tokens if max_content_tokens is not None else getattr(settings, "INGESTION_TOKEN_MAX_CONTENT", 254))
+            tok_chunks = DocumentService._chunk_page_token_aware(
+                cleaned,
+                page_number=page_number,
+                document_name=document_name,
+                active_section=active_section,
+                active_subsection=active_subsection,
+                doc_info=doc_info,
+                target_tokens=tok_target,
+                overlap_tokens=tok_overlap,
+                max_content_tokens=tok_max,
+            )
+            if tracker:
+                tracker.add_stage("chunking_s", max(0.0, (time.perf_counter() - t_chunk_start) - meta_elapsed))
+            return tok_chunks
 
         # Detect structural features
         chunk_type = DocumentService._detect_chunk_type(cleaned)
@@ -348,6 +642,8 @@ class DocumentService:
 
         # If page text is within standard chunk size range, keep as a single unified chunk
         if len(cleaned) <= target_chunk_size + 350:
+            if tracker:
+                tracker.add_stage("chunking_s", max(0.0, (time.perf_counter() - t_chunk_start) - meta_elapsed))
             return [{
                 "chunk_index": 0,
                 "page_number": page_number,
@@ -439,6 +735,8 @@ class DocumentService:
                 break
             start = max(end - chunk_overlap, start + 100)
 
+        if tracker:
+            tracker.add_stage("chunking_s", max(0.0, (time.perf_counter() - t_chunk_start) - meta_elapsed))
         return chunks
 
 

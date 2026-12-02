@@ -254,8 +254,9 @@ class DocumentProcessingService:
                 logger.warning("Could not create DOCUMENTS_DIR (%s)", type(e).__name__)
                 return 0
 
-        rows = db.query(Document.id, Document.filename, Document.source_path, Document.file_hash).all()
+        rows = db.query(Document.id, Document.filename, Document.source_path, Document.file_hash, Document.status).all()
         known_paths = {r.source_path or r.filename for r in rows}
+        by_path = {(r.source_path or r.filename): r for r in rows}
         known_names = {r.filename for r in rows}
         by_hash: Optional[Dict[str, Any]] = None
         allowed = allowed_upload_extensions()
@@ -265,7 +266,28 @@ class DocumentProcessingService:
             if not path.is_file() or path.suffix.lower() not in allowed:
                 continue
             relative = path.relative_to(source_dir).as_posix()
-            if relative in known_paths or relative in self._skipped_duplicate_paths:
+            if relative in known_paths:
+                if getattr(settings, "INGESTION_PHASE3_INCREMENTAL_ENABLED", True):
+                    existing_row = by_path.get(relative)
+                    if existing_row is not None and (existing_row.status or "").lower() == "completed":
+                        try:
+                            disk_hash = document_service.compute_file_hash(path)
+                            if disk_hash != existing_row.file_hash:
+                                db.query(Document).filter(Document.id == existing_row.id).update(
+                                    {
+                                        "file_hash": disk_hash,
+                                        "file_size_bytes": path.stat().st_size,
+                                        "status": "pending",
+                                        "stage": "Modified on disk (Pending re-processing)",
+                                        "error_message": None,
+                                    },
+                                    synchronize_session=False,
+                                )
+                                synced_count += 1
+                        except Exception as err:
+                            logger.warning("Could not hash known document_ref=%s (%s)", privacy_fingerprint(relative), type(err).__name__)
+                continue
+            if relative in self._skipped_duplicate_paths:
                 continue
             try:
                 file_hash = document_service.compute_file_hash(path)

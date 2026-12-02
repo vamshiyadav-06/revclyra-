@@ -1,9 +1,15 @@
-from backend.app.services.sap_technical_patterns import SAP_TABLE_REGEX
+from backend.app.services.sap_technical_patterns import (
+    extract_query_sap_identifiers,
+    extract_sap_identifiers,
+    is_boilerplate_only_chunk,
+    is_evaluation_question_chunk,
+    is_index_or_toc_chunk,
+)
 import re
 import logging
 from typing import List, Dict, Any, Optional
 from backend.app.config import settings
-from backend.app.services.query_terms import BASE_STOP_WORDS, query_tokens
+from backend.app.services.query_terms import BASE_STOP_WORDS, contains_exact_word, query_tokens
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +45,7 @@ class EvidenceSelectionService:
     @staticmethod
     def _extract_technical_identifiers(text: str) -> List[str]:
         """Extracts candidate SAP T-codes, table names, and technical identifiers."""
-        found = set()
-        for m in re.finditer(r"\b(/[a-z0-9_]{2,}/[a-z0-9_]+|[a-z]{1,2}\d{2}[a-z0-9]?)\b", text.lower()):
-            found.add(m.group(0))
-        for m in SAP_TABLE_REGEX.finditer(text.lower()):
-            found.add(m.group(0))
-        return list(found)
+        return extract_sap_identifiers(text)
 
     def compute_internal_confidence(
         self,
@@ -74,7 +75,7 @@ class EvidenceSelectionService:
             }
 
         query_tokens = self._extract_query_tokens(query)
-        query_tech_ids = self._extract_technical_identifiers(query)
+        query_tech_ids = extract_query_sap_identifiers(query)
 
         # 1. Top chunk relevance (top rerank / similarity score)
         scores = [float(c.get("rerank_score", c.get("score", 0.0))) for c in kb_chunks]
@@ -82,29 +83,47 @@ class EvidenceSelectionService:
         avg_relevance = sum(scores[:3]) / min(len(scores), 3) if scores else 0.0
         relevance_signal = 0.7 * top_relevance + 0.3 * avg_relevance
 
-        # 2. Term coverage across combined top chunks
-        combined_text = " ".join((c.get("chunk_text") or "").lower() for c in kb_chunks[:4])
+        # 2. Term coverage across combined top non-boilerplate/non-eval chunks (exact-word matching)
+        eval_window = max(4, min(len(kb_chunks), len(query_tech_ids) * 2)) if query_tech_ids else 4
+        authoritative_chunks = [
+            c for c in kb_chunks[:eval_window]
+            if not is_evaluation_question_chunk(c.get("chunk_text") or "", c.get("document_name") or "")
+            and not is_boilerplate_only_chunk(c.get("chunk_text") or "")
+            and not is_index_or_toc_chunk(c.get("chunk_text") or "")
+        ]
+        eval_chunks = authoritative_chunks or kb_chunks[:eval_window]
+        combined_text = " ".join((c.get("chunk_text") or "").lower() for c in eval_chunks)
         if query_tokens:
-            matched_terms = sum(1 for t in query_tokens if t in combined_text)
+            matched_terms = sum(1 for t in query_tokens if contains_exact_word(combined_text, t))
             term_coverage = matched_terms / len(query_tokens)
         else:
             term_coverage = 1.0
 
-        # 3. Exact matching of requested SAP technical identifiers
+        # 3. Exact matching of requested SAP technical identifiers in authoritative chunks
+        missing_authoritative_ids: List[str] = []
         if query_tech_ids:
-            matched_tech = sum(1 for tid in query_tech_ids if tid in combined_text)
+            for tid in query_tech_ids:
+                if not any(
+                    contains_exact_word((c.get("chunk_text") or "").lower(), tid)
+                    for c in authoritative_chunks
+                ):
+                    missing_authoritative_ids.append(tid)
+            matched_tech = len(query_tech_ids) - len(missing_authoritative_ids)
             tech_match_signal = matched_tech / len(query_tech_ids)
         else:
             # If query does not specify technical IDs, scale signal with question term coverage
             tech_match_signal = min(1.0, term_coverage)
 
-        # 4. BRIM Component Alignment
-        # Check if chunks belong to relevant SAP manuals (BRIM, SOM, CC, CI, FICA, S/4HANA)
+        # 4. BRIM Component Alignment (exact-word matching on normalized filename/section)
         aligned_chunks = 0
+        domain_terms = ("brim", "som", "cc", "ci", "fica", "fi-ca", "invoicing", "charging", "s4", "s/4", "billing")
         for c in kb_chunks[:4]:
-            doc_name = (c.get("document_name") or "").lower()
-            section = (c.get("section") or "").lower()
-            if any(term in doc_name or term in section for term in ["brim", "som", "cc", "ci", "fica", "fi-ca", "invoicing", "charging", "s4", "s/4", "billing"]):
+            doc_norm = (c.get("document_name") or "").lower().replace("_", " ")
+            sec_norm = (c.get("section") or "").lower().replace("_", " ")
+            if any(
+                contains_exact_word(doc_norm, term) or contains_exact_word(sec_norm, term)
+                for term in domain_terms
+            ):
                 aligned_chunks += 1
         domain_alignment_signal = aligned_chunks / min(len(kb_chunks), 4)
 
@@ -117,12 +136,13 @@ class EvidenceSelectionService:
         }
         missing_distinct_product = None
         for tok in query_tokens:
-            if tok in SAP_DISTINCT_PRODUCTS and tok not in combined_text:
+            if tok in SAP_DISTINCT_PRODUCTS and not contains_exact_word(combined_text, tok):
                 missing_distinct_product = tok
                 break
 
-        # Evidence consistency
-        consistency_signal = min(1.0, len(kb_chunks) / 3.0) * (0.8 if (top_relevance - min(scores[:3])) < 0.25 else 0.5)
+        # Evidence consistency (bounded by top_relevance so uniformly weak chunks do not inflate confidence)
+        spread_factor = 0.8 if (top_relevance - min(scores[:3])) < 0.25 else 0.5
+        consistency_signal = min(1.0, len(kb_chunks) / 3.0) * spread_factor * min(1.0, top_relevance / 0.50)
 
         # Composite Internal Evidence Confidence
         composite_confidence = (
@@ -139,14 +159,26 @@ class EvidenceSelectionService:
 
         final_confidence = max(0.0, min(0.99, round(composite_confidence, 4)))
         # A documented code/description row that verifiably answers an identifier question (reranking_service,
-        # rag_stages.identifier_lookup) is direct evidence; the blended score above under-rates it because the
-        # row is a few words inside a longer passage. The floor is bounded, tied to the threshold, and never
-        # applied to a passage without such a row.
+        # rag_stages.identifier_lookup) is direct evidence; only apply the floor when every requested
+        # identifier is covered (preventing a single strong entry from inflating a multi-identifier query).
         entry_strength = max(
-            (float((c.get("identifier_entry") or {}).get("strength", 0.0)) for c in kb_chunks[:4]), default=0.0
+            (float((c.get("identifier_entry") or {}).get("strength", 0.0)) for c in kb_chunks[:eval_window]), default=0.0
         )
-        if entry_strength > 0 and not missing_distinct_product:
+        all_entries_covered = (
+            len(query_tech_ids) <= 1
+            or all(
+                any(((c.get("identifier_entry") or {}).get("identifier") or "").lower() == tid for c in kb_chunks[:eval_window])
+                for tid in query_tech_ids
+            )
+        )
+        if entry_strength > 0 and not missing_distinct_product and not missing_authoritative_ids and all_entries_covered:
             final_confidence = max(final_confidence, round(self.internal_threshold + 0.10 * entry_strength, 4))
+
+        # Never treat missing authoritative identifiers or weak top relevance as sufficient internal evidence.
+        if missing_authoritative_ids:
+            final_confidence = min(final_confidence, round(max(0.0, self.internal_threshold - 0.08), 4))
+        elif top_relevance < 0.60 and not (entry_strength > 0 and all_entries_covered):
+            final_confidence = min(final_confidence, round(max(0.0, self.internal_threshold - 0.05), 4))
         should_trigger = final_confidence < self.internal_threshold
 
         reason_parts = []
@@ -177,20 +209,37 @@ class EvidenceSelectionService:
     def normalize_internal_chunk(self, chunk: Dict[str, Any]) -> Dict[str, Any]:
         """Normalizes an internal document chunk to the unified evidence representation."""
         chunk_id = chunk.get("chunk_id") or chunk.get("id") or "int_chunk"
-        return {
+        provenance_tier = chunk.get("provenance_tier") or chunk.get("source_tier")
+        tier_map = {
+            "official_sap": 1,
+            "sap_partner_or_book": 2,
+            "book": 2,
+            "self_authored": 3,
+            "unreviewed": 3,
+        }
+        authority_tier = chunk.get("authority_tier") or tier_map.get((provenance_tier or "").lower(), 3)
+        out: Dict[str, Any] = {
             "source_id": str(chunk_id),
-            "source_type": "knowledge_base",
+            "chunk_id": chunk.get("chunk_id") or chunk.get("id") or str(chunk_id),
+            "document_id": chunk.get("document_id"),
+            "source_type": chunk.get("source_type") or "knowledge_base",
             "title": chunk.get("document_name") or "SAP BRIM Documentation",
             "document_name": chunk.get("document_name") or "SAP BRIM Documentation",
+            "provenance_tier": provenance_tier,
+            "sap_release": chunk.get("sap_release"),
             "page_number": chunk.get("page_number", 1),
             "section": chunk.get("section") or f"Page {chunk.get('page_number', 1)}",
             "url": None,
             "domain": "internal_knowledge_base",
             "chunk_text": chunk.get("chunk_text") or "",
-            "authority_tier": 1,  # Verified internal official enterprise manuals
+            "authority_tier": authority_tier,
             "relevance_score": float(chunk.get("rerank_score", chunk.get("score", 0.0))),
             "snippet": (chunk.get("chunk_text") or "")[:280] + ("..." if len(chunk.get("chunk_text") or "") > 280 else "")
         }
+        for extra_key in ("score", "rerank_score", "module", "modules", "question_aspect", "has_tech_id_match", "identifier_entry", "object_type"):
+            if extra_key in chunk:
+                out[extra_key] = chunk[extra_key]
+        return out
 
     def normalize_web_result(self, web_res: Dict[str, Any], index: int) -> Dict[str, Any]:
         """Normalizes an external web result to the unified evidence representation."""
@@ -201,9 +250,12 @@ class EvidenceSelectionService:
 
         return {
             "source_id": f"web_{index}_{domain}",
+            "document_id": web_res.get("document_id"),
             "source_type": "web",
             "title": web_res.get("title") or "SAP Official Documentation",
             "document_name": web_res.get("title") or "SAP Official Documentation",
+            "provenance_tier": web_res.get("provenance_tier"),
+            "sap_release": web_res.get("sap_release"),
             "page_number": None,
             "section": domain,
             "url": url,
@@ -228,11 +280,13 @@ class EvidenceSelectionService:
             return {
                 "quality_score": 0.0,
                 "coverage": 0.0,
+                "technical_id_match": 0.0,
                 "sufficiency": False,
                 "authority_score": 0.0
             }
 
         query_tokens = self._extract_query_tokens(query)
+        query_tech_ids = extract_query_sap_identifiers(query)
         combined_text = " ".join(p["chunk_text"].lower() for p in passages)
 
         # 1. Relevance: average of top 3 passages weighted by authority tier
@@ -243,26 +297,44 @@ class EvidenceSelectionService:
         ]
         avg_relevance = sum(weighted_scores[:3]) / min(len(weighted_scores), 3)
 
-        # 2. Coverage of question keywords
+        # 2. Coverage of question keywords (exact-word matching)
         if query_tokens:
-            matched_terms = sum(1 for t in query_tokens if t in combined_text)
+            matched_terms = sum(1 for t in query_tokens if contains_exact_word(combined_text, t))
             coverage = matched_terms / len(query_tokens)
         else:
             coverage = 1.0
 
-        # 3. Authority
-        avg_authority = sum(tier_weights.get(p.get("authority_tier", 1), 0.8) for p in passages) / len(passages)
+        # 3. Technical identifier match in authoritative passages (exact-word)
+        authoritative_passages = [
+            p for p in passages
+            if not is_evaluation_question_chunk(p.get("chunk_text") or "", p.get("document_name") or "")
+            and not is_boilerplate_only_chunk(p.get("chunk_text") or "")
+            and not is_index_or_toc_chunk(p.get("chunk_text") or "")
+        ]
+        auth_text = " ".join((p.get("chunk_text") or "").lower() for p in authoritative_passages)
+        if query_tech_ids:
+            matched_tech = sum(1 for tid in query_tech_ids if contains_exact_word(auth_text, tid))
+            tech_id_match = matched_tech / len(query_tech_ids)
+        else:
+            tech_id_match = 1.0
+
+        # 4. Authority
+        avg_authority = sum(tier_weights.get(p.get("authority_tier", 3), 0.7) for p in passages) / len(passages)
 
         # Composite quality score
         composite_quality = (0.50 * avg_relevance) + (0.35 * coverage) + (0.15 * avg_authority)
+        if query_tech_ids and tech_id_match < 1.0:
+            composite_quality = min(composite_quality, 0.50)
         quality_score = max(0.0, min(1.0, round(composite_quality, 4)))
 
-        # Sufficiency criterion
-        sufficiency = (quality_score >= 0.55 and coverage >= 0.60)
+        # Sufficiency criterion: require minimum relevance, keyword coverage, and full requested tech ID coverage
+        tech_ok = (not query_tech_ids) or tech_id_match >= 1.0
+        sufficiency = (quality_score >= 0.55 and coverage >= 0.60 and avg_relevance >= 0.35 and tech_ok)
 
         return {
             "quality_score": quality_score,
             "coverage": round(coverage, 4),
+            "technical_id_match": round(tech_id_match, 4),
             "sufficiency": sufficiency,
             "authority_score": round(avg_authority, 4)
         }
@@ -289,20 +361,29 @@ class EvidenceSelectionService:
         internal_eval = self.evaluate_evidence_set(query, normalized_internal[:6], "internal")
         external_eval = self.evaluate_evidence_set(query, normalized_external[:5], "external")
 
-        # Create combined set (merging top 4 internal with top 3 external, deduplicated)
+        # Create combined set (merging top 4 internal with top 3 external, deduplicated without dropping distinct chunks)
         combined_passages: List[Dict[str, Any]] = []
-        seen_texts = set()
+        seen_keys = set()
+
+        def _passage_dedup_key(p: Dict[str, Any]) -> tuple:
+            norm_text = re.sub(r"\s+", " ", (p.get("chunk_text") or "").strip().lower())
+            techs = tuple(sorted(self._extract_technical_identifiers(norm_text)))
+            return (norm_text, techs, p.get("sap_release"))
 
         for p in normalized_internal[:4]:
-            t_sub = p["chunk_text"][:80].lower()
-            if t_sub not in seen_texts:
-                seen_texts.add(t_sub)
+            sid = p.get("source_id")
+            pkey = _passage_dedup_key(p)
+            if sid not in seen_keys and pkey not in seen_keys:
+                seen_keys.add(sid)
+                seen_keys.add(pkey)
                 combined_passages.append(p)
 
         for p in normalized_external[:3]:
-            t_sub = p["chunk_text"][:80].lower()
-            if t_sub not in seen_texts:
-                seen_texts.add(t_sub)
+            sid = p.get("source_id")
+            pkey = _passage_dedup_key(p)
+            if sid not in seen_keys and pkey not in seen_keys:
+                seen_keys.add(sid)
+                seen_keys.add(pkey)
                 combined_passages.append(p)
 
         combined_eval = self.evaluate_evidence_set(query, combined_passages, "combined")
@@ -313,10 +394,12 @@ class EvidenceSelectionService:
         # For multi-aspect or complex questions with diverse candidate chunks, scale the
         # internal chunk budget to preserve coverage across all aspects without context overflow.
         has_multiple_aspects = len(internal_confidence_data.get("aspects", [])) > 1
+        query_id_count = len(extract_query_sap_identifiers(query))
+        id_scaled_top_k = min(16, max(settings.RERANK_TOP_K, query_id_count * 2 + 2)) if query_id_count > 1 else 0
         internal_top_k = (
             min(16, max(settings.RERANK_TOP_K, len(internal_confidence_data.get("aspects", [])) * 2, 8))
             if has_multiple_aspects
-            else max(settings.RERANK_TOP_K, max_internal_passages or settings.RERANK_TOP_K)
+            else max(settings.RERANK_TOP_K, max_internal_passages or settings.RERANK_TOP_K, id_scaled_top_k)
         )
 
         # Decision Logic:

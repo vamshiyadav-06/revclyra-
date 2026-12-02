@@ -1,7 +1,7 @@
 import logging
 import gc
 import numpy as np
-from typing import List
+from typing import List, Optional
 from backend.app.config import settings
 from backend.app.services.embedding_profiles import get_profile
 
@@ -81,11 +81,35 @@ class EmbeddingService:
             return []
         cleaned_texts = [t.strip() for t in texts]
         tag, model = self._get_model()
+        opt_enabled = bool(getattr(settings, "INGESTION_PHASE2_BATCH_OPT_ENABLED", True))
+        st_batch_size = (
+            max(1, int(getattr(settings, "EMBEDDING_INTERNAL_BATCH_SIZE", 16)))
+            if opt_enabled
+            else 32
+        )
         try:
             if tag == "fastembed":
                 embs = list(model.embed(cleaned_texts, batch_size=64))
+            elif opt_enabled:
+                embs = model.encode(
+                    cleaned_texts,
+                    batch_size=st_batch_size,
+                    convert_to_numpy=True,
+                    show_progress_bar=False,
+                )
             else:
                 embs = model.encode(cleaned_texts, batch_size=32, convert_to_numpy=True)
+
+            if opt_enabled and tag != "fastembed":
+                arr = np.asarray(embs, dtype=np.float32)
+                if arr.shape != (len(cleaned_texts), self.embedding_dim):
+                    raise ValueError(
+                        f"Expected {(len(cleaned_texts), self.embedding_dim)} dimensions, received {arr.shape}."
+                    )
+                norms = np.linalg.norm(arr, axis=1, keepdims=True)
+                arr = np.divide(arr, norms, out=np.zeros_like(arr), where=norms > 0)
+                return arr.tolist()
+
             result = []
             for emb in embs:
                 emb = np.asarray(emb, dtype=np.float32)
@@ -101,6 +125,28 @@ class EmbeddingService:
         except Exception as e:
             logger.error("Batch embedding failed (%s, %s).", tag, type(e).__name__, exc_info=True)
             raise RuntimeError(f"Embedding failed for configured model '{self.embedding_model}'.") from e
+
+    @staticmethod
+    def configure_worker_torch_threads(mode: str = "external") -> Optional[int]:
+        """Safely tune PyTorch intra-op CPU threads for ingestion workers without oversubscribing SMT cores
+        or starving the API/chatbot in embedded mode. Returns the applied thread count or None."""
+        if not getattr(settings, "INGESTION_PHASE2_BATCH_OPT_ENABLED", True):
+            return None
+        try:
+            import torch
+            from backend.app.ingestion.resources import effective_cpu_cores
+
+            configured = int(getattr(settings, "INGESTION_TORCH_THREADS", 0))
+            if configured > 0:
+                target = configured
+            else:
+                physical = effective_cpu_cores(logical=False)
+                # Leave 2 cores free for FastAPI/chat when running embedded; use physical cores in external worker.
+                target = max(1, physical - 2) if mode == "embedded" else max(1, physical)
+            torch.set_num_threads(target)
+            return target
+        except Exception:
+            return None
 
     def _get_profile_model(self, profile_key: str):
         profile = get_profile(profile_key)
