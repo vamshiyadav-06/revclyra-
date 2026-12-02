@@ -14,6 +14,7 @@ describe('document discovery intent and approval prompt', () => {
   });
   it.each([
     'Create an SAP BRIM RFP',
+    'Create an SAP BRIM RFP for a telecommunications company migrating from SAP ECC to improve revenue recognition. The approved scope is Convergent Charging, Convergent Invoicing, and FI-CA. Migrate only the last 12 months of historical data. The project schedule and go-live date are undecided. The daily usage-event volume was entered as “2,” and the unit and scale still need confirmation. Require 99.9% availability and data migration scripts with execution and reconciliation logs.',
     'Please prepare a request for proposal for subscriptions',
     'Draft a vendor RFP for Convergent Invoicing',
   ])('routes document creation intent: %s', (text) => expect(isRfpCreationRequest(text)).toBe(true));

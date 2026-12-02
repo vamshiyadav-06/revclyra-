@@ -27,7 +27,7 @@ from backend.app.security.ratelimit import rate_limiter
 from backend.app.security.stream_tokens import STREAM_TOKEN_TTL_SECONDS, issue_stream_token, verify_stream_token
 from backend.app.services.rag_service import rag_service
 from backend.app.services.llm_service import (
-    SPRINT_CASUAL_SYSTEM_PROMPT, UNAVAILABLE_RESPONSE, generation_context, llm_service, with_generation_context,
+    SPRINT_CASUAL_SYSTEM_PROMPT, UNAVAILABLE_RESPONSE, filter_generated_links, generation_context, llm_service, with_generation_context,
 )
 from backend.app.services.query_router import QueryRoute, query_router
 from backend.app.services.intent_analyzer import intent_analyzer
@@ -50,6 +50,11 @@ from backend.app.config import settings
 
 # "[Attached: a.pdf (2 pages)]\n\n" header that prefixes prompts sent with files.
 ATTACHED_PREFIX = re.compile(r"^\[Attached:.*?\]\n\n", re.DOTALL)
+SPRINT_WEB_INSUFFICIENT_RESPONSE = (
+    "I found SAP web sources, but they did not support a complete verified answer. "
+    "Please check the linked sources for the applicable release."
+)
+SPRINT_WEB_RESULT_TYPES = {"partial": "sprint_partial", "insufficient": "sprint_insufficient"}
 
 
 def visible_content(content: str, is_admin: bool) -> str:
@@ -71,7 +76,7 @@ def _url_fits(model, field: str, url) -> bool:
     return bool(url) and (not limit or len(str(url)) <= limit)
 
 
-def source_rows(message_id: str, citations, web_sources, images) -> list:
+def source_rows(message_id: Optional[str], citations, web_sources, images) -> list:
     """Citation, web-source and web-image rows for an assistant message, sized to their columns."""
     rows = []
     for c in citations or []:
@@ -260,15 +265,22 @@ def get_messages(
             }
             for image in msg.images
         ]
+        source_type = msg.source_type
+        if source_type == "sprint" and msg.content == SPRINT_WEB_INSUFFICIENT_RESPONSE:
+            source_type = "sprint_insufficient"
+        verification_status = {
+            "sprint_partial": "partial", "sprint_insufficient": "insufficient", "unavailable": "unavailable",
+        }.get(source_type)
         result.append(
             MessageResponse(
                 id=msg.id,
                 chat_id=msg.chat_id,
                 role=msg.role,
                 content=visible_content(msg.content, is_admin),
-                source_type=msg.source_type if is_admin else None,
+                source_type=source_type if is_admin else None,
                 grounding_score=msg.grounding_score if is_admin else None,
-                verification_status=("unavailable" if msg.source_type == "unavailable" else None),
+                verification_status=verification_status if is_admin or source_type == "unavailable" else None,
+                external_search_used=bool(w_list) if source_type in {"sprint", *SPRINT_WEB_RESULT_TYPES.values()} else False,
                 created_at=msg.created_at,
                 feedback=msg.feedback,
                 llm_provider=msg.llm_provider if is_admin else None,
@@ -521,29 +533,54 @@ def _sprint_web_bundle(original_query: str, rewritten_query: str, analysis):
     return decision, evidence, public_sources, attachment
 
 
-def _verify_sprint_web_answer(query: str, answer: str, evidence: list) -> tuple[str, str, Optional[float]]:
-    """Do not stream an unverified technical answer; fail closed if web evidence is missing or insufficient."""
-    if not evidence:
-        return "I couldn't verify this from the approved SAP web sources available to me. Please check SAP Help for the applicable product and release.", "insufficient", None
-    result = grounding_service.verify_answer(query, answer, evidence, source_type="web")
+def _sprint_critical_tcode(query: str, sentence: str, evidence: list) -> bool:
     # The generic claim verifier treats a bare identifier mention as weaker than a procedural claim.
     # For a T-code lookup, attach the requested object type and require evidence for the claimed operation.
-    tcode_lookup = bool(re.search(r"\b(t-?codes?|transaction codes?|which\s+transactions?)\b", query, re.I))
-    critical_tcode_checks = []
-    if tcode_lookup:
-        for sentence in re.split(r"(?<=[.!?])\s+", answer or ""):
-            for identifier in extract_identifiers(sentence):
-                contextual = re.sub(
-                    re.escape(identifier.value), f"transaction code {identifier.value}", sentence,
-                    flags=re.IGNORECASE,
-                )
-                critical_tcode_checks.extend(
-                    check for check in sap_identifier_validator.validate_sentence(contextual, evidence, query=query)
-                    if check.critical
-                )
-    if not result.get("passes_grounding_gate") or critical_tcode_checks:
-        return "I found SAP web sources, but they did not support a complete verified answer. Please check the linked sources for the applicable release.", result.get("verification_status", "unverified"), result.get("grounding_score")
-    return answer, result.get("verification_status", "verified"), result.get("grounding_score")
+    if not re.search(r"\b(t-?codes?|transaction codes?|which\s+transactions?)\b", query, re.I):
+        return False
+    for identifier in extract_identifiers(strip_markers(sentence)):
+        contextual = re.sub(
+            re.escape(identifier.value), f"transaction code {identifier.value}", sentence, flags=re.IGNORECASE,
+        )
+        if any(check.critical for check in sap_identifier_validator.validate_sentence(contextual, evidence, query=query)):
+            return True
+    return False
+
+
+def _verify_sprint_web_answer(query: str, answer: str, evidence: list) -> tuple[str, str, Optional[float]]:
+    """Publish evidence-supported content only, and label a reduced answer as partial."""
+    if not evidence:
+        return "I couldn't verify this from the approved SAP web sources available to me. Please check SAP Help for the applicable product and release.", "insufficient", None
+    if not answer.strip() or strip_markers(answer).strip() == UNAVAILABLE_RESPONSE:
+        return UNAVAILABLE_RESPONSE, "unavailable", None
+    result = grounding_service.verify_answer(query, answer, evidence, source_type="web")
+    if result.get("passes_grounding_gate") and not any(
+        _sprint_critical_tcode(query, sentence, evidence) for sentence in re.split(r"(?<=[.!?])\s+", answer)
+    ):
+        return answer, "verified", result.get("grounding_score")
+
+    # Rebuild the partial response from supported claims only. Headings and surrounding
+    # prose from the rejected draft can contain unchecked instructions or implications.
+    supported = []
+    blocked = {row["claim"] for row in result.get("claims", []) if row.get("status") != "supported"}
+    for row in result.get("claims", []):
+        claim = row["claim"]
+        if claim in blocked or row.get("unsupported_technical_ids") or _sprint_critical_tcode(query, claim, evidence):
+            continue
+        cited = row.get("cited_evidence_ids", [])
+        if row.get("citation_status") != "correct" and row.get("best_passage_overlap", 0) < 0.25:
+            continue
+        marker = f" [{', '.join(cited)}]" if cited else ""
+        supported.append(f"- {claim}{marker}")
+    if supported:
+        candidate = "\n".join(dict.fromkeys(supported))
+        checked = grounding_service.verify_answer(query, candidate, evidence, source_type="web")
+        if checked.get("passes_grounding_gate") and checked.get("claims") and all(
+            c.get("status") == "supported" for c in checked["claims"]
+        ):
+            note = "> The SAP sources support these points. Other requested details could not be verified for the applicable release."
+            return f"{note}\n\n{filter_generated_links(candidate)}", "partial", checked.get("grounding_score")
+    return SPRINT_WEB_INSUFFICIENT_RESPONSE, "insufficient", result.get("grounding_score")
 
 
 def _sprint_document(content: str, formats: list, owner_id, request: str) -> str:
@@ -654,12 +691,13 @@ def _sprint_result(query: str, chat_history, attachments, memory: Optional[Dict[
     verification_status = "unavailable" if answer == UNAVAILABLE_RESPONSE else "unverified"
     grounding_score = None
     if web_required and answer != UNAVAILABLE_RESPONSE:
-        answer, verification_status, grounding_score = _verify_sprint_web_answer(query, answer, web_evidence)
-    if formats and answer != UNAVAILABLE_RESPONSE:
+        answer, verification_status, grounding_score = _verify_sprint_web_answer(original_query, answer, web_evidence)
+        answer = strip_markers(answer).strip()
+    if formats and verification_status not in {"insufficient", "unavailable"}:
         answer = _sprint_document(answer, formats, owner_id, query)
     return {
         "answer": answer,
-        "source_type": "unavailable" if answer == UNAVAILABLE_RESPONSE else "sprint",
+        "source_type": "unavailable" if verification_status == "unavailable" else SPRINT_WEB_RESULT_TYPES.get(verification_status, "sprint"),
         "verification_status": verification_status,
         "grounding_score": grounding_score,
         "citations": [], "web_sources": web_sources,
@@ -1405,7 +1443,6 @@ def handle_sprint_streaming_response(
             if language_notice:
                 route = "refusal"  # asked for a language that is not supported: say so, point to Settings
             answer_query = analysis.standalone_question if analysis is not None else query
-            verification_query = answer_query
             doc_formats = _sprint_formats(query, analysis, attachments, memory) if route in ("sprint", "general") else []
             web_sources = []
             web_evidence = []
@@ -1462,15 +1499,11 @@ def handle_sprint_streaming_response(
                         yield f"data: {json.dumps({'type': 'token', 'content': visible})}\n\n"
                 if web_sprint and not web_search_failed:
                     accumulated_text, verification_status, _ = _verify_sprint_web_answer(
-                        verification_query, strip_markers(accumulated_text).strip(), web_evidence
+                        query, accumulated_text.strip(), web_evidence
                     )
-                    for start in range(0, len(accumulated_text), 48):
-                        visible = marker_stripper.feed(accumulated_text[start:start + 48]) if marker_stripper is not None else accumulated_text[start:start + 48]
-                        if visible:
-                            yield f"data: {json.dumps({'type': 'token', 'content': visible})}\n\n"
                 else:
                     verification_status = "insufficient" if web_search_failed else "unavailable" if strip_markers(accumulated_text).strip() == UNAVAILABLE_RESPONSE else "unverified"
-                if doc_formats and strip_markers(accumulated_text).strip() not in ("", UNAVAILABLE_RESPONSE):
+                if doc_formats and verification_status not in {"insufficient", "unavailable"} and accumulated_text.strip():
                     accumulated_text = _sprint_document(accumulated_text, doc_formats, current_user.id, query)
                     if not web_sprint:
                         yield f"data: {json.dumps({'type': 'token', 'content': accumulated_text})}\n\n"
@@ -1478,12 +1511,11 @@ def handle_sprint_streaming_response(
                     if not web_sprint:
                         yield f"data: {json.dumps({'type': 'token', 'content': strip_markers(accumulated_text)})}\n\n"
                 answer = strip_markers(accumulated_text).strip()
-                if web_sprint and web_search_failed:
-                    visible = marker_stripper.feed(answer) if marker_stripper is not None else answer
-                    if visible:
-                        yield f"data: {json.dumps({'type': 'token', 'content': visible})}\n\n"
-                source_type = "insufficient_evidence" if web_search_failed else "unavailable" if answer == UNAVAILABLE_RESPONSE else (
-                    "direct_llm" if route == "general" else route)
+                if web_sprint:
+                    for start in range(0, len(answer), 48):
+                        yield f"data: {json.dumps({'type': 'token', 'content': answer[start:start + 48]})}\n\n"
+                source_type = "insufficient_evidence" if web_search_failed else "unavailable" if verification_status == "unavailable" else (
+                    SPRINT_WEB_RESULT_TYPES.get(verification_status, "direct_llm" if route == "general" else route))
                 if source_type == "unavailable":
                     verification_status = "unavailable"
             else:
@@ -1529,6 +1561,8 @@ def handle_sprint_streaming_response(
                 tokens_used=token_usage["used"] if token_usage else None,
                 tokens_baseline=token_usage["baseline"] if token_usage else None,
             )
+            if web_sources:
+                assistant_msg.web_sources.extend(source_rows(None, [], web_sources, []))
             save_db.add(assistant_msg)
             save_db.commit()
             save_db.refresh(assistant_msg, attribute_names=["id", "created_at"])

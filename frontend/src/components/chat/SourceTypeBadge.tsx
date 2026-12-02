@@ -1,8 +1,9 @@
 import React from 'react';
 import { Database, Globe, Layers, AlertCircle, Sparkles, GitBranch, FileText, Zap } from 'lucide-react';
+import type { Message } from '../../types';
 
 interface SourceTypeBadgeProps {
-  sourceType?: 'knowledge_base' | 'github_repo' | 'web' | 'combined' | 'abstention' | 'insufficient' | 'insufficient_evidence' | 'refusal' | 'error' | 'interrupted' | 'security_policy' | 'conversational' | 'attached_document' | 'unavailable' | 'sprint' | 'llm_knowledge' | 'rfp_generation';
+  sourceType?: Message['source_type'];
 }
 
 export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) => {
@@ -49,6 +50,15 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
       <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
         <AlertCircle className="w-3 h-3 text-amber-400" />
         <span>Response unavailable</span>
+      </span>
+    );
+  }
+
+  if (sourceType === 'sprint_partial' || sourceType === 'sprint_insufficient') {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+        <AlertCircle className="w-3 h-3" />
+        <span>{sourceType === 'sprint_partial' ? 'Partial answer · SAP sources' : 'Insufficient SAP evidence'}</span>
       </span>
     );
   }

@@ -43,7 +43,7 @@ interface ChatMessageProps {
 // Free declined answers (scope refusal, or "not enough in approved sources"): no grounding row,
 // no admin sources row, no follow-up questions.
 const isDeclinedAnswer = (sourceType: Message['source_type']) =>
-  sourceType === 'refusal' || sourceType === 'insufficient_evidence';
+  sourceType === 'refusal' || sourceType === 'insufficient_evidence' || sourceType === 'sprint_insufficient';
 
 const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
 
@@ -268,10 +268,10 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                     <SourceTypeBadge sourceType={message.source_type} />
                     {!isDeclinedAnswer(message.source_type) && message.source_type !== 'conversational' && (
                       <>
-                        <GroundingScoreBadge
+                        {message.source_type !== 'rfp_generation' && <GroundingScoreBadge
                           score={message.grounding_score}
                           verificationStatus={message.verification_status}
-                        />
+                        />}
                         {message.external_search_used && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-cyan-100 dark:bg-cyan-950/80 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-800/40">
                             🌐 External sources checked
@@ -525,7 +525,8 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
             )}
 
             {/* Sources button below content - strictly restricted to administrator */}
-            {!isUser && !isStreaming && isAdmin && !isDeclinedAnswer(message.source_type) && (
+            {!isUser && !isStreaming && isAdmin && (!isDeclinedAnswer(message.source_type) ||
+              (message.source_type === 'sprint_insufficient' && hasWebSources)) && (
               <div className="mt-3.5 pt-2 flex items-center gap-2">
                 <button
                   onClick={() => setShowSourcesModal(true)}

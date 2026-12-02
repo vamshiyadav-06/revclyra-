@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Sparkles, AlertCircle, Info, Target } from 'lucide-react';
+import type { Message } from '../../types';
 
 interface GroundingScoreBadgeProps {
   score?: number | null;
-  verificationStatus?: 'verified' | 'partial' | 'unverified' | 'abstention' | 'restricted' | 'unavailable';
+  verificationStatus?: Message['verification_status'];
 }
 
 export const GroundingScoreBadge: React.FC<GroundingScoreBadgeProps> = ({

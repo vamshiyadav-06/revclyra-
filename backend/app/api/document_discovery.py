@@ -32,7 +32,10 @@ def _require_enabled():
 
 def _requirements(row):
     raw = json.loads(row.requirements_json or "{}")
-    return raw.get("values", raw), raw.get("metadata", {})
+    values = raw.get("values", raw)
+    if "timeline" in values and not discovery.supported_timeline(values["timeline"]):
+        values = {key: value for key, value in values.items() if key != "timeline"}
+    return discovery.validate_requirements(values), raw.get("metadata", {})
 
 
 def _answers(row):
@@ -63,6 +66,33 @@ def _view(row: DocumentDiscoverySession) -> dict:
     safe_sections = [{"id": section.get("id"), "title": section.get("title"), "status": section.get("status"),
                       "technical": section.get("technical", False), "requirement_ids": section.get("requirement_ids", [])}
                      for section in generation.get("sections", {}).values()]
+    report = generation.get("quality_report")
+    safe_report = None
+    if report:
+        safe_report = {name: {key: report[name][key] for key in keys if key in report[name]}
+                       for name, keys in {
+                           "technical_evidence": ("status", "technical_sections", "verified_sections"),
+                           "requirement_coverage": ("status", "counts", "total", "detailed"),
+                           "requirement_preservation": ("status", "recorded"),
+                           "citation_validity": ("status", "references"),
+                           "mandatory_sections": ("status", "missing"),
+                           "internal_consistency": ("status",),
+                           "readability": ("status",),
+                           "formatting": ("status",),
+                           "export": ("status", "word", "workbook"),
+                           "procurement_matrices": ("status", "requirements", "acceptance_entries", "proposed_evaluation_total"),
+                       }.items() if isinstance(report.get(name), dict)}
+        if "document_status" in report:
+            safe_report["document_status"] = report["document_status"]
+    traceability = [{key: row[key] for key in ("requirement_id", "approved_requirement", "document_section",
+                    "section_id", "coverage_status", "relevant_content", "remaining_gap", "detailed_requirement_ids",
+                    "acceptance_ids", "procurement_coverage", "vendor_response") if key in row}
+                    for row in generation.get("traceability_matrix", [])]
+    blocked = discovery.unresolved_critical(requirements) + [
+        item["requirement_key"] for item in metadata.get("ambiguities", [])
+        if item.get("requirement_key") in discovery.REQUIREMENT_CATALOG
+        and discovery.REQUIREMENT_CATALOG[item["requirement_key"]][1]
+    ]
     return DiscoverySessionView(
         id=row.id, chat_id=row.chat_id, document_type=row.document_type, initial_request=row.initial_request, status=row.status,
         message_id=getattr(row, "message_id", None), requirements=requirements,
@@ -70,10 +100,10 @@ def _view(row: DocumentDiscoverySession) -> dict:
         conflicts=metadata.get("conflicts", []), questions=json.loads(row.questions_json or "[]"), answers=answers,
         active_question_batch_id=answers_envelope.get("active_question_batch_id") or None,
         completed_question_batch_ids=answers_envelope.get("completed_question_batch_ids", []),
-        unresolved_critical=discovery.unresolved_critical(requirements), version=row.version,
+        unresolved_critical=list(dict.fromkeys(blocked)), version=row.version,
         approved_at=row.approved_at.isoformat() if row.approved_at else None,
         generation_status=generation.get("state"), generation_progress=progress, generation_sections=safe_sections,
-        traceability_matrix=generation.get("traceability_matrix", []), quality_report=generation.get("quality_report"),
+        traceability_matrix=traceability, quality_report=safe_report,
         generated_message_id=generation.get("generated_message_id"),
     ).model_dump()
 
@@ -169,6 +199,19 @@ def get_discovery(session_id: str, current_user: User = Depends(get_current_user
     return _view(_owned(session_id, current_user, db))
 
 
+@router.get("/{session_id}/verification")
+def get_internal_verification(session_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    row = _owned(session_id, current_user, db)
+    if not current_user.is_admin:
+        raise HTTPException(status_code=403, detail="Internal verification requires administrator access.")
+    generation = json.loads(row.generation_json or "{}")
+    if not generation.get("quality_report"):
+        raise HTTPException(status_code=404, detail="No verification report is available.")
+    return {"quality_report": generation["quality_report"], "traceability": generation.get("traceability_matrix", []),
+            "procurement": generation.get("procurement")}
+
+
 @router.get("/chat/{chat_id}/active", response_model=DiscoverySessionView | None)
 def get_active_discovery(chat_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _require_enabled()
@@ -242,6 +285,10 @@ def submit_answers(session_id: str, body: DiscoveryAnswerBatch, current_user: Us
         if result["questions"]:
             result["assumptions"].append("Remaining optional details are deferred for vendor response and will be marked TBD.")
         result["questions"] = []
+    new_requirements = discovery.validate_requirements(new_requirements)
+    follow_up = discovery.targeted_questions(new_requirements, history_questions)
+    result["questions"] = (follow_up + [question for question in result["questions"]
+        if question["requirement_key"] not in {item["requirement_key"] for item in follow_up}])[:discovery.MAX_QUESTIONS_PER_ROUND]
     new_metadata = {k: result[k] for k in ("assumptions", "ambiguities", "conflicts")}
     row.requirements_json = discovery.json_dump({"values": new_requirements, "metadata": new_metadata})
     receipts = answer_envelope.get("submission_receipts") or {}
@@ -252,7 +299,7 @@ def submit_answers(session_id: str, body: DiscoveryAnswerBatch, current_user: Us
     completed_batches = list(dict.fromkeys(answer_envelope.get("completed_question_batch_ids", [])
         + ([answer_envelope["active_question_batch_id"]] if answer_envelope.get("active_question_batch_id") else [])))
     active_batch = _question_batch_id(row.id, next_round, result["questions"])
-    row.answers_json = discovery.json_dump({"values": values, "asked_questions": history_questions + result["questions"],
+    row.answers_json = discovery.json_dump({**answer_envelope, "values": values, "asked_questions": history_questions + result["questions"],
                                             "round": next_round, "active_question_batch_id": active_batch or None,
                                             "completed_question_batch_ids": completed_batches,
                                             "submission_receipts": receipts})
@@ -291,17 +338,21 @@ def approve_requirements(session_id: str, version: int, current_user: User = Dep
             raise HTTPException(status_code=409, detail="The approved requirements snapshot failed its integrity check")
         return _view(row)
     snapshot = {
-        "schema_version": 1,
+        "schema_version": 2,
+        "review_version": version,
         "approved_at": datetime.now(timezone.utc).isoformat(),
         "approved_by": current_user.id,
         "initial_request": row.initial_request,
-        "requirements": {key: {"value": (item.get("value") if isinstance(item, dict) else item),
-                                "source": (item.get("source") if isinstance(item, dict) else "unknown"),
-                                "confirmation": (item.get("confirmation") if isinstance(item, dict) else "approved")}
+        "requirements": {key: {**(item if isinstance(item, dict) else {"value": item}),
+                                "approval_status": ("approved" if isinstance(item, dict) and
+                                    item.get("confirmation") in {"explicit", "user_confirmed"} else "not_approved")}
                          for key, item in requirements.items()},
         "assumptions": metadata.get("assumptions", []),
         "ambiguities": metadata.get("ambiguities", []),
     }
+    revision_of = json.loads(row.answers_json or "{}").get("revision_of")
+    if revision_of:
+        snapshot["revision_of"] = revision_of
     row.approved_snapshot_json = rfp_generation_service.canonical_json(snapshot)
     row.approved_snapshot_sha256 = rfp_generation_service.snapshot_digest(row.approved_snapshot_json)
     row.generation_json = discovery.json_dump({"state": "approved", "sections": {}, "progress": {"stage": "approved", "completed": 0, "total": 0, "message": "Approved requirements are ready for RFP generation."}})
@@ -312,6 +363,41 @@ def approve_requirements(session_id: str, version: int, current_user: User = Dep
     db.commit()
     db.refresh(row)
     return _view(row)
+
+
+@router.post("/{session_id}/revise", response_model=DiscoverySessionView, status_code=status.HTTP_201_CREATED)
+def revise_requirements(session_id: str, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    _require_enabled()
+    source = _owned(session_id, current_user, db, lock=True)
+    if source.status not in {"awaiting_approval", "completed", "generation_failed"} or not source.approved_snapshot_json:
+        raise HTTPException(status_code=409, detail="Only approved requirements can start a new revision.")
+    digest = rfp_generation_service.snapshot_digest(source.approved_snapshot_json)
+    if digest != source.approved_snapshot_sha256:
+        raise HTTPException(status_code=409, detail="The approved requirements snapshot failed its integrity check.")
+    from backend.app.models.chat import Chat
+    db.query(Chat).filter(Chat.id == source.chat_id, Chat.user_id == current_user.id).with_for_update().first()
+    active = db.query(DocumentDiscoverySession).filter(
+        DocumentDiscoverySession.chat_id == source.chat_id, DocumentDiscoverySession.user_id == current_user.id,
+        DocumentDiscoverySession.id != source.id,
+        DocumentDiscoverySession.status.notin_(["cancelled", "completed"]),
+    ).first()
+    if active:
+        if json.loads(active.answers_json or "{}").get("revision_of", {}).get("session_id") == source.id:
+            return _view(active)
+        raise HTTPException(status_code=409, detail="This chat already has an active RFP review.")
+    original = json.loads(source.approved_snapshot_json)
+    snapshot_values = original.get("requirements", {})
+    source_answers, asked = _answers(source)
+    revision = DocumentDiscoverySession(user_id=current_user.id, chat_id=source.chat_id, initial_request=source.initial_request,
+        status="requirements_review", version=source.version + 1,
+        requirements_json=discovery.json_dump({"values": snapshot_values,
+            "metadata": {key: original.get(key, []) for key in ("assumptions", "ambiguities")}}),
+        answers_json=discovery.json_dump({"values": source_answers, "asked_questions": asked,
+            "revision_of": {"session_id": source.id, "snapshot_sha256": digest}}))
+    db.add(revision)
+    db.commit()
+    db.refresh(revision)
+    return _view(revision)
 
 
 def _begin_generation(row, version: int, current_user: User, db: Session, section_id: Optional[str] = None):
@@ -331,16 +417,26 @@ def _begin_generation(row, version: int, current_user: User, db: Session, sectio
             raise HTTPException(status_code=404, detail="Generated RFP message not found")
         prompt = f"Regenerate the approved RFP section: {generation['sections'][section_id].get('title', section_id)}"
     else:
-        if row.status not in ("awaiting_approval", "generation_failed"):
+        export_failed = row.status == "completed" and generation.get("quality_report", {}).get("export", {}).get("status") in {"failed", "partial"}
+        if row.status not in ("awaiting_approval", "generation_failed") and not export_failed:
             raise HTTPException(status_code=409, detail="Approve the requirements before generation.")
         prompt = "Generate the SAP BRIM RFP from the approved requirements."
-        assistant = Message(chat_id=row.chat_id, role="assistant", content="Starting RFP generation…", source_type="rfp_generation")
-        db.add(assistant)
-        db.flush()
-    user_message = Message(chat_id=row.chat_id, role="user", content=prompt)
-    db.add(user_message)
+        assistant_id = generation.get("active_assistant_id")
+        assistant = (db.query(Message).filter(Message.id == assistant_id, Message.chat_id == row.chat_id,
+                     Message.role == "assistant").first() if assistant_id else None)
+        if assistant is None:
+            assistant = Message(chat_id=row.chat_id, role="assistant", content="Starting RFP generation…", source_type="rfp_generation")
+            db.add(assistant)
+    prior_user_id = generation.get("generation_user_message_id") if not section_id and row.status in {"generation_failed", "completed"} else None
+    user_message = (db.query(Message).filter(Message.id == prior_user_id, Message.chat_id == row.chat_id,
+                    Message.role == "user").first() if prior_user_id else None)
+    if user_message is None:
+        user_message = Message(chat_id=row.chat_id, role="user", content=prompt)
+        db.add(user_message)
+    db.flush()
     generation["state"] = "generating"
     generation["generation_user_message_id"] = user_message.id
+    generation["active_assistant_id"] = assistant.id
     generation["progress"] = {"stage": "queued", "completed": 0, "total": len(generation.get("sections", {})),
                                "message": "Starting RFP generation…"}
     row.generation_json = rfp_generation_service.canonical_json(generation)

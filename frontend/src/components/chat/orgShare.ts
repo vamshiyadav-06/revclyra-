@@ -5,7 +5,7 @@ import { isStoredMessage } from './messageUtils';
 export type OrgShareState = 'hidden' | 'share' | 'shared';
 
 // Answers that are not real SAP answers are never offered for sharing.
-const NOT_SHAREABLE = new Set<Message['source_type']>(['error', 'interrupted', 'refusal', 'insufficient_evidence', 'security_policy']);
+const NOT_SHAREABLE = new Set<Message['source_type']>(['error', 'interrupted', 'refusal', 'insufficient_evidence', 'sprint_insufficient', 'security_policy']);
 
 /**
  * Organisation sharing rules (docs/ORGANISATION_PORTAL.md): organisation users only, stored assistant

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, apiCreateChat, apiGetChats, apiGetMe, apiStreamMessage, getStoredToken, setUnauthorizedHandler, streamSSE, type StreamCallbacks } from './api';
+import { ApiError, apiCreateChat, apiGetChats, apiGetMe, apiStartDocumentDiscovery, apiStreamMessage, getStoredToken, setUnauthorizedHandler, streamSSE, type StreamCallbacks } from './api';
 
 const sse = (...events: object[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
 const expiredSessionFetch = () => vi.fn()
@@ -46,6 +46,20 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe('starting the RFP questionnaire', () => {
+  it.each([
+    [404, /unavailable on this server.*enabled/i],
+    [503, /temporarily unavailable.*retry/i],
+  ])('explains a questionnaire startup failure with HTTP %i', async (status, message) => {
+    const fetcher = vi.fn(async (_url: string) => new Response('{}', { status }));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(apiStartDocumentDiscovery('chat-1', 'Create an SAP BRIM RFP for telecommunications.'))
+      .rejects.toMatchObject({ status, message: expect.stringMatching(message) });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher.mock.calls[0]?.[0]).toMatch(/\/api\/document-discovery$/);
+  });
 });
 
 describe('streamSSE', () => {

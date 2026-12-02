@@ -3,6 +3,8 @@ import { ChevronDown, ChevronLeft, ChevronRight, FileText, Minimize2, X } from '
 import {
   apiApproveDocumentDiscovery,
   apiCancelDocumentDiscovery,
+  apiGetInternalRfpVerification,
+  apiReviseDocumentDiscovery,
   apiSubmitDocumentDiscoveryAnswers,
   type DiscoveryQuestion,
   type DiscoverySession,
@@ -15,6 +17,7 @@ interface Props {
   onGenerate: (session: DiscoverySession) => void;
   onRegenerateSection: (session: DiscoverySession, sectionId: string) => void;
   preview?: boolean;
+  canAccessVerification?: boolean;
 }
 
 const answerText = (value: unknown): string => {
@@ -27,8 +30,16 @@ const answerText = (value: unknown): string => {
 
 const selected = (value: unknown, option: string): boolean => Array.isArray(value) && value.includes(option);
 const isOtherOption = (option: string): boolean => /^other\b/i.test(option.trim());
+const quantityUnits: Record<string, string> = {
+  daily_usage_events: 'events per day',
+  peak_event_throughput: 'events per second',
+  invoice_processing_volume: 'invoices per billing cycle',
+  annual_customer_growth: 'percent per year',
+};
+const quantityScales = ['units', 'thousand', 'million', 'billion'];
+const statusText = (status: unknown) => typeof status === 'string' ? status.replaceAll('_', ' ') : 'not executed';
 
-export const DocumentQuestionnaire: React.FC<Props> = ({ session, onChange, onGenerate, onRegenerateSection, preview = false }) => {
+export const DocumentQuestionnaire: React.FC<Props> = ({ session, onChange, onGenerate, onRegenerateSection, preview = false, canAccessVerification = false }) => {
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [otherDrafts, setOtherDrafts] = useState<Record<string, string>>({});
   const [active, setActive] = useState(0);
@@ -37,12 +48,14 @@ export const DocumentQuestionnaire: React.FC<Props> = ({ session, onChange, onGe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [summaryDraft, setSummaryDraft] = useState<Record<string, string>>({});
+  const [quantityDrafts, setQuantityDrafts] = useState<Record<string, { amount: string; unit: string; scale: string }>>({});
 
   // Only a new question batch resets progress. A retry or same-batch session refresh
   // must not send the user back to the first question.
   useEffect(() => {
     setAnswers({});
     setOtherDrafts({});
+    setQuantityDrafts({});
     setActive(0);
     setReview(false);
   }, [discoveryBatchIdentity(session.id, session.active_question_batch_id, session.version)]);
@@ -128,6 +141,31 @@ export const DocumentQuestionnaire: React.FC<Props> = ({ session, onChange, onGe
     finally { setBusy(false); }
   };
 
+  const revise = async () => {
+    setBusy(true);
+    setError('');
+    try { onChange(await apiReviseDocumentDiscovery(session)); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not start a new requirements revision'); }
+    finally { setBusy(false); }
+  };
+
+  const downloadVerification = async () => {
+    setError('');
+    try {
+      const report = await apiGetInternalRfpVerification(session.id);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'rfp-internal-verification.json';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not download verification');
+    }
+  };
+
   const saveSummary = async () => {
     const edits = Object.fromEntries(Object.entries(summaryDraft).filter(([key, value]) =>
       value.trim() !== answerText(session.requirements[key]?.value).trim()));
@@ -204,6 +242,25 @@ export const DocumentQuestionnaire: React.FC<Props> = ({ session, onChange, onGe
       return <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="text-xs text-[#456462]">Start date<input type="date" value={range.start ?? ''} onChange={(event) => setAnswer(key, { ...range, start: event.target.value })} className="mt-1 min-h-10 w-full rounded-lg border border-[#ADCAB8] bg-white px-3 text-sm text-[#133A3C]" /></label><label className="text-xs text-[#456462]">End date<input type="date" value={range.end ?? ''} onChange={(event) => setAnswer(key, { ...range, end: event.target.value })} className="mt-1 min-h-10 w-full rounded-lg border border-[#ADCAB8] bg-white px-3 text-sm text-[#133A3C]" /></label></div>;
     }
 
+    const unit = quantityUnits[key];
+    if (unit && ['number', 'short_text'].includes(item.input_type)) {
+      const quantity = quantityDrafts[key] ?? { amount: '', unit: '', scale: 'units' };
+      const updateQuantity = (update: Partial<typeof quantity>) => {
+        const next = { ...quantity, ...update };
+        setQuantityDrafts((current) => ({ ...current, [key]: next }));
+        setAnswer(key, next.amount && [next.amount, next.scale === 'units' ? '' : next.scale, next.unit].filter(Boolean).join(' '));
+      };
+      return <div className="mt-4 flex flex-wrap gap-2">
+        <input type="number" min={0} step="any" aria-label={item.title} value={quantity.amount} onChange={(event) => updateQuantity({ amount: event.target.value })} className="min-h-10 min-w-24 flex-1 rounded-lg border border-[#ADCAB8] bg-white px-3" />
+        <select aria-label="Scale" value={quantity.scale} onChange={(event) => updateQuantity({ scale: event.target.value })} className="min-h-10 rounded-lg border border-[#ADCAB8] bg-white px-2">
+          {(key === 'annual_customer_growth' ? ['units'] : quantityScales).map((scale) => <option key={scale}>{scale}</option>)}
+        </select>
+        <select aria-label="Unit" value={quantity.unit} onChange={(event) => updateQuantity({ unit: event.target.value })} className="min-h-10 rounded-lg border border-[#ADCAB8] bg-white px-2">
+          <option value="">Unit to confirm</option>
+          <option>{unit}</option>
+        </select>
+      </div>;
+    }
     const inputType = item.input_type === 'date' || item.input_type === 'number' ? item.input_type : 'text';
     const label = item.title || item.category || 'Your answer';
     if (item.input_type === 'long_text') return <textarea value={String(value ?? '')} onChange={(event) => setAnswer(key, event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); advance(); } }} rows={3} aria-label={label} placeholder={item.description || 'Type your answer…'} className="mt-4 min-h-20 w-full resize-y rounded-lg border border-[#ADCAB8] bg-white px-3 py-2.5 text-sm leading-5 text-[#133A3C] outline-none placeholder:text-[#718581] focus:border-[#133A3C] focus:ring-2 focus:ring-[#133A3C]/20" />;
@@ -244,21 +301,36 @@ export const DocumentQuestionnaire: React.FC<Props> = ({ session, onChange, onGe
           <p className="mb-0 mt-2 text-sm text-[#456462]">{session.generation_progress?.message || 'The approved requirements are saved. Retry generation when ready.'}</p>
           <button type="button" onClick={() => onGenerate(session)} disabled={busy} className="mt-4 min-h-10 rounded-lg bg-[#ED704F] px-4 text-sm font-semibold text-white hover:bg-[#d85e40] disabled:opacity-50">Retry generation</button>
         </div> : session.status === 'completed' ? <div>
-          <h3 className="m-0 text-base font-semibold">RFP generated</h3>
-          <p className="mb-0 mt-1 text-sm text-[#456462]">The document and traceability matrix are in the chat response. You can regenerate a single section below.</p>
+          <h3 className="m-0 text-base font-semibold">RFP draft ready for review</h3>
+          <p className="mb-0 mt-1 text-sm text-[#456462]">{session.generation_progress?.message || 'Open the draft in the chat response.'}</p>
+          {['failed', 'partial'].includes(session.quality_report?.export?.status) && <button type="button" onClick={() => onGenerate(session)} disabled={busy || preview}
+            className="mt-3 rounded-md border border-[#133A3C]/35 px-3 py-1.5 text-sm font-semibold hover:bg-[#ADCAB8]/20 disabled:opacity-50">Retry exports</button>}
           <ul className="mt-3 max-h-48 space-y-2 overflow-auto rounded-lg border border-[#ADCAB8] bg-white/70 p-3 text-sm">
             {session.generation_sections.map((section) => <li key={section.id} className="flex items-center gap-2">
               <span className="min-w-0 flex-1">{section.title}</span>
               <button type="button" disabled={busy || preview} onClick={() => onRegenerateSection(session, section.id)} className="shrink-0 rounded-md border border-[#133A3C]/35 px-2.5 py-1 text-xs font-medium hover:bg-[#ADCAB8]/20 disabled:opacity-50">Regenerate</button>
             </li>)}
           </ul>
-          <p className="mb-0 mt-3 text-xs text-[#456462]">Quality: {String(session.quality_report?.technical_evidence?.status || 'reviewed')}; requirement coverage: {String(session.quality_report?.requirement_coverage?.status || 'reviewed')}.</p>
+          <button type="button" onClick={revise} disabled={busy || preview}
+            className="mt-3 rounded-md border border-[#133A3C]/35 px-3 py-1.5 text-sm font-semibold hover:bg-[#ADCAB8]/20 disabled:opacity-50">Revise requirements</button>
+          {canAccessVerification && !preview && <button type="button" onClick={downloadVerification}
+            className="ml-2 mt-3 rounded-md border border-[#133A3C]/35 px-3 py-1.5 text-sm font-semibold hover:bg-[#ADCAB8]/20">Download internal verification</button>}
+          {error && <p role="alert" className="mt-3 text-sm text-[#9b402b]">{error}</p>}
+          <details className="mt-3 text-xs text-[#456462]">
+            <summary className="cursor-pointer font-semibold">Review checks and requirement traceability</summary>
+            <dl className="grid grid-cols-2 gap-1">
+              {Object.entries(session.quality_report ?? {}).filter(([, check]) => typeof check === 'object' && check?.status).map(([key, check]) => <React.Fragment key={key}><dt>{key.replaceAll('_', ' ')}</dt><dd>{statusText(check.status)}</dd></React.Fragment>)}
+            </dl>
+            <ul className="max-h-40 list-disc overflow-auto pl-4">
+              {session.traceability_matrix.map((row) => <li key={row.requirement_id} title={row.remaining_gap}>{row.requirement_id} · {row.document_section} · {statusText(row.coverage_status)}</li>)}
+            </ul>
+          </details>
         </div> : session.questions.length === 0 ? <div>
           <h3 className="m-0 text-base font-semibold">Review your requirements</h3>
           <p className="mb-0 mt-1 text-xs text-[#456462]">Edit any detail before approval. These values will be checked again.</p>
           <ul className="mt-3 max-h-56 space-y-2 overflow-auto rounded-lg border border-[#ADCAB8] bg-white/70 p-3 text-sm">
             {Object.entries(session.requirements).map(([key, item]) => <li key={key} className="grid gap-1 sm:grid-cols-[minmax(150px,0.8fr)_minmax(180px,1.2fr)] sm:items-center">
-              <label htmlFor={`req-${key}`} className="font-semibold">{key.replaceAll('_', ' ')} <span className="block text-xs font-normal text-[#718581]">{item.confirmation.replaceAll('_', ' ')}</span></label>
+              <label htmlFor={`req-${key}`} className="font-semibold">{key.replaceAll('_', ' ')} <span className="block text-xs font-normal text-[#718581]">{item.clarification_status === 'required' ? 'Clarification required' : statusText(item.confirmation)}</span>{item.validation_issue && <span className="block text-xs font-normal text-[#9b402b]">{item.validation_issue}</span>}</label>
               <input id={`req-${key}`} value={summaryDraft[key] ?? ''} onChange={(event) => setSummaryDraft((current) => ({ ...current, [key]: event.target.value }))} className="min-h-9 w-full rounded-md border border-[#ADCAB8] bg-white px-2.5 text-sm text-[#133A3C] outline-none focus:border-[#133A3C] focus:ring-2 focus:ring-[#133A3C]/20" />
             </li>)}
           </ul>
