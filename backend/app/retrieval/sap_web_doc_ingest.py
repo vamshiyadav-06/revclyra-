@@ -17,6 +17,7 @@ Complies with non-negotiable architectural requirements:
 import json
 import hashlib
 import logging
+from urllib.parse import urlsplit
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, Any, List, Set, Tuple, Optional
@@ -152,6 +153,8 @@ class SAPWebDocIngestService:
         Fetches web documentation page respecting access controls and HTTP policies.
         Returns: (html_text, status_code, error_message)
         """
+        if urlsplit(url).scheme.lower() != "https":
+            return None, None, "Only HTTPS destinations are allowed."
         try:
             _, headers, raw = safe_http("sap").get_bytes(
                 url,

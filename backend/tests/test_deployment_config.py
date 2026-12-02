@@ -88,6 +88,11 @@ def test_production_template_targets_the_compose_database_and_https_origin():
     assert values["LOGIN_UNLOCK_KEY_TTL_MINUTES"] == "15"
 
 
+def test_redis_has_no_host_port_published():
+    compose = yaml.safe_load(PROD_COMPOSE.read_text(encoding="utf-8"))
+    assert "ports" not in compose["services"]["redis"]
+
+
 def test_untouched_production_template_is_refused_at_startup():
     values = _values(PROD_TEMPLATE)
     errors = " ".join(security_settings_errors(_settings_from(values)))

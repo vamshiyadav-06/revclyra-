@@ -34,6 +34,12 @@ def test_private_loopback_link_local_and_metadata_are_blocked(monkeypatch, host)
         validate_url("https://help.sap.com/", allowed_domains=("help.sap.com",))
 
 
+def test_private_address_is_rejected_before_domain_allowlist(monkeypatch):
+    resolve_to(monkeypatch, {"internal.example.test": "10.0.0.1"})
+    with pytest.raises(UrlPolicyError, match="private or internal"):
+        validate_url("https://internal.example.test/", allowed_domains=("help.sap.com",))
+
+
 def test_all_dns_answers_must_be_public(monkeypatch):
     monkeypatch.setattr(
         "backend.app.security.url_policy.socket.getaddrinfo",

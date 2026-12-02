@@ -93,8 +93,6 @@ def validate_url(
     resolve: bool = True,
 ) -> ValidatedUrl:
     parsed, hostname, port = _canonical_parts(url)
-    if not hostname_allowed(hostname, allowed_domains):
-        raise UrlPolicyError("The destination domain is not approved.")
     # IP literals are never accepted, even if a future allowlist accidentally contains one.
     try:
         ipaddress.ip_address(hostname)
@@ -103,6 +101,8 @@ def validate_url(
     else:
         raise UrlPolicyError("IP-literal destinations are not allowed.")
     addresses = _resolve_public(hostname, port) if resolve else ()
+    if not hostname_allowed(hostname, allowed_domains):
+        raise UrlPolicyError("The destination domain is not approved.")
     canonical = urlunsplit(("https", hostname, parsed.path or "/", parsed.query, ""))
     return ValidatedUrl(canonical, "https", hostname, port, addresses)
 
