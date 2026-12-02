@@ -1,7 +1,6 @@
 """Tests for Phase 2 embedding batch configuration, CPU thread tuning, and cross-platform resource monitoring."""
 
 import numpy as np
-import pytest
 
 from backend.app.config import settings
 from backend.app.ingestion import executor, resources

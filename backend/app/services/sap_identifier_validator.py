@@ -28,8 +28,12 @@ from backend.app.services.sap_entity_service import sap_entity_service
 # Identifier extraction
 # ---------------------------------------------------------------------------
 
-# Uppercase transaction/table-shaped tokens: XK02, FD02, KNB1, BUT000, FKLOCK2, OX18, F110.
-_CODE_TOKEN = re.compile(r"(?<![A-Za-z0-9_/-])([A-Z]{1,6}[0-9]{1,3}[A-Z]?)(?![A-Za-z0-9_])")
+# Uppercase transaction/table-shaped tokens: XK02, FD02, KNB1, BUT000, FKLOCK2, OX18, F110, FP08MP.
+_CODE_TOKEN = re.compile(r"(?<![A-Za-z0-9_/-])([A-Z]{1,6}[0-9]{1,3}[A-Z0-9]{0,3})(?![A-Za-z0-9_])")
+# All-alpha SAP FI-CA / BRIM identifiers without digits or underscores: FKKBIXREP, DFKKKO, DFKKOP...
+_SAP_PREFIX_CODE = re.compile(r"(?<![A-Za-z0-9_/-])((?:DFKK|FKK)[A-Z0-9]{2,})(?![A-Za-z0-9_])")
+# Known all-alpha SAP T-codes in the approved entity catalogue (e.g. FPMA, SPRO, FPREL, FPCOPARA)
+_ALPHA_UPPER_TOKEN = re.compile(r"(?<![A-Za-z0-9_/-])([A-Z]{4,12})(?![A-Za-z0-9_])")
 # Underscore identifiers: CVP_XBLCK_B, FKKBIX_BIT_MON, BAPI_BUPA_CENTRAL_CHANGE.
 _UNDERSCORE_TOKEN = re.compile(r"(?<![A-Za-z0-9_/])([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?![A-Za-z0-9_])")
 # Namespace objects: /1FE/BIT_CREATE.
@@ -134,6 +138,13 @@ def extract_identifiers(text: str) -> List[Identifier]:
     for m in _CODE_TOKEN.finditer(text):
         if not _is_excluded_code(m.group(1)):
             add(m.group(1), m.start(1), m.end(1), "identifier")
+    for m in _SAP_PREFIX_CODE.finditer(text):
+        if not _is_excluded_code(m.group(1)):
+            add(m.group(1), m.start(1), m.end(1), "identifier")
+    for m in _ALPHA_UPPER_TOKEN.finditer(text):
+        tok = m.group(1)
+        if not _is_excluded_code(tok) and sap_entity_service.lookup_entity(tok) is not None:
+            add(tok, m.start(1), m.end(1), "identifier")
     for m in _TYPED_MENTION.finditer(text):
         kind, token = m.group(1).lower(), m.group(2)
         if token.lower() in _NOT_IDENTIFIER_WORDS:
@@ -212,6 +223,14 @@ OPERATION_FAMILIES: Dict[str, re.Pattern] = {
     "create": re.compile(r"\b(creat\w+|generat\w+|activat\w+)\b"),
     "display": re.compile(r"\b(display\w*|view\w*|see|show\w*|inspect\w*|identif\w+|listed|listing|monitor\w*|"
                           r"look\s+up|find|evaluat\w+)\b"),
+    "post": re.compile(r"\b(post(?:s|ed|ing)?|book(?:s|ed|ing)?)\b"),
+    "clear": re.compile(r"\b(clear(?:s|ed|ing)?|settl\w+)\b"),
+    "reverse": re.compile(r"\b(revers\w+|cancel\w*|storno\w*)\b"),
+    "submit_recall": re.compile(r"\b(submit\w*|recall\w*|collect\w*)\b"),
+    "reconcile": re.compile(r"\b(reconcil\w+|adjust\w*)\b"),
+    "extract": re.compile(r"\b(extract\w*|export\w*|archiv\w+)\b"),
+    "bill": re.compile(r"\b(bill(?:s|ed|ing)?)\b"),
+    "invoice": re.compile(r"\b(invoic(?:e|es|ed|ing))\b"),
 }
 _RELEASE_VERB = re.compile(r"\breleas\w+\b")
 _BLOCK_NOUN = re.compile(r"\b(block|blocks|lock|locks|restriction|restrictions)\b")
@@ -294,7 +313,11 @@ def content_terms(text: str, exclude: Iterable[str] = ()) -> List[str]:
 def _operation_family(text: str, anchor: Optional[int] = None) -> Optional[Tuple[str, re.Match]]:
     """Operation verb of the clause; with an anchor, the verb nearest the identifier wins
     (so "the simplification list states ... removed via XK02" resolves to "removed")."""
-    lowered = (text or "").lower()
+    lowered = re.sub(
+        r"convergent\s+(?:invoicing|charging|mediation)",
+        lambda m: " " * len(m.group(0)),
+        (text or "").lower(),
+    )
 
     def distance(m: re.Match) -> int:
         return m.start() if anchor is None else min(abs(m.start() - anchor), abs(m.end() - anchor))
@@ -425,7 +448,7 @@ _ABSENCE_IS_ABOUT_SOURCES = re.compile(
     re.IGNORECASE,
 )
 # Statuses that do not make the sentence unsupported on their own.
-NON_FAILING_STATUSES = {"verified", "qualified", "weakly_supported"}
+NON_FAILING_STATUSES = {"verified", "qualified"}
 
 
 @dataclass
@@ -495,6 +518,31 @@ class SAPIdentifierValidator:
             if object_type_check is not None:
                 checks.append(object_type_check)
             checks.append(self._check_identifier(clean, ident, id_values, passages, query=query, limitation=limitation))
+        if not limitation:
+            for sm in re.finditer(r"\bstatus\s+(\d+)\s+(?:is|means|represents|denotes)\s+([A-Za-z][A-Za-z\s/-]{2,30})", clean, re.IGNORECASE):
+                st_num, st_label = sm.group(1), sm.group(2).strip()
+                label_terms = [t for t in content_terms(st_label) if t not in {"convergent", "invoicing", "status"}]
+                if not label_terms:
+                    continue
+                ev_clauses = []
+                for p in passages:
+                    if is_gap(p):
+                        continue
+                    pt = passage_text(p)
+                    for em in re.finditer(rf"\bstatus\s+{re.escape(st_num)}\b[^,.;\n]*", pt, re.IGNORECASE):
+                        ev_clauses.append(em.group(0).lower())
+                if ev_clauses and not any(all(t in ec for t in label_terms) for ec in ev_clauses):
+                    checks.append(TechnicalCheck(
+                        claim=clean,
+                        identifier=f"STATUS_{st_num}",
+                        identifier_type="field",
+                        claim_type="field_meaning",
+                        status="meaning_not_evidenced",
+                        reason=f"Status {st_num} meaning '{st_label}' conflicts with retrieved status definitions.",
+                        evidence_ids=[],
+                        registry_known=False,
+                        critical=True,
+                    ))
         return checks
 
     @staticmethod
@@ -628,7 +676,15 @@ class SAPIdentifierValidator:
         windows = identifier_windows(lookup, passages)
         if ident.id_type == "table_field":
             table = identifier.split("-", 1)[0]
-            windows = [w for w in windows if re.search(rf"\b{re.escape(table)}\b", w.text, re.IGNORECASE)] or windows
+            paired_windows = [w for w in windows if re.search(rf"\b{re.escape(table)}\b", w.text, re.IGNORECASE)]
+            if windows and not paired_windows:
+                return TechnicalCheck(
+                    claim=sentence, identifier=identifier, identifier_type=ident.id_type, claim_type="field_meaning",
+                    status="meaning_not_evidenced",
+                    reason=f"Table-field relationship {table}-{lookup} is not established together in the retrieved evidence.",
+                    evidence_ids=[], registry_known=_registry_known(identifier), critical=True,
+                )
+            windows = paired_windows
         known = _registry_known(identifier)
         window_ids = sorted({w.evidence_id for w in windows})
 
@@ -657,8 +713,11 @@ class SAPIdentifierValidator:
         is_instruction = bool(_INSTRUCTION.search(sentence))
         contradiction = self._availability_conflict(sentence, windows, query)
 
-        # 2. Operation claims ("use XK02 to remove the block").
-        if op and (is_instruction or ident.id_type == "transaction"):
+        # 2. Operation claims ("use XK02 to remove the block", "FP03 manages collection items").
+        is_code_shaped = ident.id_type in ("transaction", "fiori_app") or (
+            ident.id_type == "identifier" and (bool(re.search(r"\d", identifier)) or known)
+        )
+        if op and (is_instruction or is_code_shaped):
             family, verb = op
             objects = _object_terms(sentence, verb, all_ids)
             supporting = self._operation_support(lookup, family, objects, windows)
@@ -699,12 +758,24 @@ class SAPIdentifierValidator:
                           f"Evidence states {identifier} is not available/obsolete in the applicable release.",
                           sorted({w.evidence_id for w in contradiction}))
 
-        # 3. Field/indicator meaning claims: scope must not exceed what the evidence states.
+        # 3. Field/indicator meaning claims: scope and literal values must not exceed what the evidence states.
         is_field = ident.id_type in ("field", "table_field") or ("_" in identifier and ident.id_type == "identifier")
         if is_field and _MEANING_VERB.search(sentence):
             if not windows:
                 return result("field_meaning", "meaning_not_evidenced",
                               f"No evidence describes {identifier}; a field's meaning cannot be inferred from its name.")
+            # Verify any quoted/explicit field status or code values asserted in the claim appear in evidence windows.
+            asserted_vals = re.findall(r"(?:['\"]([A-Z0-9]{1,4})['\"]|=\s*([A-Z0-9]{1,4})\b)", sentence)
+            flat_vals = [v for pair in asserted_vals for v in pair if v]
+            if flat_vals:
+                ev_joined = " ".join(w.text for w in windows)
+                missing_vals = [v for v in flat_vals if not re.search(rf"(?<![A-Za-z0-9]){re.escape(v)}(?![A-Za-z0-9])", ev_joined)]
+                if missing_vals:
+                    return result(
+                        "field_meaning",
+                        "meaning_not_evidenced",
+                        f"Asserted value(s) {', '.join(missing_vals)} for {identifier} are not present in the retrieved evidence.",
+                    )
             claim_general = {g.lower() for g in _GENERALIZATION.findall(sentence)}
             evidence_general = set()
             for w in windows:
@@ -724,26 +795,114 @@ class SAPIdentifierValidator:
 
         # 4. Plain mentions / descriptive claims.
         if not windows:
+            if not known and _MEANING_VERB.search(sentence):
+                return result(
+                    "field_meaning",
+                    "meaning_not_evidenced",
+                    f"{identifier} is not present in the retrieved evidence and is not a verified SAP entity; "
+                    "its functional definition or role cannot be asserted.",
+                    [],
+                )
             reason = f"{identifier} is not present in the retrieved evidence; the statement is unverified (not invalid)."
             if known:
                 reason += " The identifier is a known SAP object, but its role in this statement is not evidenced."
             return result("mention", "unverified_procedure" if is_instruction else "unverified", reason, [])
-        overlap = self._overlap(sentence, windows, exclude=[identifier, lookup])
+        claim_clause = self._isolate_identifier_row(sentence, identifier)
+        overlap = self._overlap(claim_clause, windows, exclude=[identifier, lookup], isolate_for=lookup)
+        is_structured_mapping = bool(
+            re.match(
+                rf"^\s*[•*\-|]*\s*{re.escape(identifier)}\s*"
+                rf"(?:[:—–\-|]|(?:is|executes?|performs?|runs?|handles?|stores?|contains?|displays?|monitors?|reverses?|resets?|posts?|changes?)\b)",
+                claim_clause,
+                re.IGNORECASE,
+            )
+        )
+        if is_structured_mapping and known:
+            entity = sap_entity_service.lookup_entity(identifier) or {}
+            desc_clean = re.sub(r"convergent\s+(?:invoicing|charging|mediation)", " ", str(entity.get("description") or "").lower())
+            role_ignore = {"execute", "run", "sap", "brim", "fi", "ca", "individual", "mass", "dialog", "mode", "document", "data", "process"}
+            role_terms = [t for t in content_terms(desc_clean, exclude=[identifier, lookup]) if t not in role_ignore]
+            sent_terms = set(content_terms(claim_clause, exclude=[identifier, lookup]))
+            if role_terms and not any(rt in sent_terms or rt[:5] in " ".join(sent_terms) for rt in role_terms):
+                return result(
+                    "field_meaning",
+                    "meaning_not_evidenced",
+                    f"Claimed functional mapping for {identifier} omits its documented core role ({', '.join(role_terms[:3])}).",
+                )
         if overlap >= 0.30:
             return result("mention", "verified", f"Evidence around {identifier} supports the statement (overlap {overlap:.2f}).")
+        if is_structured_mapping:
+            return result(
+                "field_meaning",
+                "meaning_not_evidenced",
+                f"Evidence around {identifier} does not support the claimed functional mapping (overlap {overlap:.2f}).",
+            )
         return result("mention", "weakly_supported",
                       f"{identifier} appears in the evidence, but the statement is only weakly supported (overlap {overlap:.2f}).")
 
     @staticmethod
-    def _overlap(sentence: str, windows: Sequence[EvidenceWindow], exclude: Sequence[str]) -> float:
+    def _overlap(
+        sentence: str,
+        windows: Sequence[EvidenceWindow],
+        exclude: Sequence[str],
+        isolate_for: Optional[str] = None,
+    ) -> float:
         terms = content_terms(sentence, exclude=exclude)
         if not terms:
             return 1.0
         best = 0.0
         for w in windows:
-            window_terms = set(content_terms(w.text))
+            w_text = (
+                SAPIdentifierValidator._isolate_identifier_row(_clause_around(w.text, isolate_for, span=220), isolate_for)
+                if isolate_for else w.text
+            )
+            window_terms = set(content_terms(w_text))
             best = max(best, sum(1 for t in terms if t in window_terms) / len(terms))
         return best
+
+    @staticmethod
+    def _isolate_identifier_row(raw_clause: str, identifier: str) -> str:
+        """Bound a passage clause to the row/segment of `identifier`, preventing adjacent-row bleed."""
+        target_up = identifier.upper()
+        target_rx = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(target_up)}(?![A-Za-z0-9_])", re.IGNORECASE)
+        id_types = ("transaction", "table", "identifier", "report", "bapi", "function_module")
+
+        def _other_ids(text: str) -> List[Identifier]:
+            return [o for o in extract_identifiers(text) if o.value != target_up and o.id_type in id_types]
+
+        clause = raw_clause
+        if "\n" in clause:
+            lines = clause.splitlines()
+            target_idx = next((i for i, ln in enumerate(lines) if target_rx.search(ln)), None)
+            if target_idx is not None:
+                start_ln = 0
+                for i in range(target_idx - 1, -1, -1):
+                    if _other_ids(lines[i]):
+                        start_ln = target_idx
+                        break
+                end_ln = len(lines)
+                for i in range(target_idx + 1, len(lines)):
+                    if _other_ids(lines[i]):
+                        end_ln = i
+                        break
+                clause = "\n".join(lines[start_ln:end_ln])
+
+        m = target_rx.search(clause)
+        if not m:
+            return clause
+        others = _other_ids(clause)
+        start = 0
+        end = len(clause)
+        conj = re.compile(r"^\s*(?:,|/|or|and|vs\.?)\s*$", re.IGNORECASE)
+        for o in others:
+            if o.end <= m.start():
+                if not conj.match(clause[o.end:m.start()]):
+                    start = max(start, m.start())
+            elif o.start >= m.end():
+                if not conj.match(clause[m.end():o.start]):
+                    end = min(end, o.start)
+                    break
+        return clause[start:end]
 
     @staticmethod
     def _operation_support(identifier: str, family: str, objects: Sequence[str],
@@ -751,7 +910,13 @@ class SAPIdentifierValidator:
         supported = []
         rx = OPERATION_FAMILIES[family]
         for w in windows:
-            clause = _clause_around(w.text, identifier, span=220).lower()
+            clause = SAPIdentifierValidator._isolate_identifier_row(
+                _clause_around(w.text, identifier, span=220), identifier
+            ).lower()
+            # Strip negated contrast clauses so "(not billing document reversal)" cannot validate a billing claim.
+            clause = re.sub(r"convergent\s+(?:invoicing|charging|mediation)", " ", clause)
+            clause = re.sub(r"\(\s*(?:not|no|rather\s+than|instead\s+of)\b[^)]*\)", " ", clause)
+            clause = re.sub(r"(?:,|;|\bbut)\s+(?:not|never|rather\s+than|instead\s+of)\b[^.]*", " ", clause)
             verb_present = bool(rx.search(clause)) or (
                 family == "unblock" and bool(_RELEASE_VERB.search(clause)) and bool(_BLOCK_NOUN.search(clause))
             )
@@ -798,6 +963,19 @@ class SAPIdentifierValidator:
                     "unavailable_in": sorted({w.evidence_id for w in negative}),
                     "documented_use_in": sorted({w.evidence_id for w in positive}),
                     "cross_source": len({w.source_type for w in negative + positive}) > 1,
+                })
+            # Detect release-dependent or cross-source conflicting definitions for the same identifier.
+            releases_seen = {
+                str(p.get("sap_release")).strip()
+                for p in passages
+                if not is_gap(p) and p.get("sap_release") and re.search(rf"(?<![A-Za-z0-9_]){re.escape(identifier)}(?![A-Za-z0-9_])", passage_text(p), re.IGNORECASE)
+            }
+            if len(releases_seen) > 1:
+                conflicts.append({
+                    "identifier": identifier,
+                    "kind": "release_variance",
+                    "releases": sorted(releases_seen),
+                    "cross_source": True,
                 })
         return conflicts
 

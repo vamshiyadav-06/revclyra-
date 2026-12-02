@@ -46,6 +46,10 @@ class StageTrace:
     def note(self, **fields: Any) -> None:
         self._notes.update(fields)
 
+    def record_ms(self, name: str, elapsed_ms: float) -> None:
+        """Add an externally measured stage duration in milliseconds."""
+        self._stages_ms[name] = self._stages_ms.get(name, 0.0) + max(0.0, float(elapsed_ms))
+
     def optional_budget_left(self) -> bool:
         return self._optional_ms < self._optional_budget_ms
 
@@ -64,6 +68,7 @@ class StageTrace:
             "trace_id": self.trace_id,
             "stages_ms": {name: round(ms, 2) for name, ms in self._stages_ms.items()},
             "optional_ms": round(self._optional_ms, 2),
+            "total_ms": round(sum(self._stages_ms.values()), 2),
             "notes": dict(self._notes),
         }
 

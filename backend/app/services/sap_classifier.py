@@ -178,8 +178,22 @@ class SAPClassifier:
         # every way a question can be about BRIM counts.
         has_brim_subject = bool(brim_scope.strong_brim_terms_in(text)) or cls._contains_term(text, "dunning")
 
+        # Verified SAP technical identifiers from the curated SAP entity catalogue (e.g. FKKBIX_S, FKKINV_REV_S, FPL9, FPE1, FPE3).
+        # Unknown SAP-looking strings (e.g. CITM01, BITM01, FKKBIXREP) are NOT automatically accepted.
+        has_verified_sap_entity = False
+        try:
+            from backend.app.services.sap_entity_service import sap_entity_service
+            from backend.app.services.sap_technical_patterns import extract_query_sap_identifiers
+            has_verified_sap_entity = any(
+                sap_entity_service.is_known_sap_identifier(tid)
+                for tid in extract_query_sap_identifiers(query)
+            )
+        except Exception:
+            has_verified_sap_entity = False
+
         is_sap_query = (
             has_brim_subject
+            or has_verified_sap_entity
             or has_sap_direct
             or has_sap_keyword
             or has_sap_module

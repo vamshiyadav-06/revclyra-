@@ -1,6 +1,5 @@
 """Phase 3A Final Validation: PDF reader lifecycle, 3-PDF metadata equivalence, 10 incremental cases, and DB integrity."""
 
-import json
 import threading
 import uuid
 from pathlib import Path
@@ -21,7 +20,7 @@ from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.services import document_extractor as de
 from backend.app.services import knowledge_classification_worker as kcw
 from backend.app.services.document_processing_service import DocumentProcessingService
-from backend.app.services.document_service import DocumentService, bind_document_metadata_cache, document_service
+from backend.app.services.document_service import bind_document_metadata_cache, document_service
 from backend.app.services.embedding_service import embedding_service
 from backend.app.services.sap_release import release_for_document
 
@@ -213,7 +212,6 @@ def test_task3_and_task5_incremental_10_cases_and_db_integrity(tmp_path, monkeyp
 
             # Case 3 & Task 5: Failed replacement must NOT delete valid live chunks
             _make_pdf(pdf_path, pages=5, prefix="FKKMA")
-            orig_extract = de.extract_pdf_pages
             monkeypatch.setattr(embedding_service, "embed_batch", lambda texts: (_ for _ in ()).throw(RuntimeError("embed fail")))
             with pytest.raises(RuntimeError, match="embed fail"):
                 run_ingestion(db)

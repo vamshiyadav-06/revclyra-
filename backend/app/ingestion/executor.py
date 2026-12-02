@@ -30,7 +30,7 @@ from backend.app.ingestion import task_queue as q
 from backend.app.ingestion.embedding_cache import build_embed_cache_context, embedding_cache
 from backend.app.ingestion.paths import document_file_path
 from backend.app.ingestion.perf import (
-    IngestionPerfTracker, bind_tracker, get_active_tracker, is_perf_enabled, make_doc_ref, measure_active,
+    IngestionPerfTracker, bind_tracker, get_active_tracker, is_perf_enabled, measure_active,
 )
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.chunk_embedding import ChunkEmbedding  # noqa: F401  (table must be mapped)

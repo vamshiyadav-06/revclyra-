@@ -1,6 +1,10 @@
 import bisect
 import heapq
-from backend.app.services.sap_technical_patterns import TECH_ID_PATTERN
+from collections import Counter, defaultdict
+from backend.app.services.sap_technical_patterns import (
+    detect_sap_modules,
+    extract_sap_identifiers,
+)
 import re
 import math
 import logging
@@ -8,7 +12,6 @@ import threading
 import time
 import numpy as np
 from typing import List, Dict, Any, FrozenSet, Optional, Set, Tuple
-from collections import defaultdict
 from contextlib import contextmanager
 from contextvars import ContextVar
 from sqlalchemy import func
@@ -21,7 +24,7 @@ from backend.app.models.document import Document
 from backend.app.services.embedding_profiles import get_profile
 from backend.app.security.access import document_visible
 from backend.app.services.embedding_service import embedding_service
-from backend.app.services.query_terms import BASE_STOP_WORDS, query_tokens
+from backend.app.services.query_terms import BASE_STOP_WORDS, contains_exact_word, query_tokens
 
 logger = logging.getLogger(__name__)
 _LEXICAL_FALLBACK = ContextVar("lexical_fallback_on_embedding_error", default=False)
@@ -103,17 +106,17 @@ class RetrievalService:
         return re.sub(r"[ \t]+", " ", query).strip()
 
     @staticmethod
+    def _canonical_cache_query(processed_query: str) -> str:
+        """Canonical cache key for semantically equivalent repeated queries (whitespace + trailing punctuation)."""
+        return re.sub(r"\s+", " ", (processed_query or "")).strip().rstrip("?!.,;:")
+
+    @staticmethod
     def extract_query_tokens(query: str) -> List[str]:
         return query_tokens(query, STOP_WORDS)
 
     @staticmethod
     def extract_technical_identifiers(text: str) -> List[str]:
-        found = set()
-        for m in TECH_ID_PATTERN.finditer(text):
-            tok = m.group(0).lower()
-            if tok not in STOP_WORDS:
-                found.add(tok)
-        return list(found)
+        return [tok for tok in extract_sap_identifiers(text) if tok not in STOP_WORDS]
 
     def __init__(self):
         self._cache_chunks: Optional[List[Dict[str, Any]]] = None
@@ -126,7 +129,9 @@ class RetrievalService:
         self._cache_idf: Optional[Dict[str, float]] = None
         self._cache_count: int = -1
         self._cache_checked_at: float = 0.0
-        self._query_result_cache: Dict[Tuple[Any, ...], List[Dict[str, Any]]] = {}
+        self._query_result_cache: Dict[Tuple[Any, ...], Tuple[int, List[Dict[str, Any]]]] = {}
+        self._query_embedding_cache: Dict[Tuple[str, str], np.ndarray] = {}
+        self._metrics_local = threading.local()
         # Separate matrices/query caches per candidate profile; the 384d core vector stays intact.
         self._profile_caches: Dict[str, Tuple[Any, ...]] = {}
         self._cache_lock = threading.Lock()
@@ -161,6 +166,7 @@ class RetrievalService:
             self._index_version += 1
             self._cache_checked_at = 0.0
             self._query_result_cache.clear()
+            self._query_embedding_cache.clear()
             self._profile_caches.clear()
         if settings.RETRIEVAL_CACHE_WARMUP:
             self.schedule_warm_up(delay=rewarm_delay)
@@ -332,6 +338,12 @@ class RetrievalService:
             for tid in tech_ids:
                 tech_to_indices[tid].append(idx)
 
+            doc_mods_list = detect_sap_modules(f"{c.document_name or ''} {c.section or ''}")
+            content_mods_list = detect_sap_modules(chunk_text)
+            doc_mods = frozenset(doc_mods_list)
+            all_mods = doc_mods | frozenset(content_mods_list)
+            primary_mod = (doc_mods_list[0] if doc_mods_list else (content_mods_list[0] if content_mods_list else "General"))
+
             chunks_meta.append({
                 "chunk_id": c.id,
                 "document_id": c.document_id,
@@ -341,7 +353,11 @@ class RetrievalService:
                 "chunk_text": chunk_text,
                 # Lowercased once here; BM25 and coverage scoring read it for every query term.
                 "text_lower": text_lower,
+                "token_counts": Counter(tokens),
                 "tech_ids": tech_ids,
+                "doc_modules": doc_mods,
+                "modules": all_mods,
+                "module": primary_mod,
                 "allowed_groups": doc_groups.get(c.document_id, frozenset()),
                 "provenance_tier": doc_tiers.get(c.document_id, "self_authored"),
                 "sap_release": doc_releases.get(c.document_id),
@@ -385,11 +401,13 @@ class RetrievalService:
 
     def _get_profile_cache(self, db: Session, profile_key: str, force: bool = False):
         """Return the baseline lexical metadata with a profile-specific dense matrix."""
-        with self._cache_lock:
-            version = self._index_version
         base = self._get_cache(db)
         now = time.monotonic()
         with self._cache_lock:
+            # Capture the version after _get_cache(): the first call may build and install
+            # the baseline index, which increments _index_version.
+            index_version = self._index_version
+            base_is_current = self._cache_chunks is base[0]
             cached = self._profile_caches.get(profile_key)
             if not force and cached is not None and now - cached[-1] < CACHE_VALIDATION_INTERVAL_SECONDS:
                 return cached[:-1]
@@ -409,11 +427,11 @@ class RetrievalService:
             item["embedding_compatible"] = False
         matrix = np.zeros((len(meta), dim), dtype=np.float32)
         compatible_count = 0
-        for chunk_id, raw_vector, dimensions, model_name, revision, version, preprocessing in profile_rows:
+        for chunk_id, raw_vector, dimensions, model_name, revision, embedding_version, preprocessing in profile_rows:
             idx = index_by_chunk.get(chunk_id)
             if idx is None or dimensions != dim or len(raw_vector) != dim:
                 continue
-            if (model_name != profile.model or revision != profile.revision or version != profile.version
+            if (model_name != profile.model or revision != profile.revision or embedding_version != profile.version
                     or preprocessing != profile.preprocessing):
                 continue
             vector = np.asarray(raw_vector, dtype=np.float32)
@@ -435,9 +453,66 @@ class RetrievalService:
             *base[2:], now,
         )
         with self._cache_lock:
-            if self._index_version == version:  # not built from an index replaced or invalidated meanwhile
+            if (
+                base_is_current
+                and self._index_version == index_version
+                and self._cache_chunks is base[0]
+            ):  # do not install a profile matrix built from an index replaced meanwhile
                 self._profile_caches[profile_key] = profile_cache
+                stale_keys = [
+                    key for key in self._query_result_cache
+                    if len(key) > 4 and key[4] == profile_key
+                ]
+                for key in stale_keys:
+                    self._query_result_cache.pop(key, None)
         return profile_cache[:-1]
+
+    def get_last_metrics(self) -> Dict[str, Any]:
+        """Return stage-wise timing and cache-hit metrics for the most recent search on this thread."""
+        return dict(getattr(self._metrics_local, "last", None) or {})
+
+    def _set_last_metrics(self, metrics: Dict[str, Any]) -> None:
+        self._metrics_local.last = metrics
+
+    @staticmethod
+    def _normalize_vector(raw_vec: Any) -> np.ndarray:
+        vec = np.array(raw_vec, dtype=np.float32)
+        norm = float(np.linalg.norm(vec))
+        return (vec / norm) if norm > 0 else vec
+
+    def _get_query_vectors(self, profile_key: str, processed_queries: List[str]) -> Tuple[List[np.ndarray], int]:
+        """Return normalized query vectors, reusing _query_embedding_cache and batching misses."""
+        vectors: Dict[str, np.ndarray] = {}
+        misses: List[str] = []
+        with self._cache_lock:
+            for q in processed_queries:
+                if q in vectors:
+                    continue
+                cached = self._query_embedding_cache.get((profile_key, q))
+                if cached is not None:
+                    vectors[q] = cached
+                elif q not in misses:
+                    misses.append(q)
+
+        hits = len(processed_queries) - len(misses)
+        if misses:
+            if profile_key == "minilm":
+                if len(misses) == 1:
+                    raw_list = [embedding_service.embed_text(misses[0])]
+                else:
+                    raw_list = embedding_service.embed_batch(misses)
+            else:
+                raw_list = embedding_service.embed_profile_batch(profile_key, misses, query=True)
+
+            with self._cache_lock:
+                for q, raw in zip(misses, raw_list):
+                    vec = self._normalize_vector(raw)
+                    if len(self._query_embedding_cache) >= 512:
+                        self._query_embedding_cache.pop(next(iter(self._query_embedding_cache)))
+                    self._query_embedding_cache[(profile_key, q)] = vec
+                    vectors[q] = vec
+
+        return [vectors[q] for q in processed_queries], hits
 
     def hybrid_search(
         self,
@@ -459,37 +534,55 @@ class RetrievalService:
         allowed_groups: None = every document (admins); otherwise only chunks of documents sharing a
         group. Applied in every channel before ranking, so restricted chunks can never be returned.
         """
+        t_start = time.perf_counter()
         k = top_k or settings.TOP_K
         processed_query = self.preprocess_query(query)
         groups_key = None if allowed_groups is None else tuple(sorted(allowed_groups))
+        profile_key = settings.RAG_DENSE_EMBEDDING_PROFILE
 
+        cache_q = self._canonical_cache_query(processed_query)
         cache_key = (
-            processed_query, k, document_filter, groups_key,
-            settings.INCLUDE_SELF_AUTHORED_DOCS, settings.RAG_DENSE_EMBEDDING_PROFILE,
+            cache_q, document_filter, groups_key,
+            settings.INCLUDE_SELF_AUTHORED_DOCS, profile_key,
+            getattr(settings, "EXCLUDE_OFF_DOMAIN_DOCS", False),
         )
         with self._cache_lock:
-            if cache_key in self._query_result_cache:
-                return list(self._query_result_cache[cache_key])
-            index_version = self._index_version
+            cached_entry = self._query_result_cache.get(cache_key)
+            if cached_entry is not None:
+                stored_k, cached_results = cached_entry
+                if stored_k >= k or len(cached_results) < stored_k:
+                    out = [dict(item) for item in cached_results[:k]]
+                    self._set_last_metrics({
+                        "cache_hit": True,
+                        "embedding_cache_hit": True,
+                        "embed_ms": 0.0,
+                        "cache_load_ms": 0.0,
+                        "dense_ms": 0.0,
+                        "bm25_ms": 0.0,
+                        "tech_id_ms": 0.0,
+                        "rrf_dedup_ms": 0.0,
+                        "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
+                        "result_count": len(out),
+                    })
+                    return out
+            generation = self._cache_generation
 
-        query_tokens = self.extract_query_tokens(processed_query)
-        query_tech_ids = self.query_identifier_tokens(processed_query)
-
-        profile_key = settings.RAG_DENSE_EMBEDDING_PROFILE
-        query_vector = None
+        t_embed = time.perf_counter()
+        emb_hits = 0
         try:
-            values = (embedding_service.embed_text(processed_query) if profile_key == "minilm"
-                      else embedding_service.embed_profile_batch(profile_key, [processed_query], query=True)[0])
-            query_vector = np.array(values, dtype=np.float32)
-            norm = float(np.linalg.norm(query_vector))
-            if norm > 0:
-                query_vector /= norm
+            vectors, emb_hits = self._get_query_vectors(profile_key, [processed_query])
+            query_vector = vectors[0]
         except Exception as exc:
             if not _LEXICAL_FALLBACK.get():
                 raise
             query_vector = None
-            logger.info("Using lexical retrieval after query-embedding failure (%s).", type(exc).__name__)
+            logger.info(
+                "Using lexical retrieval after query-embedding failure (%s).",
+                type(exc).__name__,
+            )
+        embed_ms = (time.perf_counter() - t_embed) * 1000.0
 
+        t_cache = time.perf_counter()
         (
             cached_meta,
             cached_matrix,
@@ -502,13 +595,27 @@ class RetrievalService:
             self._get_cache(db) if profile_key == "minilm" or query_vector is None else self._get_profile_cache(db, profile_key)
         )
         sorted_tokens = self._cache_sorted_tokens
+        cache_load_ms = (time.perf_counter() - t_cache) * 1000.0
+        with self._cache_lock:
+            # _get_cache() can install the first index and increment _index_version.
+            # Capture the installed version only after the metadata/matrix are loaded.
+            index_version = self._index_version
 
         if not cached_meta or cached_matrix.shape[0] == 0:
+            self._set_last_metrics({
+                "cache_hit": False,
+                "embedding_cache_hit": emb_hits > 0,
+                "embed_ms": round(embed_ms, 3),
+                "cache_load_ms": round(cache_load_ms, 3),
+                "dense_ms": 0.0,
+                "bm25_ms": 0.0,
+                "tech_id_ms": 0.0,
+                "rrf_dedup_ms": 0.0,
+                "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
+                "result_count": 0,
+            })
             return []
 
-        CANDIDATES_PER_CHANNEL = max(60, k * 4)
-
-        # Eligibility (access groups, optional document filter) is decided before any ranking.
         eligible = np.fromiter(
             (
                 document_visible(meta["allowed_groups"], allowed_groups)
@@ -520,21 +627,256 @@ class RetrievalService:
             count=len(cached_meta),
         )
         if not eligible.any():
+            self._set_last_metrics({
+                "cache_hit": False,
+                "embedding_cache_hit": emb_hits > 0,
+                "embed_ms": round(embed_ms, 3),
+                "cache_load_ms": round(cache_load_ms, 3),
+                "dense_ms": 0.0,
+                "bm25_ms": 0.0,
+                "tech_id_ms": 0.0,
+                "rrf_dedup_ms": 0.0,
+                "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
+                "result_count": 0,
+            })
             return []
 
-        # CHANNEL 1: INDEPENDENT DENSE VECTOR RETRIEVAL
-        normalized_sims = np.zeros(len(cached_meta), dtype=np.float32)
-        vec_rank_map: Dict[int, int] = {}
         if query_vector is not None:
-            # Capping at zero preserves the meaning of an unrelated cosine score.
-            normalized_sims = np.clip(cached_matrix @ query_vector, 0.0, 1.0)
             dense_eligible = eligible & np.fromiter(
-                (meta["embedding_compatible"] for meta in cached_meta), dtype=bool, count=len(cached_meta)
+                (meta["embedding_compatible"] for meta in cached_meta),
+                dtype=bool,
+                count=len(cached_meta),
             )
-            top_vec_indices = self._top_score_indices(normalized_sims, dense_eligible, CANDIDATES_PER_CHANNEL)
-            vec_rank_map = {idx: rank for rank, idx in enumerate(top_vec_indices, start=1)}
+            t_dense = time.perf_counter()
+            sims = cached_matrix @ query_vector
+            dense_ms = (time.perf_counter() - t_dense) * 1000.0
+        else:
+            # Lexical-only fallback: BM25 and exact-identifier channels remain active.
+            dense_eligible = np.zeros(len(cached_meta), dtype=bool)
+            sims = np.zeros(len(cached_meta), dtype=np.float32)
+            dense_ms = 0.0
+
+        results, stage_ms = self._rank_and_fuse_single(
+            processed_query=processed_query,
+            k=k,
+            sims=sims,
+            eligible=eligible,
+            dense_eligible=dense_eligible,
+            cached_meta=cached_meta,
+            token_index=token_index,
+            tech_index=tech_index,
+            sorted_tokens=sorted_tokens,
+            doc_lengths=doc_lengths,
+            avg_doc_len=avg_doc_len,
+            idf_dict=idf_dict,
+        )
+
+        if query_vector is not None:
+            with self._cache_lock:
+                if profile_key != "minilm":
+                    active_profile_cache = self._profile_caches.get(profile_key)
+                    cache_is_current = (
+                        active_profile_cache is not None
+                        and active_profile_cache[0] is cached_meta
+                    )
+                else:
+                    cache_is_current = self._cache_chunks is cached_meta
+                if (
+                    self._cache_generation == generation
+                    and self._index_version == index_version
+                    and cache_is_current
+                ):
+                    if len(self._query_result_cache) >= 512:
+                        self._query_result_cache.pop(next(iter(self._query_result_cache)))
+                    self._query_result_cache[cache_key] = (k, results)
+
+        self._set_last_metrics({
+            "cache_hit": False,
+            "embedding_cache_hit": emb_hits > 0,
+            "embed_ms": round(embed_ms, 3),
+            "cache_load_ms": round(cache_load_ms, 3),
+            "dense_ms": round(dense_ms + stage_ms["dense_select_ms"], 3),
+            "bm25_ms": round(stage_ms["bm25_ms"], 3),
+            "tech_id_ms": round(stage_ms["tech_id_ms"], 3),
+            "rrf_dedup_ms": round(stage_ms["rrf_dedup_ms"], 3),
+            "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
+            "result_count": len(results),
+        })
+        return [dict(item) for item in results]
+
+    def batch_hybrid_search(
+        self,
+        db: Session,
+        queries: List[str],
+        top_k: Optional[int] = None,
+        document_filter: Optional[str] = None,
+        allowed_groups: Optional[FrozenSet[str]] = None,
+    ) -> List[List[Dict[str, Any]]]:
+        """Execute multiple sequential/aspect queries with shared cache reuse, batched embedding, and batched GEMM."""
+        if not queries:
+            return []
+        t_start = time.perf_counter()
+        k = top_k or settings.TOP_K
+        groups_key = None if allowed_groups is None else tuple(sorted(allowed_groups))
+        profile_key = settings.RAG_DENSE_EMBEDDING_PROFILE
+        processed = [self.preprocess_query(q) for q in queries]
+
+        outputs: List[Optional[List[Dict[str, Any]]]] = [None] * len(queries)
+        miss_positions: Dict[str, List[int]] = defaultdict(list)
+
+        exclude_off_domain = getattr(settings, "EXCLUDE_OFF_DOMAIN_DOCS", False)
+        with self._cache_lock:
+            generation = self._cache_generation
+            for idx, pq in enumerate(processed):
+                canon_q = self._canonical_cache_query(pq)
+                ckey = (canon_q, document_filter, groups_key, settings.INCLUDE_SELF_AUTHORED_DOCS, profile_key, exclude_off_domain)
+                cached_entry = self._query_result_cache.get(ckey)
+                if cached_entry is not None:
+                    stored_k, cached_results = cached_entry
+                    if stored_k >= k or len(cached_results) < stored_k:
+                        outputs[idx] = [dict(item) for item in cached_results[:k]]
+                        continue
+                miss_positions[pq].append(idx)
+
+        if not miss_positions:
+            self._set_last_metrics({
+                "batch_size": len(queries),
+                "cache_hits": len(queries),
+                "cache_hit": True,
+                "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
+            })
+            return [out or [] for out in outputs]
+
+        unique_misses = list(miss_positions.keys())
+        t_embed = time.perf_counter()
+        vectors, emb_hits = self._get_query_vectors(profile_key, unique_misses)
+        embed_ms = (time.perf_counter() - t_embed) * 1000.0
+
+        t_cache = time.perf_counter()
+        (
+            cached_meta,
+            cached_matrix,
+            token_index,
+            tech_index,
+            doc_lengths,
+            avg_doc_len,
+            idf_dict
+        ) = (
+            self._get_cache(db) if profile_key == "minilm" else self._get_profile_cache(db, profile_key)
+        )
+        sorted_tokens = self._cache_sorted_tokens
+        cache_load_ms = (time.perf_counter() - t_cache) * 1000.0
+        with self._cache_lock:
+            # As in hybrid_search(), index construction may advance the version.
+            index_version = self._index_version
+
+        if not cached_meta or cached_matrix.shape[0] == 0:
+            return [out or [] for out in outputs]
+
+        eligible = np.fromiter(
+            (
+                document_visible(meta["allowed_groups"], allowed_groups)
+                and (settings.INCLUDE_SELF_AUTHORED_DOCS or meta["provenance_tier"] != "self_authored")
+                and (not document_filter or meta["document_name"] == document_filter)
+                for meta in cached_meta
+            ),
+            dtype=bool,
+            count=len(cached_meta),
+        )
+        if not eligible.any():
+            return [out or [] for out in outputs]
+
+        dense_eligible = eligible & np.fromiter(
+            (meta["embedding_compatible"] for meta in cached_meta), dtype=bool, count=len(cached_meta)
+        )
+
+        t_dense = time.perf_counter()
+        q_matrix = np.vstack(vectors)
+        sims_matrix = cached_matrix @ q_matrix.T
+        dense_ms = (time.perf_counter() - t_dense) * 1000.0
+
+        for col_idx, pq in enumerate(unique_misses):
+            results, _stage_ms = self._rank_and_fuse_single(
+                processed_query=pq,
+                k=k,
+                sims=sims_matrix[:, col_idx],
+                eligible=eligible,
+                dense_eligible=dense_eligible,
+                cached_meta=cached_meta,
+                token_index=token_index,
+                tech_index=tech_index,
+                sorted_tokens=sorted_tokens,
+                doc_lengths=doc_lengths,
+                avg_doc_len=avg_doc_len,
+                idf_dict=idf_dict,
+            )
+            canon_q = self._canonical_cache_query(pq)
+            ckey = (canon_q, document_filter, groups_key, settings.INCLUDE_SELF_AUTHORED_DOCS, profile_key, exclude_off_domain)
+            with self._cache_lock:
+                if profile_key != "minilm":
+                    active_profile_cache = self._profile_caches.get(profile_key)
+                    cache_is_current = (
+                        active_profile_cache is not None
+                        and active_profile_cache[0] is cached_meta
+                    )
+                else:
+                    cache_is_current = self._cache_chunks is cached_meta
+                if (
+                    self._cache_generation == generation
+                    and self._index_version == index_version
+                    and cache_is_current
+                ):
+                    if len(self._query_result_cache) >= 512:
+                        self._query_result_cache.pop(next(iter(self._query_result_cache)))
+                    self._query_result_cache[ckey] = (k, results)
+            for pos in miss_positions[pq]:
+                outputs[pos] = [dict(item) for item in results]
+
+        self._set_last_metrics({
+            "batch_size": len(queries),
+            "cache_hits": len(queries) - sum(len(v) for v in miss_positions.values()),
+            "embedding_cache_hits": emb_hits,
+            "embed_ms": round(embed_ms, 3),
+            "cache_load_ms": round(cache_load_ms, 3),
+            "dense_ms": round(dense_ms, 3),
+            "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
+        })
+        return [out or [] for out in outputs]
+
+    def _rank_and_fuse_single(
+        self,
+        *,
+        processed_query: str,
+        k: int,
+        sims: np.ndarray,
+        eligible: np.ndarray,
+        dense_eligible: np.ndarray,
+        cached_meta: List[Dict[str, Any]],
+        token_index: Dict[str, List[int]],
+        tech_index: Dict[str, List[int]],
+        sorted_tokens: Optional[List[str]],
+        doc_lengths: np.ndarray,
+        avg_doc_len: float,
+        idf_dict: Dict[str, float],
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, float]]:
+        query_tokens = self.extract_query_tokens(processed_query)
+        query_tech_ids = self.query_identifier_tokens(processed_query)
+        query_modules = frozenset(detect_sap_modules(processed_query))
+        CANDIDATES_PER_CHANNEL = max(60, k * 4)
+
+        # CHANNEL 1: INDEPENDENT DENSE VECTOR RETRIEVAL
+        t_d1 = time.perf_counter()
+        normalized_sims = np.clip(sims, 0.0, 1.0)
+        top_vec_indices = self._top_score_indices(
+            normalized_sims, dense_eligible, CANDIDATES_PER_CHANNEL
+        )
+        vec_rank_map: Dict[int, int] = {}
+        for rank, idx in enumerate(top_vec_indices, start=1):
+            vec_rank_map[idx] = rank
+        dense_select_ms = (time.perf_counter() - t_d1) * 1000.0
 
         # CHANNEL 2: INDEPENDENT LEXICAL BM25 RETRIEVAL (FULL CORPUS)
+        t_bm25 = time.perf_counter()
         bm25_scores = defaultdict(float)
         k1 = 1.5
         b = 0.75
@@ -546,7 +888,12 @@ class RetrievalService:
                 for d_idx in doc_list:
                     if not eligible[d_idx]:
                         continue
-                    tf = cached_meta[d_idx]["text_lower"].count(tok)
+                    token_counts = cached_meta[d_idx].get("token_counts")
+                    tf = token_counts.get(tok, 0) if token_counts is not None else (
+                        1 if contains_exact_word(cached_meta[d_idx]["text_lower"], tok) else 0
+                    )
+                    if tf <= 0:
+                        continue
                     d_len = doc_lengths[d_idx]
                     denom = tf + k1 * (1.0 - b + b * (d_len / avg_doc_len))
                     score = tok_idf * ((tf * (k1 + 1.0)) / max(0.001, denom))
@@ -562,30 +909,61 @@ class RetrievalService:
         lex_rank_map: Dict[int, int] = {}
         for rank, (idx, _) in enumerate(sorted_bm25, start=1):
             lex_rank_map[idx] = rank
+        bm25_ms = (time.perf_counter() - t_bm25) * 1000.0
 
         # CHANNEL 3: EXACT TECHNICAL IDENTIFIER RETRIEVAL
+        t_tech = time.perf_counter()
         # An identifier is matched as a whole token of the lexical index (exact, any case) and, when the question
         # gives only the start of a long code, as the few codes that continue it. A chunk holding the exact
         # code outranks one holding only a continuation; ties go to the better BM25 score.
         tech_hits = defaultdict(float)
+        per_id_hits: Dict[str, Dict[int, float]] = defaultdict(dict)
         for tid in query_tech_ids:
             exact_hits = set(tech_index.get(tid, ())) | set(token_index.get(tid, ()))
             for d_idx in exact_hits:
                 if eligible[d_idx]:
                     tech_hits[d_idx] += 2.0
+                    per_id_hits[tid][d_idx] = per_id_hits[tid].get(d_idx, 0.0) + 2.0
             for continuation in self._prefix_tokens(sorted_tokens, tid):
                 for d_idx in token_index.get(continuation, ()):
                     if eligible[d_idx]:
                         tech_hits[d_idx] += 1.0
+                        per_id_hits[tid][d_idx] = per_id_hits[tid].get(d_idx, 0.0) + 1.0
 
-        sorted_tech = sorted(
-            tech_hits.items(), key=lambda x: (-x[1], -bm25_scores.get(x[0], 0.0), x[0])
-        )[:30]
+        tech_cap = max(30, len(query_tech_ids) * 4)
+        if len(query_tech_ids) > 1:
+            per_id_quota = max(3, tech_cap // len(query_tech_ids))
+            selected_tech: List[Tuple[int, float]] = []
+            seen_tech_idx: Set[int] = set()
+            for tid in query_tech_ids:
+                tid_ranked = sorted(
+                    per_id_hits.get(tid, {}).items(),
+                    key=lambda x: (-x[1], -bm25_scores.get(x[0], 0.0), x[0]),
+                )
+                for d_idx, _ in tid_ranked[:per_id_quota]:
+                    if d_idx not in seen_tech_idx:
+                        seen_tech_idx.add(d_idx)
+                        selected_tech.append((d_idx, tech_hits[d_idx]))
+            for d_idx, score in sorted(
+                tech_hits.items(), key=lambda x: (-x[1], -bm25_scores.get(x[0], 0.0), x[0])
+            ):
+                if len(selected_tech) >= tech_cap:
+                    break
+                if d_idx not in seen_tech_idx:
+                    seen_tech_idx.add(d_idx)
+                    selected_tech.append((d_idx, score))
+            sorted_tech = selected_tech[:tech_cap]
+        else:
+            sorted_tech = sorted(
+                tech_hits.items(), key=lambda x: (-x[1], -bm25_scores.get(x[0], 0.0), x[0])
+            )[:tech_cap]
         tech_rank_map: Dict[int, int] = {}
         for rank, (idx, _) in enumerate(sorted_tech, start=1):
             tech_rank_map[idx] = rank
+        tech_id_ms = (time.perf_counter() - t_tech) * 1000.0
 
         # CHANNEL 4: RECIPROCAL RANK FUSION (RRF)
+        t_rrf = time.perf_counter()
         RRF_K = 60
         all_candidate_indices = set(vec_rank_map.keys()) | set(lex_rank_map.keys()) | set(tech_rank_map.keys())
         rrf_fused_scores: Dict[int, float] = {}
@@ -602,13 +980,19 @@ class RetrievalService:
                 score += w_lex / (RRF_K + lex_rank_map[idx])
             if idx in tech_rank_map:
                 score += w_tech / (RRF_K + tech_rank_map[idx])
+            if query_modules:
+                meta = cached_meta[idx]
+                if meta.get("doc_modules") and (meta["doc_modules"] & query_modules):
+                    score += 0.002
+                elif meta.get("modules") and (meta["modules"] & query_modules):
+                    score += 0.001
             rrf_fused_scores[idx] = score
 
-        sorted_candidates = sorted(rrf_fused_scores.items(), key=lambda x: x[1], reverse=True)
+        sorted_candidates = sorted(rrf_fused_scores.items(), key=lambda x: (-x[1], x[0]))
 
         # NEAR-DUPLICATE SUPPRESSION & CALIBRATED SCORES
         results: List[Dict[str, Any]] = []
-        seen_passages: List[Set[str]] = []
+        seen_passages: List[Tuple[Set[str], Set[str], Optional[str]]] = []
 
         for idx, fused_score in sorted_candidates:
             meta = cached_meta[idx]
@@ -627,14 +1011,20 @@ class RetrievalService:
             
             c_text = meta["chunk_text"]
             c_lower = meta["text_lower"]
-            # Plain words, plus identifier-shaped tokens and release years: two passages that differ only in a code
-            # or a release (rows of two documents, "... 2021" / "... 2023") are different evidence, not duplicates.
-            c_words = set(re.findall(r"\b[a-z]{3,}\b", c_lower)) | set(
+            c_tech_ids = set(meta.get("tech_ids") or ())
+            c_release = meta.get("sap_release")
+            # Include alphanumeric tokens, SAP identifiers, and release years so chunks differing in a T-code
+            # (e.g., FP06 vs FP08) or release (2021 vs 2023) are preserved as distinct evidence.
+            c_words = set(re.findall(r"\b[a-z0-9]{3,}\b", c_lower)) | c_tech_ids | set(
                 re.findall(r"\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b(?:19|20)\d{2}\b", c_lower)
             )
 
             is_duplicate = False
-            for prev_words in seen_passages:
+            for prev_words, prev_tech_ids, prev_release in seen_passages:
+                if c_release and prev_release and c_release != prev_release:
+                    continue
+                if c_tech_ids != prev_tech_ids and (c_tech_ids - prev_tech_ids or prev_tech_ids - c_tech_ids):
+                    continue
                 intersection = len(c_words & prev_words)
                 union = len(c_words | prev_words)
                 if union > 0 and (intersection / union) > 0.82:
@@ -644,14 +1034,21 @@ class RetrievalService:
             if is_duplicate:
                 continue
 
-            seen_passages.append(c_words)
+            seen_passages.append((c_words, c_tech_ids, c_release))
 
-            token_coverage = (
-                sum(1 for token in query_tokens if token in c_lower) / len(query_tokens)
-                if query_tokens else 0.5
-            )
+            c_token_counts = meta.get("token_counts")
+            if query_tokens:
+                if c_token_counts is not None:
+                    matched_toks = sum(1 for token in query_tokens if token in c_token_counts)
+                else:
+                    matched_toks = sum(1 for token in query_tokens if contains_exact_word(c_lower, token))
+                token_coverage = matched_toks / len(query_tokens)
+            else:
+                token_coverage = 0.5
             identifier_match = 1.0 if query_tech_ids and idx in tech_rank_map else 0.0
-            phrase_match = 1.0 if len(query_tokens) > 1 and " ".join(query_tokens[:3]) in c_lower else 0.0
+            phrase_match = (
+                1.0 if len(query_tokens) > 1 and contains_exact_word(c_lower, " ".join(query_tokens[:3])) else 0.0
+            )
             calibrated_score = round(min(0.99, max(0.0, (
                 0.60 * v_score + 0.25 * token_coverage +
                 0.10 * identifier_match + 0.05 * phrase_match
@@ -663,6 +1060,8 @@ class RetrievalService:
                 "document_name": meta["document_name"],
                 "provenance_tier": meta["provenance_tier"],
                 "sap_release": meta["sap_release"],
+                "module": meta.get("module", "General"),
+                "modules": sorted(meta.get("modules", ())),
                 "source_type": "knowledge_base",
                 "page_number": meta["page_number"],
                 "section": meta["section"],
@@ -678,12 +1077,13 @@ class RetrievalService:
             if len(results) >= k:
                 break
 
-        with self._cache_lock:
-            if query_vector is not None and self._index_version == index_version:
-                if len(self._query_result_cache) >= 512:
-                    self._query_result_cache.pop(next(iter(self._query_result_cache)))
-                self._query_result_cache[cache_key] = results
-        return results
+        rrf_dedup_ms = (time.perf_counter() - t_rrf) * 1000.0
+        return results, {
+            "dense_select_ms": dense_select_ms,
+            "bm25_ms": bm25_ms,
+            "tech_id_ms": tech_id_ms,
+            "rrf_dedup_ms": rrf_dedup_ms,
+        }
 
     def documents_brim_identifier(
         self, db: Session, text: str, allowed_groups: Optional[FrozenSet[str]] = None, max_chunks: int = 20,
@@ -706,7 +1106,11 @@ class RetrievalService:
                     continue
                 if not settings.INCLUDE_SELF_AUTHORED_DOCS and m["provenance_tier"] == "self_authored":
                     continue
-                if strong_brim_terms_in(m["chunk_text"]) or strong_brim_terms_in(m["document_name"]):
+                if (
+                    strong_brim_terms_in(m["chunk_text"])
+                    or strong_brim_terms_in(m["document_name"])
+                    or bool(detect_sap_modules(f"{m['document_name']} {m['chunk_text']}"))
+                ):
                     return True
                 checked += 1
                 if checked >= max_chunks:
@@ -717,6 +1121,139 @@ class RetrievalService:
                  allowed_groups: Optional[FrozenSet[str]] = None) -> List[Dict[str, Any]]:
         """Standard retrieval interface delegating to hybrid search."""
         return self.hybrid_search(db, query, top_k=top_k, allowed_groups=allowed_groups)
+
+    @staticmethod
+    def _estimate_tokens(text: str) -> int:
+        if not text:
+            return 0
+        # Conservative WordPiece-aware estimate (~1.35x whitespace words, min chars/3.5)
+        return max(1, int(max(len(text.split()) * 1.35, len(text) / 3.5)))
+
+    @staticmethod
+    def merge_same_page_siblings(
+        ranked_chunks: List[Dict[str, Any]],
+        page_siblings_map: Dict[Tuple[Any, int], List[Dict[str, Any]]],
+        window: int = 1,
+        max_tokens: int = 1800,
+    ) -> List[Dict[str, Any]]:
+        """Expand ranked chunks with adjacent same-(document_id, page_number) siblings.
+
+        Preserves original retrieval rankings, avoids duplicates, never crosses
+        document or page boundaries, and respects max_tokens for sibling additions.
+        """
+        if not ranked_chunks:
+            return []
+        win = max(0, int(window))
+        budget = max(0, int(max_tokens))
+
+        def _cid(item: Dict[str, Any]) -> Any:
+            return item.get("chunk_id") if item.get("chunk_id") is not None else item.get("id")
+
+        seen: Set[Any] = set()
+        used_tokens = 0
+        for item in ranked_chunks:
+            cid = _cid(item)
+            if cid is not None:
+                seen.add(cid)
+            used_tokens += RetrievalService._estimate_tokens(item.get("chunk_text") or "")
+
+        expanded: List[Dict[str, Any]] = []
+        for anchor in ranked_chunks:
+            expanded.append(anchor)
+            if win <= 0:
+                continue
+            doc_id = anchor.get("document_id")
+            page_num = anchor.get("page_number")
+            if doc_id is None or page_num is None:
+                continue
+            page_list = page_siblings_map.get((str(doc_id), int(page_num))) or []
+            if not page_list:
+                continue
+
+            anchor_cid = _cid(anchor)
+            anchor_pos = None
+            for pos, sib in enumerate(page_list):
+                if _cid(sib) == anchor_cid:
+                    anchor_pos = pos
+                    break
+            if anchor_pos is None:
+                continue
+
+            for offset in range(1, win + 1):
+                for pos in (anchor_pos - offset, anchor_pos + offset):
+                    if pos < 0 or pos >= len(page_list):
+                        continue
+                    sib = page_list[pos]
+                    scid = _cid(sib)
+                    if scid in seen:
+                        continue
+                    # Strict boundary guard: identical document_id and page_number only
+                    if str(sib.get("document_id")) != str(doc_id) or int(sib.get("page_number", -1)) != int(page_num):
+                        continue
+                    sib_toks = RetrievalService._estimate_tokens(sib.get("chunk_text") or "")
+                    if budget > 0 and used_tokens + sib_toks > budget:
+                        continue
+                    seen.add(scid)
+                    used_tokens += sib_toks
+                    sib_copy = dict(sib)
+                    sib_copy["is_sibling_expansion"] = True
+                    sib_copy["sibling_of_chunk_id"] = anchor_cid
+                    sib_copy.setdefault("source_type", "knowledge_base")
+                    sib_copy.setdefault("score", anchor.get("score", 0.0))
+                    sib_copy.setdefault("rerank_score", anchor.get("rerank_score", anchor.get("score", 0.0)))
+                    expanded.append(sib_copy)
+        return expanded
+
+    def expand_evidence_with_siblings(
+        self,
+        db: Session,
+        ranked_chunks: List[Dict[str, Any]],
+        window: Optional[int] = None,
+        max_tokens: Optional[int] = None,
+    ) -> List[Dict[str, Any]]:
+        """Query same-(document_id, page_number) chunks from DB in chunk order and expand."""
+        if not ranked_chunks or db is None:
+            return list(ranked_chunks or [])
+        win = int(window if window is not None else getattr(settings, "RAG_SIBLING_EXPANSION_WINDOW", 1))
+        budget = int(max_tokens if max_tokens is not None else getattr(settings, "RAG_SIBLING_EXPANSION_MAX_TOKENS", 1800))
+        if win <= 0:
+            return list(ranked_chunks)
+
+        pairs = {
+            (str(c["document_id"]), int(c["page_number"]))
+            for c in ranked_chunks
+            if c.get("document_id") is not None and c.get("page_number") is not None
+        }
+        if not pairs:
+            return list(ranked_chunks)
+
+        doc_ids = list({d for d, _ in pairs})
+        pages = list({p for _, p in pairs})
+        rows = (
+            db.query(DocumentChunk, Document.filename, Document.sap_release, Document.source_tier)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .filter(DocumentChunk.document_id.in_(doc_ids), DocumentChunk.page_number.in_(pages))
+            .order_by(DocumentChunk.document_id, DocumentChunk.page_number, DocumentChunk.insertion_order, DocumentChunk.id)
+            .all()
+        )
+        page_map: Dict[Tuple[Any, int], List[Dict[str, Any]]] = defaultdict(list)
+        for chunk, fname, sap_release, source_tier in rows:
+            key = (str(chunk.document_id), int(chunk.page_number))
+            if key not in pairs:
+                continue
+            page_map[key].append({
+                "chunk_id": chunk.id,
+                "document_id": chunk.document_id,
+                "document_name": fname,
+                "provenance_tier": source_tier or "self_authored",
+                "sap_release": sap_release or None,
+                "page_number": chunk.page_number,
+                "section": chunk.section,
+                "chunk_text": chunk.chunk_text,
+                "snippet": (chunk.chunk_text or "")[:350],
+                "source_type": "knowledge_base",
+            })
+        return self.merge_same_page_siblings(ranked_chunks, page_map, window=win, max_tokens=budget)
 
 
 retrieval_service = RetrievalService()

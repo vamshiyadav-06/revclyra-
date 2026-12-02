@@ -9,7 +9,7 @@ import pytest
 
 from backend.app.config import settings
 from backend.app.database import NUL_REPLACEMENT, SessionLocal
-from backend.app.ingestion import executor, task_queue as tq
+from backend.app.ingestion import executor
 from backend.app.ingestion.embedding_cache import (
     EmbeddingCache,
     build_embed_cache_context,
@@ -19,9 +19,8 @@ from backend.app.ingestion.embedding_cache import (
 from backend.app.ingestion.ingest import run_ingestion
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.document import Document
-from backend.app.models.ingestion import IngestionJob, IngestionStagedChunk, IngestionTask
+from backend.app.models.ingestion import IngestionStagedChunk, IngestionTask
 from backend.app.services import knowledge_classification_worker as kcw
-from backend.app.services.document_service import document_service
 from backend.app.services.embedding_service import embedding_service
 
 fitz = pytest.importorskip("fitz")

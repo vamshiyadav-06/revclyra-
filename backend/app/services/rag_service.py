@@ -347,6 +347,29 @@ class RAGService:
                 aspects.append("SAP BRIM end-to-end reconciliation matrix record counts and balance validation")
             return aspects[:MAX_SCENARIO_ASPECTS]
 
+        # Multi-operation procedural scenario: e.g. "How do I monitor X and Y, run Z, and reverse W in SAP CI?"
+        op_verb_re = re.compile(
+            r"\b(?:monitor|display|view|run|execute|reverse|post|clear|create|change|maintain|"
+            r"transfer|bill|invoice|rate|check|reconcile|manage|process|extract|recall|submit)\b",
+            re.IGNORECASE,
+        )
+        raw_clauses = re.split(
+            r"\s*,\s*(?:and\s+)?|\s+and\s+(?=(?:monitor|display|view|run|execute|reverse|post|clear|"
+            r"create|change|maintain|transfer|bill|invoice|rate|check|reconcile|manage|process|extract|recall|submit)\b)",
+            re.sub(r"^(?:how\s+(?:do\s+i|to|can\s+i)|which\s+transactions?\s+(?:do\s+i\s+use\s+to|are\s+used\s+to)|steps\s+to)\s+", "", text, flags=re.IGNORECASE).strip(" ?."),
+            flags=re.IGNORECASE,
+        )
+        op_clauses = [c.strip(" ?.,") for c in raw_clauses if len(c.strip()) >= 8 and op_verb_re.search(c)]
+        if len(op_clauses) >= 2:
+            from backend.app.services.sap_technical_patterns import detect_sap_modules
+            mods = detect_sap_modules(text)
+            mod_prefix = f"SAP {' '.join(mods[:2])} " if mods else "SAP BRIM "
+            aspects = [text] + [
+                c if any(m.lower() in c.lower() for m in mods) else f"{mod_prefix}{c}"
+                for c in op_clauses
+            ]
+            return aspects[:MAX_SCENARIO_ASPECTS]
+
         return []
 
     def _lightweight_has_evidence(self, db: Session, routing_decision, query: str, access_groups) -> bool:
@@ -394,23 +417,41 @@ class RAGService:
             )
             for item in ranked:
                 item["question_aspect"] = query
+            if trace is not None and hasattr(self.retrieval, "get_last_metrics"):
+                metrics = self.retrieval.get_last_metrics()
+                if metrics:
+                    trace.note(retrieval_perf=metrics)
             return ranked, score, [{"aspect": query, "score": round(float(score), 4), "evidence_count": len(ranked)}]
 
         aspects = self.split_question_aspects(query)
+        # Apply the handoff window consistently to both single- and multi-aspect retrieval.
+        cross_component = is_cross_component_handoff(query)
         if len(aspects) == 1:
             retrieve = self.retrieval.hybrid_search if hybrid else self.retrieval.retrieve
-            cross_component = is_cross_component_handoff(query)
             lookup_intent = identifier_lookup.parse_lookup_intent(query)
+            from backend.app.services.sap_technical_patterns import extract_query_sap_identifiers
+            query_id_count = len(extract_query_sap_identifiers(query))
             retrieval_top_k = max(
                 top_k,
                 CROSS_COMPONENT_RETRIEVAL_TOP_K if cross_component else 0,
                 IDENTIFIER_LOOKUP_RETRIEVAL_TOP_K if lookup_intent else 0,
+                min(40, query_id_count * 6) if query_id_count > 1 else 0,
             )
-            rerank_top_k = max(settings.RERANK_TOP_K, CROSS_COMPONENT_RERANK_TOP_K) if cross_component else settings.RERANK_TOP_K
+            rerank_top_k = max(
+                settings.RERANK_TOP_K,
+                CROSS_COMPONENT_RERANK_TOP_K if cross_component else 0,
+                min(16, query_id_count * 2 + 2) if query_id_count > 1 else 0,
+            )
             candidates = retrieve(db, query, top_k=retrieval_top_k, allowed_groups=allowed_groups)
             ranked, score, _ = reranking_service.rerank_kb(query, candidates, top_n=rerank_top_k)
+            if getattr(settings, "RAG_SIBLING_EXPANSION_ENABLED", False):
+                ranked = self.retrieval.expand_evidence_with_siblings(db, ranked)
             for item in ranked:
                 item["question_aspect"] = query
+            if trace is not None and hasattr(self.retrieval, "get_last_metrics"):
+                metrics = self.retrieval.get_last_metrics()
+                if metrics:
+                    trace.note(retrieval_perf=metrics)
             return ranked, score, [{"aspect": query, "score": round(float(score), 4), "evidence_count": len(ranked)}]
 
         merged: Dict[str, Dict[str, Any]] = {}
@@ -425,14 +466,45 @@ class RAGService:
                 if prior is None or float(item.get("rerank_score", item.get("score", 0))) > float(prior.get("rerank_score", prior.get("score", 0))):
                     merged[key] = item
 
-        for aspect in aspects:
-            retrieve = self.retrieval.hybrid_search if hybrid else self.retrieval.retrieve
-            lookup_intent = identifier_lookup.parse_lookup_intent(aspect)
-            retrieval_top_k = max(top_k, IDENTIFIER_LOOKUP_RETRIEVAL_TOP_K if lookup_intent else 0)
-            candidates = retrieve(db, aspect, top_k=retrieval_top_k, allowed_groups=allowed_groups)
-            ranked, score, _ = reranking_service.rerank_kb(aspect, candidates, top_n=settings.RERANK_TOP_K)
+        retrieve = self.retrieval.hybrid_search if hybrid else self.retrieval.retrieve
+        from backend.app.services.retrieval_service import RetrievalService
+        can_batch = (
+            hasattr(self.retrieval, "batch_hybrid_search")
+            and getattr(retrieve, "__func__", None) in (RetrievalService.hybrid_search, RetrievalService.retrieve)
+        )
+        if can_batch:
+            batch_top_k = max(
+                [top_k, CROSS_COMPONENT_RETRIEVAL_TOP_K if cross_component else 0]
+                + [IDENTIFIER_LOOKUP_RETRIEVAL_TOP_K if identifier_lookup.parse_lookup_intent(a) else 0 for a in aspects]
+            )
+            batch_candidates = self.retrieval.batch_hybrid_search(
+                db, aspects, top_k=batch_top_k, allowed_groups=allowed_groups
+            )
+        else:
+            batch_candidates = None
+
+        for idx, aspect in enumerate(aspects):
+            if batch_candidates is not None:
+                candidates = batch_candidates[idx]
+            else:
+                lookup_intent = identifier_lookup.parse_lookup_intent(aspect)
+                retrieval_top_k = max(
+                    top_k,
+                    CROSS_COMPONENT_RETRIEVAL_TOP_K if cross_component else 0,
+                    IDENTIFIER_LOOKUP_RETRIEVAL_TOP_K if lookup_intent else 0,
+                )
+                candidates = retrieve(db, aspect, top_k=retrieval_top_k, allowed_groups=allowed_groups)
+            rerank_top_n = max(
+                settings.RERANK_TOP_K,
+                CROSS_COMPONENT_RERANK_TOP_K if cross_component else 0,
+            )
+            ranked, score, _ = reranking_service.rerank_kb(aspect, candidates, top_n=rerank_top_n)
             aspect_results.append({"aspect": aspect, "score": round(float(score), 4), "evidence_count": len(ranked)})
             merge_ranked(aspect, ranked)
+        if trace is not None and hasattr(self.retrieval, "get_last_metrics"):
+            metrics = self.retrieval.get_last_metrics()
+            if metrics:
+                trace.note(retrieval_perf=metrics)
 
         if mode == adaptive_router.RetrievalMode.MULTI_HOP and trace is not None:
             hops = self._extra_hop(db, aspects, merged, aspect_results, merge_ranked, top_k, allowed_groups, hybrid, trace)
@@ -448,6 +520,8 @@ class RAGService:
                 if id(item) not in kept_ids:
                     kept.append(item)
                     kept_ids.add(id(item))
+        if getattr(settings, "RAG_SIBLING_EXPANSION_ENABLED", False):
+            kept = self.retrieval.expand_evidence_with_siblings(db, kept)
         return kept, weakest_score, aspect_results
 
     @staticmethod
@@ -728,7 +802,11 @@ class RAGService:
         return assign_evidence_ids(prepared)
 
     @staticmethod
-    def _generation_guidance(scope: Optional[RestrictionScope], passages: List[Dict[str, Any]]) -> Optional[str]:
+    def _generation_guidance(
+        scope: Optional[RestrictionScope],
+        passages: List[Dict[str, Any]],
+        query: Optional[str] = None,
+    ) -> Optional[str]:
         parts: List[str] = []
         if scope:
             parts.append(scope.prompt_guidance())
@@ -746,6 +824,68 @@ class RAGService:
                         f"but described as not available/obsolete in {', '.join(c['unavailable_in'])}."
                     )
                 parts.append("\n".join(lines))
+            if query:
+                try:
+                    from backend.app.services.sap_entity_service import sap_entity_service
+                    from backend.app.services.sap_technical_patterns import (
+                        extract_query_sap_identifiers,
+                        extract_sap_identifiers,
+                    )
+                    joined_passages = "\n".join(
+                        str(p.get("chunk_text") or p.get("content") or p.get("text") or "")
+                        for p in (passages or [])
+                    )
+                    requested_ids = extract_query_sap_identifiers(query)
+                    unverified_requested: List[str] = []
+                    verified_notes: List[str] = []
+                    seen_notes: set[str] = set()
+
+                    def _add_entity_note(code: str) -> None:
+                        up = code.upper()
+                        if up in seen_notes:
+                            return
+                        entity = sap_entity_service.lookup_entity(up)
+                        if not entity:
+                            return
+                        desc = str(entity.get("description") or "").strip()
+                        use = str(entity.get("standard_use") or "").strip()
+                        summary = f"{desc} ({use})" if desc and use else (desc or use)
+                        if summary:
+                            seen_notes.add(up)
+                            verified_notes.append(f"- {up}: {summary}")
+
+                    for ident in requested_ids:
+                        in_passages = bool(
+                            re.search(rf"(?<![A-Za-z0-9_]){re.escape(ident)}(?![A-Za-z0-9_])", joined_passages, re.IGNORECASE)
+                        )
+                        entity = sap_entity_service.lookup_entity(ident)
+                        if not in_passages and not entity:
+                            unverified_requested.append(ident.upper())
+                        elif entity:
+                            _add_entity_note(ident)
+
+                    for pid in extract_sap_identifiers(joined_passages):
+                        if len(verified_notes) >= 6:
+                            break
+                        _add_entity_note(pid)
+
+                    if unverified_requested:
+                        parts.append(
+                            "UNVERIFIED REQUESTED IDENTIFIERS (not found in retrieved evidence or the verified SAP catalogue):\n"
+                            f"- {', '.join(unverified_requested)}: Do NOT guess or infer functional definitions, item classes, "
+                            "or configuration roles for these identifiers from general knowledge or naming patterns; "
+                            'respond with "Not verified in the available SAP BRIM knowledge base." for each unverified identifier.'
+                        )
+                    if verified_notes:
+                        parts.append(
+                            "VERIFIED SAP OBJECT DEFINITIONS (keep each identifier's function strictly bound to its "
+                            "documented role; do not cross-attribute functions from adjacent table rows, do not "
+                            "substitute monitoring/display transactions for billing/invoicing execution transactions, "
+                            "and use exact ASCII SAP identifiers only):\n"
+                            + "\n".join(verified_notes)
+                        )
+                except Exception as exc:
+                    logger.warning("Identifier guidance generation failed: %s", exc)
         return "\n\n".join(p for p in parts if p) or None
 
     @staticmethod
@@ -1149,16 +1289,20 @@ class RAGService:
 
     @staticmethod
     def _readable_sentences(passage: Dict[str, Any]) -> List[str]:
-        """Prose sentences of a web result: the search snippet first, then the page passage, without page
-        navigation, link lists, table-of-contents leaders or questions."""
+        """Extract readable prose while removing common SAP Help navigation and TOC artefacts."""
         title = str(passage.get("title") or "")
         body = str(passage.get("chunk_text") or "")
         if title and body.startswith(title):
             body = body[len(title):]
-        text = f"{passage.get('snippet') or ''}\n{body}".replace("�", "'")
+
+        # Search snippets and extracted PDF/HTML text can contain either the Unicode replacement
+        # character or its UTF-8-decoded mojibake spelling. Normalize both before navigation checks.
+        text = f"{passage.get('snippet') or ''}\n{body}"
+        text = text.replace("\ufffd", "'").replace("ï¿½", "'").replace("’", "'")
         text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
         text = re.sub(r"\.{4,}|…{2,}|[#>|*`_]+", " ", text)
         text = re.sub(r"\s+", " ", text).strip()
+
         sentences, seen = [], set()
         for sentence in re.split(r"(?<=[.!?])\s+", text):
             sentence = sentence.strip(" :;-")
@@ -1166,37 +1310,61 @@ class RAGService:
             key = sentence.lower()
             if not 6 <= len(words) <= 60 or key in seen or sentence.endswith("?"):
                 continue
-            if sum(w.isalpha() for w in words) < 0.6 * len(words) or WEB_NAVIGATION_TEXT.search(sentence):
+            if sum(word.isalpha() for word in words) < 0.6 * len(words):
+                continue
+            if WEB_NAVIGATION_TEXT.search(sentence):
                 continue
             seen.add(key)
             sentences.append(sentence)
         return sentences
 
     def _relevant_excerpt(self, query: str, passage: Dict[str, Any], max_chars: int = 420):
-        """(relevance, excerpt): the two sentences sharing the most terms with the question, in page order."""
+        """Return a relevance score and up to two supported prose sentences in page order.
+
+        The general content-term matcher intentionally treats broad product words such as SAP and
+        BRIM as low-information terms. For a query explicitly about SAP BRIM, retain that named
+        product as a strong domain anchor so concise overview pages are not discarded merely
+        because their prose uses the product name rather than repeating the query's wording.
+        """
         terms = set(content_terms(query))
-        scored = [(len(terms & set(content_terms(s))), i, s) for i, s in enumerate(self._readable_sentences(passage))]
-        best = sorted((row for row in scored if row[0] > 0), key=lambda row: (-row[0], row[1]))[:2]
-        excerpt = " ".join(s for _, _, s in sorted(best, key=lambda row: row[1]))
+        query_has_brim_anchor = bool(
+            re.search(r"\b(?:sap\s+brim|sap\s+billing\s+and\s+revenue\s+innovation\s+management)\b", query, re.I)
+        )
+        brim_passage_anchor = re.compile(
+            r"\b(?:sap\s+brim|sap\s+billing\s+and\s+revenue\s+innovation\s+management(?:\s*\(brim\))?|brim)\b",
+            re.I,
+        )
+
+        scored = []
+        for index, sentence in enumerate(self._readable_sentences(passage)):
+            lexical_score = len(terms & set(content_terms(sentence)))
+            domain_score = 2 if query_has_brim_anchor and brim_passage_anchor.search(sentence) else 0
+            score = lexical_score + domain_score
+            if score > 0:
+                scored.append((score, index, sentence))
+
+        best = sorted(scored, key=lambda row: (-row[0], row[1]))[:2]
+        excerpt = " ".join(sentence for _, _, sentence in sorted(best, key=lambda row: row[1]))
         if len(excerpt) > max_chars:
             excerpt = excerpt[:max_chars].rsplit(" ", 1)[0] + "..."
         return sum(score for score, _, _ in best), excerpt
 
     def _web_fallback_answer(self, query: str, passages: List[Dict[str, Any]]) -> str:
-        """Structured answer from web results when no LLM tier is available to synthesize one: the pages
-        that address the question, most relevant first, each with the sentences that do."""
+        """Build a source-linked fallback from relevant SAP prose, ranked by evidence overlap."""
         ranked = sorted(
-            ((*self._relevant_excerpt(query, p), i, p) for i, p in enumerate(passages)),
+            ((*self._relevant_excerpt(query, passage), index, passage) for index, passage in enumerate(passages)),
             key=lambda row: (-row[0], row[2]),
         )
-        # One shared generic word ("functions") does not make a page relevant to a longer question.
+        # A single generic overlap (for example, "functions") is not enough for a multi-term question.
         min_score = 2 if len(set(content_terms(query))) >= 3 else 1
         relevant = [row for row in ranked if row[0] >= min_score] or ranked
+
         items = []
         for number, (_, excerpt, _, passage) in enumerate(relevant[:WEB_FALLBACK_MAX_SOURCES], start=1):
             domain = passage.get("domain") or ""
             line = f"{number}. **{self._source_link(passage)}**" + (f" ({domain})" if domain else "")
             items.append(f"{line}\n   {excerpt}" if excerpt else line)
+
         body = f"{WEB_FALLBACK_INTRO}\n\n### What SAP sources say\n\n" + "\n".join(items)
         return self._filter_source_links(body)
 
@@ -1719,14 +1887,19 @@ class RAGService:
             return corrected, analysis, decision(QueryRoute.CLARIFICATION, "Genuinely ambiguous; asking the user")
         if analysis.small_talk:
             return corrected, analysis, decision(QueryRoute.EMOTIONAL_CASUAL, "LLM: greeting or small talk")
-        if not analysis.about_sap and settings.SAP_ONLY_SCOPE and self._names_documented_brim_identifier(
-            db, corrected, access_groups
-        ):
-            # The model does not know the code the user named, but an authorized document lists it next to BRIM
-            # subject matter: the question is about the knowledge base's own subject, not an unrelated one.
-            logger.info("Scope decision overridden: the question names an identifier documented in BRIM material.")
-            analysis.about_sap = True
-            analysis.scope = "brim"
+        if not analysis.about_sap and settings.SAP_ONLY_SCOPE:
+            from backend.app.services.sap_entity_service import sap_entity_service
+            from backend.app.services.sap_technical_patterns import extract_query_sap_identifiers
+            has_verified_id = any(
+                sap_entity_service.is_known_sap_identifier(tid)
+                for tid in extract_query_sap_identifiers(corrected)
+            )
+            if has_verified_id or self._names_documented_brim_identifier(db, corrected, access_groups):
+                # The model does not know the code the user named, or it is a verified SAP BRIM identifier /
+                # documented in authorized BRIM material: keep the question in SAP BRIM scope.
+                logger.info("Scope decision overridden: the question names a verified or documented BRIM identifier.")
+                analysis.about_sap = True
+                analysis.scope = "brim"
         if not analysis.about_sap:
             if settings.SAP_ONLY_SCOPE:
                 return corrected, analysis, decision(QueryRoute.OUT_OF_DOMAIN, "LLM: not about SAP; declined (SAP-only scope)")
@@ -2105,17 +2278,18 @@ class RAGService:
                     "selected_evidence_quality": 0.0,
                 }
         else:
-            evidence_selection = evidence_selection_service.select_strongest_evidence(
-                query=cleaned_query,
-                internal_candidates=top_kb_chunks,
-                external_candidates=web_results,
-                internal_confidence_data=internal_confidence_data,
-                max_internal_passages=(
-                    CROSS_COMPONENT_RERANK_TOP_K
-                    if is_cross_component_handoff(cleaned_query)
-                    else None
-                ),
-            )
+            with trace.stage("evidence_selection"):
+                evidence_selection = evidence_selection_service.select_strongest_evidence(
+                    query=cleaned_query,
+                    internal_candidates=top_kb_chunks,
+                    external_candidates=web_results,
+                    internal_confidence_data=internal_confidence_data,
+                    max_internal_passages=(
+                        CROSS_COMPONENT_RERANK_TOP_K
+                        if is_cross_component_handoff(cleaned_query)
+                        else None
+                    ),
+                )
             selected_passages = evidence_selection.get("selected_passages") or top_kb_chunks or web_results or []
             selected_source_type = evidence_selection.get("source_type") or "knowledge_base"
             selected_quality = evidence_selection.get("selected_evidence_quality", 0.8)
@@ -2130,13 +2304,44 @@ class RAGService:
 
         # Do not discard supported subparts/calculations because another aspect is weak.
         if selected_source_type in ("insufficient", "none"):
-            selected_passages = top_kb_chunks or web_results
+            selected_passages = top_kb_chunks or web_results or []
             selected_source_type = selected_passages[0].get("source_type", "knowledge_base") if selected_passages else "insufficient"
-            selected_quality = 0.0
+            if selected_passages:
+                normalized_fallback = [
+                    evidence_selection_service.normalize_web_result(p, i + 1)
+                    if p.get("source_type") == "web"
+                    else evidence_selection_service.normalize_internal_chunk(p)
+                    for i, p in enumerate(selected_passages)
+                ]
+                selected_quality = evidence_selection_service.evaluate_evidence_set(
+                    cleaned_query, normalized_fallback, selected_source_type
+                )["quality_score"]
+            else:
+                selected_quality = 0.0
+            evidence_selection["selected_evidence_quality"] = selected_quality
             evidence_selection["selection_summary"] = (
                 "No candidate met the source eligibility threshold. Answering only independently supportable parts; "
                 "this retrieval outcome does not establish that the functionality is unsupported."
             )
+
+        logger.info(
+            "trace=%s selected_evidence count=%d source_type=%s selected_quality=%.4f kb_score=%.4f chunks=%s",
+            trace.trace_id,
+            len(selected_passages),
+            selected_source_type,
+            float(selected_quality),
+            float(document_match_score),
+            [
+                {
+                    "chunk_id": p.get("chunk_id") or p.get("source_id"),
+                    "doc": p.get("document_name"),
+                    "page": p.get("page_number"),
+                    "raw_score": p.get("score"),
+                    "rerank_score": p.get("rerank_score"),
+                }
+                for p in selected_passages[:8]
+            ],
+        )
 
         # Block/restriction questions: evidence for each candidate block type.
         scope = self._classify_scope(cleaned_query)
@@ -2169,7 +2374,7 @@ class RAGService:
                 selected_route.value, document_match_score, internal_conf, trace, query_hash=query_hash,
             )
 
-        guidance = self._generation_guidance(scope, selected_passages)
+        guidance = self._generation_guidance(scope, selected_passages, query=cleaned_query)
         document_formats = list(getattr(routing_decision, "output_formats", []) or [])
         if document_formats:  # the user asked for a file: the model writes the document itself
             guidance = (f"{guidance}\n\n" if guidance else "") + document_generator.content_instructions(document_formats)
@@ -2251,7 +2456,7 @@ class RAGService:
             if web_retry_results:
                 retry_passages = self._prepare_evidence(list(top_kb_chunks) + list(web_retry_results))
                 retry_source_type = "combined" if top_kb_chunks else "web"
-                retry_guidance = self._generation_guidance(scope, retry_passages)
+                retry_guidance = self._generation_guidance(scope, retry_passages, query=cleaned_query)
                 retry_plan = answer_style_router.route(cleaned_query, retry_passages, raw_question=query, is_follow_up=is_follow_up)
                 yield {"type": "status", "stage": "generating", "message": "Preparing an answer from retrieved and web evidence..."}
                 with strict_grounding(policy_active):
@@ -2461,7 +2666,7 @@ class RAGService:
                     "page": 1,
                     "section": p.get("section") or p.get("file_path") or "Repository Source",
                     "score": round(float(p.get("final_score", p.get("calibrated_relevance_score", p.get("score", 0.7)))), 4),
-                    "snippet": (p.get("snippet") or p.get("chunk_text") or "").replace("�", "-").strip(),
+                    "snippet": (p.get("snippet") or p.get("chunk_text") or "").replace(" ", "-").strip(),
                     "ref": p.get("evidence_id"),
                 })
             elif src_type == "web":
@@ -2469,7 +2674,7 @@ class RAGService:
                     "title": p.get("title") or p.get("document_name") or "SAP Official Documentation",
                     "url": p.get("url", ""),
                     "domain": p.get("domain", "help.sap.com"),
-                    "snippet": (p.get("snippet") or p.get("chunk_text") or "").replace("�", "-").strip(),
+                    "snippet": (p.get("snippet") or p.get("chunk_text") or "").replace(" ", "-").strip(),
                     "ref": p.get("evidence_id"),
                 })
         return self._dedupe_citations(citations), web_sources

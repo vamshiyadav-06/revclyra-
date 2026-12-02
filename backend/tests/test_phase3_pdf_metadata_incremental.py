@@ -19,7 +19,7 @@ from backend.app.models.ingestion import IngestionJob, IngestionStagedChunk, Ing
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.services import document_extractor as de
 from backend.app.services import knowledge_classification_worker as kcw
-from backend.app.services.document_service import DocumentService, bind_document_metadata_cache, document_service
+from backend.app.services.document_service import DocumentService, bind_document_metadata_cache
 from backend.app.services.embedding_service import embedding_service
 
 fitz = pytest.importorskip("fitz")

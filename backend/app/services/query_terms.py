@@ -6,6 +6,7 @@ vocabulary) still build on or keep their own set.
 """
 
 import re
+from functools import lru_cache
 from typing import Iterable, List
 
 BASE_STOP_WORDS = frozenset({
@@ -50,3 +51,16 @@ def query_tokens(query: str, stop_words: Iterable[str] = BASE_STOP_WORDS) -> Lis
     """Lower-cased query tokens (SAP identifiers such as /SAPAPO/OM or FKK_INV keep their slashes, dashes and
     underscores), without stop words and single characters."""
     return [t for t in _QUERY_TOKEN.findall(query.lower()) if t not in stop_words and len(t) > 1]
+
+
+@lru_cache(maxsize=4096)
+def exact_word_pattern(term: str) -> "re.Pattern[str]":
+    """Compiled whole-token matcher for lowercased text; avoids substring false positives like 'cc' in 'account'."""
+    return re.compile(rf"(?<![a-z0-9_]){re.escape(term.lower())}(?![a-z0-9_])")
+
+
+def contains_exact_word(text_lower: str, term: str) -> bool:
+    """True when `term` appears as a standalone token (not a substring of another word) in `text_lower`."""
+    if not text_lower or not term:
+        return False
+    return bool(exact_word_pattern(term).search(text_lower))
