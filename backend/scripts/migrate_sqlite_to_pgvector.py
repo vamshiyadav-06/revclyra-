@@ -52,7 +52,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, select, text  # noqa: E402
+from sqlalchemy import Boolean, DateTime, Float, Integer, String, Text, func, select, text  # noqa: E402
 from sqlalchemy.dialects.postgresql import insert as pg_insert  # noqa: E402
 
 from backend.app.config import settings  # noqa: E402
@@ -90,6 +90,20 @@ logger = logging.getLogger("sqlite_to_pgvector")
 
 class MigrationError(RuntimeError):
     """Raised when a value cannot be preserved exactly; the migration aborts."""
+
+
+def _quote_sqlite_identifier(identifier: str) -> str:
+    """Quote an identifier from SQLite metadata; values are never interpolated as SQL."""
+    if not isinstance(identifier, str) or not identifier or "\x00" in identifier:
+        raise MigrationError("SQLite metadata contains an invalid identifier")
+    return '"' + identifier.replace('"', '""') + '"'
+
+
+def _target_table(table_name: str):
+    """Return a mapped table only when its name is part of the migration allowlist."""
+    if table_name not in TABLE_ORDER:
+        raise MigrationError(f"Table is not in the migration allowlist: {table_name!r}")
+    return Base.metadata.tables[table_name]
 
 
 # --------------------------------------------------------------------------- helpers
@@ -211,19 +225,21 @@ def _convert_value(table: str, column, raw: Any, row_id: str, nul_log: List[Dict
 
 def _read_source_rows(conn: sqlite3.Connection, table_name: str, nul_log: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Returns converted rows; aborts if SQLite has columns the model does not know."""
-    table = Base.metadata.tables[table_name]
-    source_cols = [r[1] for r in conn.execute(f'PRAGMA table_info("{table_name}")')]
+    table = _target_table(table_name)
+    quoted_table = _quote_sqlite_identifier(table_name)
+    source_cols = [r[1] for r in conn.execute("PRAGMA table_info(" + quoted_table + ")")]
     unknown = set(source_cols) - set(table.columns.keys())
     if unknown:
         raise MigrationError(f"{table_name}: source columns {sorted(unknown)} have no target column")
     cols = [c for c in table.columns if c.name in source_cols]
-    quoted = [f'"{c.name}"' for c in cols]
+    quoted = [_quote_sqlite_identifier(c.name) for c in cols]
     rowid_col = ROWID_COLUMNS.get(table_name)
     if rowid_col:
         cols.append(table.columns[rowid_col])
         quoted.append("rowid")
     rows = []
-    for raw_row in conn.execute(f'SELECT {", ".join(quoted)} FROM "{table_name}" ORDER BY "id"'):
+    sql = "SELECT " + ", ".join(quoted) + " FROM " + quoted_table + ' ORDER BY "id"'
+    for raw_row in conn.execute(sql):
         row_id = raw_row[[c.name for c in cols].index("id")]
         rows.append({
             c.name: _convert_value(table_name, c, raw, row_id, nul_log)
@@ -272,11 +288,12 @@ def cmd_backup(args) -> int:
         "tables": {},
     }
     for table in _sqlite_tables(check):
-        ids = [r[0] for r in check.execute(f'SELECT "id" FROM "{table}"')]
+        quoted_table = _quote_sqlite_identifier(table)
+        ids = [r[0] for r in check.execute('SELECT "id" FROM ' + quoted_table)]
         entry: Dict[str, Any] = {"row_count": len(ids), "id_sha256": _id_digest(ids)}
         if table in VECTOR_TABLES:
             entry["vector_count"] = check.execute(
-                f'SELECT COUNT(*) FROM "{table}" WHERE embedding IS NOT NULL'
+                'SELECT COUNT(*) FROM ' + quoted_table + ' WHERE "embedding" IS NOT NULL'
             ).fetchone()[0]
         if table in ("documents", "document_chunks"):
             entry["ids"] = sorted(ids)
@@ -314,7 +331,7 @@ def cmd_migrate(args) -> int:
 
     with engine.connect() as conn:
         non_empty = {
-            t: conn.execute(text(f'SELECT COUNT(*) FROM "{t}"')).scalar()
+            t: conn.execute(select(func.count()).select_from(_target_table(t))).scalar()
             for t in TABLE_ORDER
         }
     non_empty = {t: n for t, n in non_empty.items() if n}
@@ -329,7 +346,7 @@ def cmd_migrate(args) -> int:
     try:
         with engine.begin() as conn:  # single transaction: all tables or nothing
             for table_name in TABLE_ORDER:
-                table = Base.metadata.tables[table_name]
+                table = _target_table(table_name)
                 if table_name not in _sqlite_tables(src):
                     logger.info("%-22s absent in source, skipped", table_name)
                     continue
@@ -344,10 +361,15 @@ def cmd_migrate(args) -> int:
                 rowid_col = ROWID_COLUMNS.get(table_name)
                 if rowid_col:
                     # Identity columns accept explicit values; continue new inserts after the max.
+                    max_value = conn.execute(select(func.max(table.c[rowid_col]))).scalar()
                     conn.execute(text(
-                        f"SELECT setval(pg_get_serial_sequence('{table_name}', '{rowid_col}'), "
-                        f"COALESCE((SELECT MAX({rowid_col}) FROM {table_name}), 0) + 1, false)"
-                    ))
+                        "SELECT setval(pg_get_serial_sequence(:table_name, :column_name), "
+                        ":next_value, false)"
+                    ), {
+                        "table_name": table.name,
+                        "column_name": rowid_col,
+                        "next_value": int(max_value or 0) + 1,
+                    })
                 report["tables"][table_name] = {"source_rows": len(rows), "inserted": inserted,
                                                 "skipped_existing": skipped}
                 logger.info("%-22s source=%-6d inserted=%-6d skipped_existing=%d",
@@ -407,11 +429,11 @@ def cmd_verify(args) -> int:
         for table_name in TABLE_ORDER:
             if table_name not in source_tables:
                 continue
-            table = Base.metadata.tables[table_name]
+            table = _target_table(table_name)
             expected_rows = {r["id"]: r for r in _read_source_rows(src, table_name, nul_log)}
             vector_cols = [c.name for c in table.columns if isinstance(c.type, EmbeddingVector)]
             plain_cols = [c for c in table.columns if c.name not in vector_cols]
-            select_cols = list(plain_cols) + [text(f'"{v}"::text AS "{v}"') for v in vector_cols]
+            select_cols = list(plain_cols) + [table.c[v].cast(Text).label(v) for v in vector_cols]
             actual_rows = {r._mapping["id"]: dict(r._mapping)
                            for r in conn.execute(select(*select_cols).select_from(table))}
 

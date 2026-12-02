@@ -1,5 +1,6 @@
 import logging
 import asyncio
+import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -141,7 +142,14 @@ async def request_security_controls(request: Request, call_next):
     if not allowed:
         logger.warning("[SECURITY] Rate limit exceeded on scope='%s' for client=%s", scope, _rate_limit_identity(request))
         return JSONResponse(status_code=429, content={"detail": "Too many requests. Try again shortly."})
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith("/api/admin") and response.status_code == status.HTTP_401_UNAUTHORIZED:
+        # Authentication dependencies run before the admin dependency, so anonymous/invalid-token
+        # attempts need one central audit point. No credential or request body is recorded.
+        from backend.app.services import audit_log
+        audit_log.record("admin_access", "denied", request=request,
+                         details={"reason": "authentication_required"})
+    return response
 
 
 DOCS_PATHS = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
@@ -175,8 +183,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.ALLOWED_ORIGINS.split(",") if origin.strip()],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Refresh-Request"],
 )
 
 # Outermost: resolve the real client IP and scheme before rate limiting and the HTTPS check, believing
@@ -312,4 +320,11 @@ def _probe_dependencies():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("backend.app.main:app", host="0.0.0.0", port=8000, reload=True)
+
+    uvicorn.run(
+        "backend.app.main:app",
+        host=os.getenv("WEB_BIND", "0.0.0.0"),
+        port=int(os.getenv("PORT", "8000")),
+        reload=False,
+        access_log=False,
+    )

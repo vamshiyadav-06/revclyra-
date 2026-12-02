@@ -36,6 +36,7 @@ from backend.app.models.chunk_embedding import ChunkEmbedding
 from backend.app.models.document import Document
 from backend.app.models.user import User
 from backend.app.security.auth import create_access_token
+from backend.scripts import migrate_sqlite_to_pgvector as sqlite_migration
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 BACKUPS = sorted((ROOT_DIR / "backups" / "sqlite").glob("sap_assistant_*.db"))
@@ -87,6 +88,12 @@ def test_engine_is_postgresql_test_database():
 def test_non_postgresql_urls_are_rejected(url):
     with pytest.raises(DatabaseConnectionError, match="PostgreSQL"):
         create_db_engine(url)
+
+
+def test_migration_identifier_policy_quotes_metadata_and_rejects_unknown_targets():
+    assert sqlite_migration._quote_sqlite_identifier('safe"name') == '"safe""name"'
+    with pytest.raises(sqlite_migration.MigrationError):
+        sqlite_migration._target_table("users; DROP TABLE users")
 
 
 def test_missing_database_url_is_rejected(monkeypatch):

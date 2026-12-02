@@ -293,7 +293,7 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                         <span className="text-[10px] font-semibold text-cyan-800 dark:text-cyan-300 bg-cyan-100 dark:bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-300 dark:border-cyan-800/40">
                           {w.domain}
                         </span>
-                        {w.url && (
+                        {w.url && /^(https?:|mailto:)/i.test(w.url) && (
                           <a
                             href={w.url}
                             target="_blank"

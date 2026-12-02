@@ -298,8 +298,12 @@ def admin_key_matches(candidate: Optional[str]) -> bool:
         return False
     return hmac.compare_digest(candidate.encode("utf-8"), configured.encode("utf-8"))
 
-def get_current_admin_user(current_user: User = Depends(get_current_user)) -> User:
+def get_current_admin_user(request: Request, current_user: User = Depends(get_current_user)) -> User:
     if not current_user.is_admin:
+        from backend.app.services import audit_log
+        # Keep denied administrative access traceable without recording credentials or request data.
+        audit_log.record("admin_access", "denied", request=request, principal=current_user,
+                         details={"reason": "not_admin"})
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Operation requires administrator privileges."
@@ -329,6 +333,9 @@ def verify_admin_key_or_user(
     """A valid X-Admin-Key ("admin_key") or an admin user; 403 otherwise."""
     principal = resolve_admin_key_or_user(request, x_admin_key, token, db)
     if principal is None:
+        from backend.app.services import audit_log
+        audit_log.record("admin_access", "denied", request=request,
+                         details={"reason": "invalid_admin_credential"})
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Unauthorized: Admin access required."

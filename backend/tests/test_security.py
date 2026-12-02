@@ -72,6 +72,33 @@ def test_published_admin_password_is_refused_without_storing_it_in_plain_text(mo
     assert "PUBLISHED_SECRETS" not in Path(config.__file__).read_text(encoding="utf-8")  # only hashes are kept
 
 
+def test_production_cors_origin_must_match_the_public_app_domain():
+    values = {
+        "ENVIRONMENT": "production",
+        "APP_DOMAIN": "assistant.example.org",
+        "ALLOWED_ORIGINS": "https://untrusted.example.org",
+        "JWT_SECRET": secrets.token_urlsafe(48),
+        "ADMIN_API_KEY": "",
+        "SUPER_ADMIN_EMAIL": "",
+        "SUPER_ADMIN_PASSWORD": "",
+    }
+    assert any("ALLOWED_ORIGINS" in error for error in security_settings_errors(Settings(**values)))
+
+
+def test_production_debug_mode_is_rejected():
+    values = {
+        "ENVIRONMENT": "production",
+        "APP_DOMAIN": "assistant.example.org",
+        "ALLOWED_ORIGINS": "https://assistant.example.org",
+        "DEBUG": True,
+        "JWT_SECRET": secrets.token_urlsafe(48),
+        "ADMIN_API_KEY": "",
+        "SUPER_ADMIN_EMAIL": "",
+        "SUPER_ADMIN_PASSWORD": "",
+    }
+    assert any("DEBUG must be False" in error for error in security_settings_errors(Settings(**values)))
+
+
 def test_no_document_download_routes_exist():
     """Verify that no public route exists allowing direct document downloads."""
     resp = client.get("/documents/SAP_MM_Materials_Management_Manual.pdf")
