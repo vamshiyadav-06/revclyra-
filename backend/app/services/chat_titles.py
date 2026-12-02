@@ -27,6 +27,7 @@ _END_TO_END = re.compile(r"^(?:explain |describe )?(?:the )?end[- ]to[- ]end (?:
 _DEFINITION = re.compile(r"^(?:what (?:is|are)|what['’]s|(?:explain|define|describe)(?: to me)?|tell me about) (.+)$", re.I)
 _PROCEDURE = re.compile(r"^how (?:(?:can|do|should) (?:i|we|you)|to) (.+)$", re.I)
 _EXPLAIN_HOW = re.compile(r"^(?:explain )?how does (.+) work$", re.I)
+_POSTING_HANDOFF = re.compile(r"^(?:explain )?(how (?:does|do) .+? post to) .+$", re.I)
 _RFP = re.compile(r"^(?:create|draft|write|generate|prepare|build|i (?:want|need|would like)) (?:an? |the )?rfp\b", re.I)
 _GREETING = re.compile(r"^(?:hi|hello|hey)(?: there| everyone)?$|^good (?:morning|afternoon|evening)$", re.I)
 _ASSISTANT_IDENTITY = re.compile(
@@ -57,6 +58,7 @@ def summarize_question(question: str, *, has_attachments: bool = False) -> str:
     definition = _DEFINITION.fullmatch(topic)
     procedure = _PROCEDURE.fullmatch(topic)
     how = _EXPLAIN_HOW.fullmatch(topic)
+    posting_handoff = _POSTING_HANDOFF.fullmatch(topic)
     codes = _CODE_LIST.fullmatch(topic)
     listing = _LIST.fullmatch(topic)
     if _ASSISTANT_IDENTITY.fullmatch(topic):
@@ -65,6 +67,9 @@ def summarize_question(question: str, *, has_attachments: bool = False) -> str:
         topic = f"{comparison[1]} vs {comparison[2]}"
     elif end_to_end:
         topic = f"{end_to_end[1]} Process Overview"
+    elif posting_handoff:
+        # Keep the established compact title for posting handoff questions.
+        topic = f"{posting_handoff[1]}..."
     elif definition:
         topic = definition[1]
     elif procedure:
@@ -85,7 +90,7 @@ def summarize_question(question: str, *, has_attachments: bool = False) -> str:
         return "SAP BRIM Question" if _SAP_TERMS.search(topic) or context else "General Question"
 
     topic = _SAP_TERMS.sub(lambda match: "FI-CA" if match[0].lower() == "fica" else match[0].upper(), topic)
-    topic = topic.strip(" ?!.,")
+    topic = topic.strip(" ?!,")
     if not topic or topic.casefold() == DEFAULT_CHAT_TITLE.casefold():
         return "Document Discussion" if has_attachments else "Chat Discussion"
     if len(topic) > MAX_TITLE_LENGTH:

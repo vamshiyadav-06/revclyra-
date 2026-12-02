@@ -14,6 +14,8 @@ from backend.app.services.chat_titles import DEFAULT_CHAT_TITLE, MAX_TITLE_LENGT
     ("What's the difference between SAP CI and FI-CA?", "SAP CI vs FI-CA"),
     ("How do I configure recurring billing?", "Configure recurring billing"),
     ("Hi!\nHow does SAP Convergent Invoicing work?", "SAP Convergent Invoicing Overview"),
+    ("How does Convergent Invoicing post to FI-CA?", "How does Convergent Invoicing post to..."),
+    ("Please explain how does SAP CI post to FI-CA?", "How does SAP CI post to..."),
     ("What is SAP Convergent Charging?", "SAP Convergent Charging"),
     ("Create an RFP for subscription billing", "RFP Draft for subscription billing"),
     ("What’s FI-CA?", "FI-CA"),

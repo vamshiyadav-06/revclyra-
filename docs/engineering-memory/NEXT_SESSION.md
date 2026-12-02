@@ -1,5 +1,10 @@
 # Next session handover
 
+## Posting handoff chat title regression (2026-12-02)
+
+* Added a title rule for “How does … post to …?” prompts. Both streaming entry points now persist the expected compact title for the Convergent Invoicing example. The existing endpoint assertions were retained, and title coverage includes the plain and “please explain” forms.
+* All 44 focused tests in `test_answer_endpoint_consistency.py`, `test_chat_titles.py`, and `test_chat_modes.py` passed on the isolated test database. The rerun used process-local rate limiting to match CI. The full CI suite was not rerun.
+
 ## Chat sidebar action menu (2026-12-02)
 
 * On fine-pointer devices, the pin and three-dot controls appear only for the hovered row, keyboard focus, or an open menu. Selected rows no longer show controls at rest. Touch devices keep the controls visible.
