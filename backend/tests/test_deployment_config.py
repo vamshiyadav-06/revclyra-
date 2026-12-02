@@ -220,6 +220,7 @@ def test_web_image_builds_the_app_and_proxies_the_api_with_streaming():
     assert "reverse_proxy backend:8000" in api_block and "flush_interval -1" in api_block
     assert "try_files {path} /index.html" in caddyfile
     assert "frame-ancestors 'none'" in caddyfile
+    assert "protocols tls1.2 tls1.3" in caddyfile
     assert "VITE_REGISTRATION_ENABLED" in dockerfile
     assert _compose()["services"]["web"]["build"]["args"]["VITE_REGISTRATION_ENABLED"] == "${REGISTRATION_ENABLED:-False}"
 
