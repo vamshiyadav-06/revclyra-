@@ -192,6 +192,15 @@ def extract_knowledge_pdf_pages(path: Path, first_page: int, last_page: int) -> 
 def extract_from_docx(filename: str, file_bytes: bytes) -> Dict[str, Any]:
     """Extracts text from Word DOCX bytes including paragraphs, headings, and tables."""
     try:
+        # DOCX is a ZIP container. Validate its archive budget before python-docx opens and
+        # inflates members, otherwise a compressed upload can exhaust parser memory/CPU.
+        archive = _open_zip(file_bytes, "DOCX")
+        try:
+            names = set(archive.namelist())
+            if "[Content_Types].xml" not in names or "word/document.xml" not in names:
+                raise ValueError("This is not a valid DOCX document.")
+        finally:
+            archive.close()
         import docx
         doc = docx.Document(io.BytesIO(file_bytes))
         paragraphs: List[str] = []

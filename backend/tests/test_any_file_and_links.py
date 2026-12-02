@@ -105,6 +105,14 @@ def test_zip_bomb_is_refused_before_unpacking():
         extract_document("bomb.pptx", bomb)
 
 
+def test_docx_zip_bomb_and_fake_docx_are_refused_before_parser_open():
+    bomb = _zip({"word/document.xml": "A" * (61 * 1024 * 1024)})
+    with pytest.raises(ValueError, match="too large"):
+        extract_document("bomb.docx", bomb)
+    with pytest.raises(ValueError, match="valid DOCX"):
+        extract_document("fake.docx", _zip({"not-document.txt": "text"}))
+
+
 # ---- endpoints ----------------------------------------------------------------------------------------
 
 @pytest.fixture

@@ -395,12 +395,21 @@ def _load_yaml_rejecting_duplicate_keys(path):
         return yaml.SafeLoader.construct_mapping(loader, node, deep)
 
     StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct)
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=StrictLoader)
+    # StrictLoader is a SafeLoader subclass; the custom constructor only detects duplicate keys and
+    # delegates mapping construction to SafeLoader, which rejects Python object/apply tags.
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=StrictLoader)  # nosec B506
 
 
 def test_compose_files_have_no_duplicate_keys():
     for name in ("docker-compose.prod.yml", "docker-compose.yml", "docker-compose.e2e.yml"):
         _load_yaml_rejecting_duplicate_keys(ROOT_DIR / name)
+
+
+def test_strict_yaml_loader_rejects_python_object_tags(tmp_path):
+    malicious = tmp_path / "unsafe.yml"
+    malicious.write_text("value: !!python/object/apply:os.system ['echo unsafe']\n", encoding="utf-8")
+    with pytest.raises(yaml.constructor.ConstructorError):
+        _load_yaml_rejecting_duplicate_keys(malicious)
 
 
 def test_backend_grace_period_outlasts_the_shutdown_drain():

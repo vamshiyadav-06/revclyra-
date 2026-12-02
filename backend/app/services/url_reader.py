@@ -11,15 +11,18 @@ The server fetches the URL on the user's behalf, so this is the classic SSRF sur
 The fetched content goes through the same extractors as uploads and is treated as untrusted data.
 """
 
-import ipaddress
 import logging
 import mimetypes
 import re
-import socket
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
+
+from backend.app.config import settings
+from backend.app.security.safe_http import SafeHttpError, safe_http
+from backend.app.security.ssrf_protection import OutboundPolicy
+from backend.app.security.url_policy import UrlPolicyError, validate_url as validate_destination
 
 from backend.app.services.document_extractor import (
     TRUNCATION_MARKER,
@@ -81,98 +84,44 @@ def extract_urls(text: str, limit: int = 3) -> List[str]:
     return found
 
 
-def _is_public(address: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(address.split("%", 1)[0])
-    except ValueError:
-        return False
-    if ip.version == 6 and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_global and not ip.is_multicast
-
-
-def _resolve_public(host: str, port: int) -> str:
-    """The IP to connect to: the first address of `host`, only if EVERY address it resolves to is public."""
-    try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise UrlReadError("The link's address could not be found.") from exc
-    addresses = [info[4][0] for info in infos]
-    if not addresses or not all(_is_public(a) for a in addresses):
-        raise UrlReadError("That link points to a private or internal address, so it cannot be opened.")
-    return addresses[0]
-
-
 def validate_url(url: str) -> Tuple[str, str, int, str]:
     """(normalised url, host, port, pinned IP) for a link the server may open; UrlReadError otherwise."""
-    url = (url or "").strip()
-    if not url or len(url) > 2000:
-        raise UrlReadError("Enter a valid web link (http or https).")
-    parts = urlsplit(url)
-    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
-        raise UrlReadError("Only http and https links can be read.")
-    if parts.username or parts.password:
-        raise UrlReadError("Links that contain a username or password cannot be read.")
     try:
-        port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
-    except ValueError as exc:
-        raise UrlReadError("That link is not valid.") from exc
-    if port not in ALLOWED_PORTS:
-        raise UrlReadError("That link uses a port that cannot be opened.")
-    host = parts.hostname.lower()
-    return url, host, port, _resolve_public(host, port)
+        policy = OutboundPolicy(
+            "user_link",
+            tuple(x.strip() for x in settings.ALLOWED_LINK_HOSTS.split(",") if x.strip()),
+            MAX_URL_BYTES,
+            URL_TIMEOUT_SECONDS,
+        )
+        validated = validate_destination(url, allowed_domains=policy.allowed_domains)
+        return validated.url, validated.hostname, validated.port, validated.pinned_address
+    except (UrlPolicyError, IndexError) as exc:
+        raise UrlReadError(str(exc) or "Enter a valid HTTPS web link.") from exc
 
 
 def _fetch(url: str) -> Tuple[str, str, bytes, Optional[str]]:
-    """(final url, content type, body, content-disposition filename). Follows redirects itself, re-validating each."""
-    for _ in range(MAX_REDIRECTS + 1):
-        url, host, port, ip = validate_url(url)
-        parts = urlsplit(url)
-        scheme = parts.scheme.lower()
-        netloc_ip = f"[{ip}]" if ":" in ip else ip
-        default_port = 443 if scheme == "https" else 80
-        pinned = parts._replace(netloc=netloc_ip if port == default_port else f"{netloc_ip}:{port}").geturl()
-        headers = {
-            "Host": host if port == default_port else f"{host}:{port}",
-            "User-Agent": USER_AGENT,
-            "Accept": "text/html,application/xhtml+xml,application/pdf,text/plain,*/*;q=0.5",
-            "Accept-Encoding": "gzip, deflate",
-        }
-        try:
-            with httpx.Client(timeout=URL_TIMEOUT_SECONDS, follow_redirects=False, trust_env=False) as client:
-                with client.stream("GET", pinned, headers=headers, extensions={"sni_hostname": host}) as response:
-                    if response.status_code in (301, 302, 303, 307, 308):
-                        location = response.headers.get("location")
-                        if not location:
-                            raise UrlReadError("The link redirected without a destination.")
-                        url = urljoin(url, location)
-                        continue
-                    if response.status_code >= 400:
-                        raise UrlReadError(f"The website answered with an error ({response.status_code}), so the page could not be read.")
-                    declared = response.headers.get("content-length")
-                    if declared and declared.isdigit() and int(declared) > MAX_URL_BYTES:
-                        raise UrlReadError("That page or file is larger than the 10MB limit.")
-                    body = bytearray()
-                    for chunk in response.iter_bytes():
-                        body.extend(chunk)
-                        if len(body) > MAX_URL_BYTES:
-                            raise UrlReadError("That page or file is larger than the 10MB limit.")
-                    disposition = response.headers.get("content-disposition", "")
-                    match = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", disposition, re.IGNORECASE)
-                    return (
-                        url,
-                        response.headers.get("content-type", "").split(";")[0].strip().lower(),
-                        bytes(body),
-                        unquote(match.group(1)) if match else None,
-                    )
-        except UrlReadError:
-            raise
-        except httpx.TimeoutException as exc:
-            raise UrlReadError("The website took too long to answer.") from exc
-        except httpx.HTTPError as exc:
-            logger.info("URL fetch failed (%s)", type(exc).__name__)
-            raise UrlReadError("The website could not be reached.") from exc
-    raise UrlReadError("The link redirected too many times.")
+    """Fetch through the centralized SSRF-safe client with bounded streaming."""
+    policy = OutboundPolicy(
+        "user_link",
+        tuple(x.strip() for x in settings.ALLOWED_LINK_HOSTS.split(",") if x.strip()),
+        MAX_URL_BYTES,
+        URL_TIMEOUT_SECONDS,
+    )
+    try:
+        final_url, headers, body = safe_http(policy, max_redirects=MAX_REDIRECTS).get_bytes(
+            url,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "text/html,application/xhtml+xml,application/pdf,text/plain,*/*;q=0.5",
+                "Accept-Encoding": "gzip, deflate",
+            },
+            max_bytes=MAX_URL_BYTES,
+        )
+        disposition = headers.get("content-disposition", "")
+        match = re.search(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)", disposition, re.IGNORECASE)
+        return final_url, headers.get("content-type", "").split(";")[0].strip().lower(), body, unquote(match.group(1)) if match else None
+    except SafeHttpError as exc:
+        raise UrlReadError(str(exc)) from exc
 
 
 def _filename_for(url: str, content_type: str, disposition_name: Optional[str]) -> str:

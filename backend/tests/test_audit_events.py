@@ -125,6 +125,24 @@ def test_audit_events_endpoint_is_admin_only_and_filterable(people):
         assert not {"password", "password_hash", "unlock_key", "token"} & set(event.get("details") or {})
 
 
+def test_denied_admin_access_is_recorded_without_credentials(people):
+    db, _, member = people
+    with TestClient(app) as client:
+        response = client.get("/api/admin/system-health", headers=bearer(member))
+    assert response.status_code == 403
+    denied = events(db, action="admin_access", outcome="denied", actor_id=member.id)
+    assert denied and denied[0].details == '{"reason": "not_admin"}'
+
+
+def test_anonymous_admin_access_is_recorded_without_credentials(people):
+    db, _, _ = people
+    with TestClient(app) as client:
+        response = client.get("/api/admin/system-health")
+    assert response.status_code == 401
+    denied = events(db, action="admin_access", outcome="denied", actor_type="anonymous")
+    assert denied and denied[0].details == '{"reason": "authentication_required"}'
+
+
 def test_audit_write_failure_never_breaks_the_request():
     from backend.app.services import audit_log
     with patch.object(audit_log, "SessionLocal", side_effect=RuntimeError("db down")):

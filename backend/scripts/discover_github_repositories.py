@@ -13,8 +13,8 @@ import os
 import sys
 import json
 import time
+import urllib.parse
 import urllib.request
-import urllib.error
 import logging
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -23,6 +23,8 @@ from typing import List, Dict, Any, Optional
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
+
+from backend.app.security.safe_http import SafeHttpError, safe_http
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("discovery")
@@ -62,16 +64,13 @@ def query_github_api(url: str) -> Optional[Dict[str, Any]]:
         req.add_header("Authorization", f"token {token}")
 
     try:
-        with urllib.request.urlopen(req, timeout=10) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        if e.code == 403:
-            logger.warning(f"GitHub API rate limit reached (HTTP 403) for {url}")
-        else:
-            logger.warning(f"GitHub API error {e.code} for {url}: {e.reason}")
-        return None
-    except Exception as e:
+        _, _, body = safe_http("github").get_bytes(url, headers=req.headers, max_bytes=2 * 1024 * 1024)
+        return json.loads(body.decode("utf-8"))
+    except SafeHttpError as e:
         logger.warning(f"Network error querying GitHub API for {url}: {e}")
+        return None
+    except (UnicodeError, json.JSONDecodeError) as e:
+        logger.warning("Invalid GitHub API response (%s)", type(e).__name__)
         return None
 
 

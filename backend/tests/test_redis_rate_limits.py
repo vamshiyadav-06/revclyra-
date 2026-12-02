@@ -79,18 +79,21 @@ class _DownRedis:
     hit = count = clear = reset = check = _fail
 
 
-def test_redis_outage_degrades_to_per_process_limits_instead_of_failing_requests(monkeypatch):
+def test_redis_outage_fails_closed_in_production(monkeypatch):
     monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
     down = _DownRedis()
     limiter = ratelimit.RateLimiter(backend=down)
 
-    assert [limiter.allow("answer", "ip:1.2.3.4", 2, 60) for _ in range(3)] == [True, True, False]
+    assert limiter.allow("answer", "ip:1.2.3.4", 2, 60) is False
+    assert limiter.allow("answer", "ip:1.2.3.4", 2, 60) is False
     assert down.calls == 1, "Redis is not retried on every request while it is down"
     assert limiter.check() is False  # /health still reports the outage
 
 
 def test_login_lockout_keeps_working_while_redis_is_down(monkeypatch):
     monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
     monkeypatch.setattr(settings, "LOGIN_MAX_FAILURES", 3)
     limiter = ratelimit.RateLimiter(backend=_DownRedis())
 
@@ -101,8 +104,29 @@ def test_login_lockout_keeps_working_while_redis_is_down(monkeypatch):
     assert limiter.account_locked("a@x.com") is False
 
 
-def test_redis_is_used_again_after_the_retry_pause(monkeypatch):
+def test_redis_outage_recovers_to_shared_store(monkeypatch):
     monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "production")
+
+    class Flaky:
+        up = False
+        def hit(self, *_a):
+            if not self.up:
+                raise ConnectionError("down")
+            return True
+
+    flaky = Flaky()
+    limiter = ratelimit.RateLimiter(backend=flaky)
+    assert limiter.allow("auth", "ip:9", 5, 60) is False
+    flaky.up = True
+    limiter._redis_retry_at = 1.0
+    assert limiter.allow("auth", "ip:9", 5, 60) is True
+    assert limiter._redis_retry_at == 0.0
+
+
+def test_development_fallback_is_used_again_after_the_retry_pause(monkeypatch):
+    monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True)
+    monkeypatch.setattr(settings, "ENVIRONMENT", "development")
 
     class Flaky:
         up = False

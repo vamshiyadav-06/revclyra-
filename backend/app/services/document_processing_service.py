@@ -17,6 +17,7 @@ from sqlalchemy import or_, desc, func
 
 from backend.app.config import settings
 from backend.app.security.log_safety import privacy_fingerprint
+from backend.app.security.uploads import scan_upload
 from backend.app.database import SessionLocal
 from backend.app.models.document import Document
 from backend.app.models.chunk import DocumentChunk
@@ -464,6 +465,7 @@ class DocumentProcessingService:
         prefix = source.read(2048)
         source.seek(0)
         validate_upload_signature(filename, prefix)
+        scan_upload(source, filename)
 
         hasher = hashlib.sha256()
         file_size = 0
