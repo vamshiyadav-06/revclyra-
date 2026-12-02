@@ -1,8 +1,11 @@
 import io
 import re
+import threading
+import time
 import logging
+from contextlib import contextmanager
 from functools import lru_cache
-from typing import Callable, Dict, Any, List, Optional
+from typing import Callable, Dict, Any, Iterator, List, Optional
 from pathlib import Path
 from backend.app.config import settings
 from backend.app.security.log_safety import privacy_fingerprint
@@ -132,18 +135,184 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
     }
 
 
+_PDF_READER_LOCAL = threading.local()
+
+
+class PDFPageReader:
+    """Opens a PDF once and reuses the handle across 25-page segments on the owning worker thread.
+
+    Supports PyMuPDF (primary) with pypdf fallback, enforces MAX_PDF_PAGES, and always closes
+    underlying file resources in __exit__/close(). Never shared across threads.
+    """
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self._resolved = str(self.path.resolve())
+        self._backend: Optional[str] = None
+        self._doc: Any = None
+        self.page_count: int = 0
+        self._open()
+
+    def _open(self) -> None:
+        from backend.app.ingestion.perf import get_active_tracker, record_pdf_open
+        tracker = get_active_tracker()
+        try:
+            import fitz
+            t0 = time.perf_counter() if tracker else 0.0
+            doc = fitz.open(str(self.path))
+            count = len(doc)
+            if tracker:
+                record_pdf_open(time.perf_counter() - t0)
+            if count > settings.MAX_PDF_PAGES:
+                doc.close()
+                raise PDFPageLimitError(f"PDF exceeds the configured {settings.MAX_PDF_PAGES}-page limit.")
+            self._backend = "fitz"
+            self._doc = doc
+            self.page_count = count
+            return
+        except PDFPageLimitError:
+            raise
+        except Exception as e_fitz:
+            logger.warning("PyMuPDF could not open document_ref=%s (%s); trying pypdf.",
+                           privacy_fingerprint(self.path.name), type(e_fitz).__name__)
+        try:
+            import pypdf
+            t0 = time.perf_counter() if tracker else 0.0
+            reader = pypdf.PdfReader(str(self.path))
+            count = len(reader.pages)
+            if tracker:
+                record_pdf_open(time.perf_counter() - t0)
+            if count > settings.MAX_PDF_PAGES:
+                raise PDFPageLimitError(f"PDF exceeds the configured {settings.MAX_PDF_PAGES}-page limit.")
+            self._backend = "pypdf"
+            self._doc = reader
+            self.page_count = count
+        except PDFPageLimitError:
+            raise
+        except Exception as e_pypdf:
+            raise ValueError(f"Failed to open PDF ({type(e_pypdf).__name__})") from e_pypdf
+
+    def extract_pages(
+        self,
+        first_page: int,
+        last_page: int,
+        clean: Callable[[str], str] = clean_extracted_text,
+    ) -> List[Dict[str, Any]]:
+        if self._doc is None:
+            raise RuntimeError("PDFPageReader is closed.")
+        from backend.app.ingestion.perf import get_active_tracker
+        tracker = get_active_tracker()
+        last = min(last_page, self.page_count)
+        pages: List[Dict[str, Any]] = []
+        if self._backend == "fitz":
+            try:
+                for page_num in range(first_page, last + 1):
+                    if tracker:
+                        t_ext = time.perf_counter()
+                        raw_text = self._doc[page_num - 1].get_text("text") or ""
+                        tracker.add_stage("page_extraction_s", time.perf_counter() - t_ext)
+                        t_clean = time.perf_counter()
+                        cleaned = clean(raw_text)
+                        tracker.add_stage("text_preprocessing_s", time.perf_counter() - t_clean)
+                    else:
+                        cleaned = clean(self._doc[page_num - 1].get_text("text") or "")
+                    pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
+                return pages
+            except Exception as e_fitz:
+                logger.warning("PyMuPDF page-range extraction failed for document_ref=%s (%s); falling back to pypdf.",
+                               privacy_fingerprint(self.path.name), type(e_fitz).__name__)
+                self.close()
+                import pypdf
+                from backend.app.ingestion.perf import record_pdf_open
+                t_open = time.perf_counter() if tracker else 0.0
+                self._doc = pypdf.PdfReader(str(self.path))
+                if tracker:
+                    record_pdf_open(time.perf_counter() - t_open)
+                self._backend = "pypdf"
+                self.page_count = len(self._doc.pages)
+                last = min(last_page, self.page_count)
+
+        pages = []
+        for page_num in range(first_page, last + 1):
+            if tracker:
+                t_ext = time.perf_counter()
+                raw_text = self._doc.pages[page_num - 1].extract_text() or ""
+                tracker.add_stage("page_extraction_s", time.perf_counter() - t_ext)
+                t_clean = time.perf_counter()
+                cleaned = clean(raw_text)
+                tracker.add_stage("text_preprocessing_s", time.perf_counter() - t_clean)
+            else:
+                cleaned = clean(self._doc.pages[page_num - 1].extract_text() or "")
+            pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
+        return pages
+
+    def close(self) -> None:
+        doc = self._doc
+        self._doc = None
+        if doc is not None:
+            close_fn = getattr(doc, "close", None)
+            if callable(close_fn):
+                try:
+                    close_fn()
+                except Exception:
+                    pass
+
+    def __enter__(self) -> "PDFPageReader":
+        return self
+
+    def __exit__(self, *_exc) -> bool:
+        self.close()
+        return False
+
+
+@contextmanager
+def open_knowledge_pdf_reader(path: Path) -> Iterator[Optional[PDFPageReader]]:
+    """Context manager that opens a PDF once per attempt and binds it to the current thread."""
+    if not getattr(settings, "INGESTION_PHASE3_PDF_REUSE_ENABLED", True):
+        yield None
+        return
+    reader = PDFPageReader(path)
+    prev = getattr(_PDF_READER_LOCAL, "reader", None)
+    _PDF_READER_LOCAL.reader = reader
+    try:
+        yield reader
+    finally:
+        _PDF_READER_LOCAL.reader = prev
+        reader.close()
+
+
+def _get_bound_pdf_reader(path: Path) -> Optional[PDFPageReader]:
+    if not getattr(settings, "INGESTION_PHASE3_PDF_REUSE_ENABLED", True):
+        return None
+    reader = getattr(_PDF_READER_LOCAL, "reader", None)
+    if reader is not None and reader._doc is not None and reader._resolved == str(Path(path).resolve()):
+        return reader
+    return None
+
+
 def pdf_page_count(path: Path) -> int:
     """Number of pages, read from the file without loading page content (PyMuPDF, then pypdf)."""
+    bound = _get_bound_pdf_reader(path)
+    if bound is not None:
+        return bound.page_count
+    from backend.app.ingestion.perf import get_active_tracker, record_pdf_open
+    tracker = get_active_tracker()
     try:
         import pymupdf as fitz
+        t0 = time.perf_counter() if tracker else 0.0
         with fitz.open(str(path)) as doc:
             count = len(doc)
+        if tracker:
+            record_pdf_open(time.perf_counter() - t0)
     except Exception as e_fitz:
         logger.warning("PyMuPDF could not open document_ref=%s (%s); trying pypdf.",
                        privacy_fingerprint(path.name), type(e_fitz).__name__)
         try:
             import pypdf
+            t0 = time.perf_counter() if tracker else 0.0
             count = len(pypdf.PdfReader(str(path)).pages)
+            if tracker:
+                record_pdf_open(time.perf_counter() - t0)
         except Exception as e_pypdf:
             raise ValueError(f"Failed to open PDF ({type(e_pypdf).__name__})") from e_pypdf
     if count > settings.MAX_PDF_PAGES:
@@ -156,13 +325,29 @@ def extract_pdf_pages(path: Path, first_page: int, last_page: int,
     """Cleaned text of pages first_page..last_page (1-based, inclusive), the same per-page result as
     extract_from_pdf. Only that range is read, so memory stays bounded for very large documents. Knowledge-base
     ingestion passes clean=clean_knowledge_text. A last_page beyond the document stops at its last page."""
+    bound = _get_bound_pdf_reader(path)
+    if bound is not None:
+        return bound.extract_pages(first_page, last_page, clean=clean)
     pages: List[Dict[str, Any]] = []
+    from backend.app.ingestion.perf import get_active_tracker, record_pdf_open
+    tracker = get_active_tracker()
     try:
         import pymupdf as fitz
+        t_open = time.perf_counter() if tracker else 0.0
         with fitz.open(str(path)) as doc:
+            if tracker:
+                record_pdf_open(time.perf_counter() - t_open)
             last = min(last_page, len(doc))
             for page_num in range(first_page, last + 1):
-                cleaned = clean(doc[page_num - 1].get_text("text") or "")
+                if tracker:
+                    t_ext = time.perf_counter()
+                    raw_text = doc[page_num - 1].get_text("text") or ""
+                    tracker.add_stage("page_extraction_s", time.perf_counter() - t_ext)
+                    t_clean = time.perf_counter()
+                    cleaned = clean(raw_text)
+                    tracker.add_stage("text_preprocessing_s", time.perf_counter() - t_clean)
+                else:
+                    cleaned = clean(doc[page_num - 1].get_text("text") or "")
                 pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
         return pages
     except Exception as e_fitz:
@@ -170,11 +355,22 @@ def extract_pdf_pages(path: Path, first_page: int, last_page: int,
                        privacy_fingerprint(path.name), type(e_fitz).__name__)
     try:
         import pypdf
+        t_open = time.perf_counter() if tracker else 0.0
         reader = pypdf.PdfReader(str(path))
+        if tracker:
+            record_pdf_open(time.perf_counter() - t_open)
         last = min(last_page, len(reader.pages))
         pages = []
         for page_num in range(first_page, last + 1):
-            cleaned = clean(reader.pages[page_num - 1].extract_text() or "")
+            if tracker:
+                t_ext = time.perf_counter()
+                raw_text = reader.pages[page_num - 1].extract_text() or ""
+                tracker.add_stage("page_extraction_s", time.perf_counter() - t_ext)
+                t_clean = time.perf_counter()
+                cleaned = clean(raw_text)
+                tracker.add_stage("text_preprocessing_s", time.perf_counter() - t_clean)
+            else:
+                cleaned = clean(reader.pages[page_num - 1].extract_text() or "")
             pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
         return pages
     except Exception as e_pypdf:

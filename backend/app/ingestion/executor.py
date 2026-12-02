@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import threading
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,8 +25,13 @@ from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
+from backend.app.database import NUL, NUL_REPLACEMENT
 from backend.app.ingestion import task_queue as q
+from backend.app.ingestion.embedding_cache import build_embed_cache_context, embedding_cache
 from backend.app.ingestion.paths import document_file_path
+from backend.app.ingestion.perf import (
+    IngestionPerfTracker, bind_tracker, get_active_tracker, is_perf_enabled, make_doc_ref, measure_active,
+)
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.chunk_embedding import ChunkEmbedding  # noqa: F401  (table must be mapped)
 from backend.app.models.document import Document
@@ -33,9 +39,9 @@ from backend.app.models.ingestion import IngestionStagedChunk, IngestionTask, TA
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.services.document_extractor import (
     PDFPageLimitError, clean_knowledge_text, extract_document, extract_knowledge_pdf_pages, extract_pdf_pages,
-    pdf_page_count,
+    open_knowledge_pdf_reader, pdf_page_count,
 )
-from backend.app.services.document_service import document_service
+from backend.app.services.document_service import bind_document_metadata_cache, document_service
 from backend.app.services.embedding_service import embedding_service
 from backend.app.services.embedding_storage import build_active_profile_rows
 from backend.app.services.sap_release import record_document_release
@@ -95,17 +101,34 @@ class TaskContext:
         check_control: Callable[[], Optional[str]] = lambda: None,
         wait_for_resources: Callable[[], bool] = lambda: False,
         on_index_changed: Callable[[], None] = lambda: None,
+        worker_concurrency: int = 1,
+        worker_active_slots: Callable[[], int] = lambda: 1,
     ):
         self.worker_id = worker_id
         # Returns None to continue, or "pause" / "cancel" / "release" / "lost".
         self.check_control = check_control
         self.wait_for_resources = wait_for_resources
         self.on_index_changed = on_index_changed
+        self.worker_concurrency = worker_concurrency
+        self.worker_active_slots = worker_active_slots
 
 
 def _embed(texts: List[str]) -> List[List[float]]:
-    with EMBED_LOCK:
-        return embedding_service.embed_batch(texts)
+    tracker = get_active_tracker()
+    if tracker is None:
+        with EMBED_LOCK:
+            return embedding_service.embed_batch(texts)
+    t_wait = time.perf_counter()
+    EMBED_LOCK.acquire()
+    tracker.add_stage("embedding_lock_wait_s", time.perf_counter() - t_wait)
+    try:
+        t_emb = time.perf_counter()
+        vectors = embedding_service.embed_batch(texts)
+        tracker.add_stage("embedding_s", time.perf_counter() - t_emb)
+        tracker.embeddings_generated += len(vectors)
+        return vectors
+    finally:
+        EMBED_LOCK.release()
 
 
 # Text formats that ingest.py splits on their markdown headings; the queue reads them the same way.
@@ -158,81 +181,227 @@ def _resume_section_state(db: Session, task: IngestionTask) -> Tuple[str, str]:
     return row.section, subsection
 
 
-def _stage_chunks(db: Session, task: IngestionTask, document: Document, chunks: List[Dict]) -> int:
+def _embed_batch_size() -> int:
+    if getattr(settings, "INGESTION_PHASE2_BATCH_OPT_ENABLED", True):
+        return max(1, int(getattr(settings, "INGESTION_EMBED_BATCH_SIZE", EMBED_BATCH_SIZE)))
+    return EMBED_BATCH_SIZE
+
+
+def _sanitize_nul(value: Optional[str]) -> Optional[str]:
+    if isinstance(value, str) and NUL in value:
+        return value.replace(NUL, NUL_REPLACEMENT)
+    return value
+
+
+def _embed_with_cache(
+    texts: List[str],
+    allowed_groups=None,
+    use_cache: bool = True,
+) -> List[List[float]]:
+    if not texts:
+        return []
+    if not (use_cache and getattr(settings, "INGESTION_EMBED_CACHE_ENABLED", True)):
+        return _embed(texts)
+    tracker = get_active_tracker()
+    try:
+        ctx = build_embed_cache_context(allowed_groups, profile_key="minilm")
+        t_lu = time.perf_counter()
+        hits, misses, keys = embedding_cache.lookup_batch(texts, ctx)
+        if tracker:
+            tracker.add_stage("cache_lookup_s", time.perf_counter() - t_lu)
+            tracker.cache_hits += len(hits)
+            tracker.cache_misses += len(misses)
+    except Exception as err:
+        logger.warning("Embedding cache lookup fallback triggered (%s)", type(err).__name__)
+        return _embed(texts)
+
+    if not misses:
+        return [hits[i] for i in range(len(texts))]
+
+    # Deduplicate repeated miss keys within this batch and re-check under EMBED_LOCK
+    # so simultaneous workers do not recompute identical inputs.
+    t_wait = time.perf_counter() if tracker else 0.0
+    EMBED_LOCK.acquire()
+    if tracker:
+        tracker.add_stage("embedding_lock_wait_s", time.perf_counter() - t_wait)
+    try:
+        try:
+            post_hits, _, _ = embedding_cache.lookup_batch([texts[i] for i in misses], ctx)
+        except Exception:
+            post_hits = {}
+        still_missing_indices: List[int] = []
+        for pos, orig_idx in enumerate(misses):
+            if pos in post_hits:
+                hits[orig_idx] = post_hits[pos]
+            else:
+                still_missing_indices.append(orig_idx)
+
+        unique_keys: List[str] = []
+        unique_texts: List[str] = []
+        seen_key_to_vec_idx: Dict[str, int] = {}
+        for orig_idx in still_missing_indices:
+            k = keys[orig_idx]
+            if k not in seen_key_to_vec_idx:
+                seen_key_to_vec_idx[k] = len(unique_texts)
+                unique_keys.append(k)
+                unique_texts.append(texts[orig_idx])
+
+        if unique_texts:
+            t_emb = time.perf_counter() if tracker else 0.0
+            computed = embedding_service.embed_batch(unique_texts)
+            if tracker:
+                tracker.add_stage("embedding_s", time.perf_counter() - t_emb)
+                tracker.embeddings_generated += len(computed)
+            if len(computed) != len(unique_texts):
+                raise RuntimeError("Embedding service returned an unexpected vector count.")
+            try:
+                embedding_cache.store_batch(unique_keys, computed, ctx.embedding_dim)
+            except Exception as err:
+                logger.warning("Embedding cache store skipped (%s)", type(err).__name__)
+            for orig_idx in still_missing_indices:
+                hits[orig_idx] = computed[seen_key_to_vec_idx[keys[orig_idx]]]
+    finally:
+        EMBED_LOCK.release()
+    return [hits[i] for i in range(len(texts))]
+
+
+_USE_CACHE_LOCAL = threading.local()
+
+
+def _stage_chunks(
+    db: Session,
+    task: IngestionTask,
+    document: Document,
+    chunks: List[Dict],
+) -> int:
     """Embeds and stages chunks (not committed: the caller commits them with the checkpoint)."""
     start_index = task.chunks_staged
-    for offset in range(0, len(chunks), EMBED_BATCH_SIZE):
-        batch = chunks[offset: offset + EMBED_BATCH_SIZE]
-        vectors = _embed([c["chunk_text"] for c in batch])
+    tracker = get_active_tracker()
+    batch_size = _embed_batch_size()
+    use_cache = bool(getattr(_USE_CACHE_LOCAL, "enabled", True))
+    use_bulk = bool(getattr(settings, "INGESTION_PHASE4_BULK_INSERT_ENABLED", True))
+    bulk_bs = max(1, int(getattr(settings, "INGESTION_DB_BULK_BATCH_SIZE", 500)))
+    allowed_groups = getattr(document, "allowed_groups", None)
+    for offset in range(0, len(chunks), batch_size):
+        batch = chunks[offset: offset + batch_size]
+        texts = [c["chunk_text"] for c in batch]
+        vectors = _embed_with_cache(texts, allowed_groups=allowed_groups, use_cache=use_cache)
+        del texts
         if len(vectors) != len(batch):
             raise RuntimeError("Embedding service returned an unexpected vector count.")
-        for j, chunk in enumerate(batch):
-            meta = dict(chunk.get("metadata", {}))
-            meta["document_id"] = document.id
-            meta["filename"] = document.filename
-            meta["file_type"] = document.file_type
-            db.add(IngestionStagedChunk(
-                id=str(uuid.uuid4()), task_id=task.id, document_id=document.id, document_name=document.filename,
-                chunk_index=start_index + offset + j, page_number=chunk.get("page_number", 1),
-                section=chunk.get("section", "Section"), chunk_text=chunk["chunk_text"],
-                metadata_json=json.dumps(meta), embedding=vectors[j],
-                embedding_model=embedding_service.embedding_model,
-                embedding_version=embedding_service.embedding_version,
-            ))
+        t_stage = time.perf_counter() if tracker else 0.0
+        if use_bulk:
+            mappings = []
+            for j, chunk in enumerate(batch):
+                meta = dict(chunk.get("metadata", {}))
+                meta["document_id"] = document.id
+                meta["filename"] = document.filename
+                meta["file_type"] = document.file_type
+                mappings.append({
+                    "id": str(uuid.uuid4()),
+                    "task_id": task.id,
+                    "document_id": document.id,
+                    "document_name": _sanitize_nul(document.filename),
+                    "chunk_index": start_index + offset + j,
+                    "page_number": chunk.get("page_number", 1),
+                    "section": _sanitize_nul(chunk.get("section", "Section")),
+                    "chunk_text": _sanitize_nul(chunk["chunk_text"]),
+                    "metadata_json": _sanitize_nul(json.dumps(meta)),
+                    "embedding": vectors[j],
+                    "embedding_model": embedding_service.embedding_model,
+                    "embedding_version": embedding_service.embedding_version,
+                })
+            for b_off in range(0, len(mappings), bulk_bs):
+                db.execute(insert(IngestionStagedChunk), mappings[b_off: b_off + bulk_bs])
+            del mappings
+        else:
+            for j, chunk in enumerate(batch):
+                meta = dict(chunk.get("metadata", {}))
+                meta["document_id"] = document.id
+                meta["filename"] = document.filename
+                meta["file_type"] = document.file_type
+                db.add(IngestionStagedChunk(
+                    id=str(uuid.uuid4()), task_id=task.id, document_id=document.id, document_name=document.filename,
+                    chunk_index=start_index + offset + j, page_number=chunk.get("page_number", 1),
+                    section=chunk.get("section", "Section"), chunk_text=chunk["chunk_text"],
+                    metadata_json=json.dumps(meta), embedding=vectors[j],
+                    embedding_model=embedding_service.embedding_model,
+                    embedding_version=embedding_service.embedding_version,
+                ))
+        del vectors
+        if tracker:
+            tracker.add_stage("db_staging_s", time.perf_counter() - t_stage)
     return len(chunks)
 
 
 def _checkpoint(ctx: TaskContext) -> None:
     """Segment boundary: renew the lease, obey pause/cancel/shutdown, and wait while resources are short."""
-    action = ctx.check_control()
+    with measure_active("checkpoint_s"):
+        action = ctx.check_control()
     if action:
         raise Interrupted(action)
-    if ctx.wait_for_resources():
-        action = ctx.check_control()  # the wait may have been long: renew again and re-read the job state
+    with measure_active("resource_wait_s"):
+        waited = ctx.wait_for_resources()
+    if waited:
+        with measure_active("checkpoint_s"):
+            action = ctx.check_control()  # the wait may have been long: renew again and re-read the job state
         if action:
             raise Interrupted(action)
 
 
 def _commit(db: Session, task: IngestionTask, ctx: TaskContext) -> None:
     """Commit only while this worker still holds the task (raises LeaseLost otherwise)."""
-    q.lock_owned(db, task.id, ctx.worker_id)
-    db.commit()
+    tracker = get_active_tracker()
+    with measure_active("db_insert_commit_s"):
+        q.lock_owned(db, task.id, ctx.worker_id)
+        db.commit()
+    if tracker:
+        tracker.sample_memory()
 
 
 def _process_pdf(db: Session, task: IngestionTask, document: Document, path: Path, ctx: TaskContext) -> None:
-    if not task.total_pages:
-        task.total_pages = pdf_page_count(path)
-        document.page_count = task.total_pages
-        _commit(db, task, ctx)
-    # The SAP release is read from the name, title and first three pages, like ingest.py (audit AI-03). A fresh run
-    # re-detects it (a re-processed document never keeps the previous version's release) from the front pages the
-    # segment reads return anyway; only a task resumed before page 3 was read needs a separate front-page read.
-    front_pages: Optional[List[Dict]] = None
-    if task.next_page == 1:
-        front_pages = []
-    elif document.release_checked_at is None:
-        record_document_release(document, _front_pages(path, task.total_pages))
-    segment = max(1, settings.INGESTION_SEGMENT_PAGES)
-    section_state = None
-    while task.next_page <= task.total_pages:
-        _checkpoint(ctx)
-        first = task.next_page
-        last = min(task.total_pages, first + segment - 1)
-        if section_state is None:
-            section_state = _START_SECTION if first == 1 else _resume_section_state(db, task)
-        pages = extract_knowledge_pdf_pages(path, first, last)
-        if front_pages is not None:
-            front_pages.extend(page for page in pages if page.get("page", 0) <= _RELEASE_FRONT_PAGES)
-            if len(front_pages) >= min(_RELEASE_FRONT_PAGES, task.total_pages):
-                record_document_release(document, front_pages)
-                front_pages = None
-        chunks, section_state = _chunk_pages(pages, document.filename, section_state)
-        staged = _stage_chunks(db, task, document, chunks)
-        task.chunks_staged += staged
-        task.next_page = last + 1
-        task.stage = f"Processed pages {first}-{last} of {task.total_pages}"
-        document.stage = task.stage
-        _commit(db, task, ctx)  # chunks and checkpoint together
+    with open_knowledge_pdf_reader(path):
+        if not task.total_pages:
+            task.total_pages = pdf_page_count(path)
+            document.page_count = task.total_pages
+            _commit(db, task, ctx)
+        # The SAP release is read from the name, title and first three pages, like ingest.py (audit AI-03). A fresh run
+        # re-detects it (a re-processed document never keeps the previous version's release) from the front pages the
+        # segment reads return anyway; only a task resumed before page 3 was read needs a separate front-page read.
+        tracker = get_active_tracker()
+        front_pages: Optional[List[Dict]] = None
+        if task.next_page == 1:
+            front_pages = []
+        elif document.release_checked_at is None:
+            with measure_active("metadata_calc_s"):
+                record_document_release(document, _front_pages(path, task.total_pages))
+        segment = max(1, settings.INGESTION_SEGMENT_PAGES)
+        section_state = None
+        while task.next_page <= task.total_pages:
+            _checkpoint(ctx)
+            first = task.next_page
+            last = min(task.total_pages, first + segment - 1)
+            if section_state is None:
+                section_state = _START_SECTION if first == 1 else _resume_section_state(db, task)
+            pages = extract_knowledge_pdf_pages(path, first, last)
+            if front_pages is not None:
+                front_pages.extend(page for page in pages if page.get("page", 0) <= _RELEASE_FRONT_PAGES)
+                if len(front_pages) >= min(_RELEASE_FRONT_PAGES, task.total_pages):
+                    with measure_active("metadata_calc_s"):
+                        record_document_release(document, front_pages)
+                    front_pages = None
+            chunks, section_state = _chunk_pages(pages, document.filename, section_state)
+            staged = _stage_chunks(db, task, document, chunks)
+            task.chunks_staged += staged
+            task.next_page = last + 1
+            task.stage = f"Processed pages {first}-{last} of {task.total_pages}"
+            document.stage = task.stage
+            _commit(db, task, ctx)  # chunks and checkpoint together
+            if tracker:
+                tracker.pages_processed += len(pages)
+                tracker.chunks_generated += len(chunks)
+                tracker.log_segment(first, last, len(chunks))
+            del pages, chunks
 
 
 def _process_whole(db: Session, task: IngestionTask, document: Document, path: Path, ctx: TaskContext) -> None:
@@ -242,16 +411,18 @@ def _process_whole(db: Session, task: IngestionTask, document: Document, path: P
     task.stage = "Extracting document content..."
     document.stage = task.stage
     _commit(db, task, ctx)
-    file_bytes = path.read_bytes()
-    if path.suffix.lower() in _HEADING_SPLIT_TEXT:
-        # Text and Markdown: split on their headings into sections, exactly as ingest.py reads them (audit AI-03).
-        pages = document_service.extract_text_file(path)
-        extracted = {"page_count": len(pages) or 1}
-        full_text = "\n\n".join(page["text"] for page in pages)
-    else:
-        extracted = extract_document(document.filename, file_bytes)
-        pages = extracted.get("pages", []) or []
-        full_text = extracted.get("text", "") or ""
+    tracker = get_active_tracker()
+    with measure_active("page_extraction_s"):
+        file_bytes = path.read_bytes()
+        if path.suffix.lower() in _HEADING_SPLIT_TEXT:
+            # Text and Markdown: split on their headings into sections, exactly as ingest.py reads them (audit AI-03).
+            pages = document_service.extract_text_file(path)
+            extracted = {"page_count": len(pages) or 1}
+            full_text = "\n\n".join(page["text"] for page in pages)
+        else:
+            extracted = extract_document(document.filename, file_bytes)
+            pages = extracted.get("pages", []) or []
+            full_text = extracted.get("text", "") or ""
     if not full_text or len(full_text.strip()) < 10:
         raise PermanentError("NO_READABLE_TEXT")
     if pages and "active_section" in pages[0]:
@@ -267,11 +438,15 @@ def _process_whole(db: Session, task: IngestionTask, document: Document, path: P
         )
     if not chunks:
         raise PermanentError("NO_READABLE_TEXT")
-    record_document_release(document, pages)
+    with measure_active("metadata_calc_s"):
+        record_document_release(document, pages)
     task.stage = "Creating embeddings..."
     document.stage = task.stage
     _commit(db, task, ctx)
     task.chunks_staged += _stage_chunks(db, task, document, chunks)
+    if tracker:
+        tracker.pages_processed += extracted.get("page_count", len(pages) or 1)
+        tracker.chunks_generated += len(chunks)
     document.page_count = extracted.get("page_count", len(pages) or 1)
     document.file_size_bytes = len(file_bytes)
     task.total_pages = 1
@@ -283,6 +458,7 @@ def _process_whole(db: Session, task: IngestionTask, document: Document, path: P
 
 def _promote(db: Session, task: IngestionTask, document: Document, ctx: TaskContext) -> int:
     """Replaces the document's live chunks with the staged ones in one transaction and verifies the count."""
+    tracker = get_active_tracker()
     expected = task.chunks_staged
     staged_rows = db.execute(
         select(IngestionStagedChunk.id, IngestionStagedChunk.chunk_text)
@@ -298,42 +474,56 @@ def _promote(db: Session, task: IngestionTask, document: Document, ctx: TaskCont
             # build_active_profile_rows reads only .id and .chunk_text (the staged id becomes the chunk id).
             batch = [SimpleNamespace(id=row.id, chunk_text=row.chunk_text)
                      for row in staged_rows[offset: offset + EMBED_BATCH_SIZE]]
-            with EMBED_LOCK:
-                profile_rows.extend(build_active_profile_rows(batch))
+            t_wait = time.perf_counter() if tracker else 0.0
+            EMBED_LOCK.acquire()
+            if tracker:
+                tracker.add_stage("embedding_lock_wait_s", time.perf_counter() - t_wait)
+            try:
+                t_emb = time.perf_counter() if tracker else 0.0
+                rows = build_active_profile_rows(batch)
+                if tracker:
+                    tracker.add_stage("embedding_s", time.perf_counter() - t_emb)
+                profile_rows.extend(rows)
+            finally:
+                EMBED_LOCK.release()
 
-    task.stage = "Storing vectors..."
-    document.stage = "Storing vectors..."
-    db.query(DocumentChunk).filter(DocumentChunk.document_id == document.id).delete(synchronize_session=False)
-    columns = ("id", "document_id", "document_name", "chunk_index", "page_number", "section", "chunk_text",
-               "metadata_json", "embedding", "embedding_model", "embedding_version")
-    source = (
-        select(*[getattr(IngestionStagedChunk, c) for c in columns])
-        .where(IngestionStagedChunk.task_id == task.id).order_by(IngestionStagedChunk.chunk_index)
-    )
-    db.execute(insert(DocumentChunk).from_select([getattr(DocumentChunk, c) for c in columns], source))
-    if profile_rows:
-        db.add_all(profile_rows)
-        db.flush()
-    verified = db.query(DocumentChunk).filter(DocumentChunk.document_id == document.id).count()
-    if verified != expected:
-        raise RuntimeError(f"Vector database verification failed: expected {expected} chunks, found {verified}.")
-    db.query(IngestionStagedChunk).filter(IngestionStagedChunk.task_id == task.id).delete(synchronize_session=False)
+    with measure_active("db_insert_commit_s"):
+        task.stage = "Storing vectors..."
+        document.stage = "Storing vectors..."
+        db.query(DocumentChunk).filter(DocumentChunk.document_id == document.id).delete(synchronize_session=False)
+        columns = ("id", "document_id", "document_name", "chunk_index", "page_number", "section", "chunk_text",
+                   "metadata_json", "embedding", "embedding_model", "embedding_version")
+        source = (
+            select(*[getattr(IngestionStagedChunk, c) for c in columns])
+            .where(IngestionStagedChunk.task_id == task.id).order_by(IngestionStagedChunk.chunk_index)
+        )
+        db.execute(insert(DocumentChunk).from_select([getattr(DocumentChunk, c) for c in columns], source))
+        if profile_rows:
+            db.add_all(profile_rows)
+            db.flush()
+        verified = db.query(DocumentChunk).filter(DocumentChunk.document_id == document.id).count()
+        if verified != expected:
+            raise RuntimeError(f"Vector database verification failed: expected {expected} chunks, found {verified}.")
+        db.query(IngestionStagedChunk).filter(IngestionStagedChunk.task_id == task.id).delete(synchronize_session=False)
 
-    now = utcnow()
-    document.status = "completed"
-    document.stage = "Indexed"
-    document.vector_indexed = True
-    document.error_message = None
-    document.updated_at = now
-    task.status = TASK_COMPLETED
-    task.chunks_indexed = verified
-    task.stage = "Indexed"
-    q.lock_owned(db, task.id, ctx.worker_id)
-    task.lease_owner = None
-    task.lease_expires_at = None
-    task.finished_at = now
-    task.error_code = None
-    db.commit()
+        now = utcnow()
+        document.status = "completed"
+        document.stage = "Indexed"
+        document.vector_indexed = True
+        document.error_message = None
+        document.updated_at = now
+        if getattr(settings, "INGESTION_PHASE3_INCREMENTAL_ENABLED", True):
+            from backend.app.ingestion.incremental import current_processing_signature
+            document.version = current_processing_signature()
+        task.status = TASK_COMPLETED
+        task.chunks_indexed = verified
+        task.stage = "Indexed"
+        q.lock_owned(db, task.id, ctx.worker_id)
+        task.lease_owner = None
+        task.lease_expires_at = None
+        task.finished_at = now
+        task.error_code = None
+        db.commit()
     return verified
 
 
@@ -375,25 +565,77 @@ def run_task(task_id: str, session_factory, ctx: TaskContext, retry_now: bool = 
 def _run_task(task_id: str, session_factory, ctx: TaskContext, retry_now: bool) -> str:
     db: Session = session_factory()
     task_ref = task_id[:8]
+    tracker: Optional[IngestionPerfTracker] = None
+    outcome = OUTCOME_FAILED
     try:
         task = db.get(IngestionTask, task_id, populate_existing=True)
         document = db.get(Document, task.document_id) if task is not None else None
         if task is None:
-            return OUTCOME_LOST
+            outcome = OUTCOME_LOST
+            return outcome
         if document is None:
             q.record_failure(db, task_id, "DOCUMENT_DELETED", permanent=True, worker_id=ctx.worker_id)
-            return OUTCOME_FAILED
+            outcome = OUTCOME_FAILED
+            return outcome
         doc_ref = privacy_fingerprint(document.filename)
+        if is_perf_enabled():
+            queue_wait_s = 0.0
+            if task.enqueued_at and task.started_at:
+                queue_wait_s = max(0.0, (task.started_at - task.enqueued_at).total_seconds())
+            tracker = IngestionPerfTracker(
+                pipeline="queue",
+                document_ref=doc_ref,
+                task_id=task_ref,
+                embeddings_enabled=True,
+                worker_concurrency=ctx.worker_concurrency,
+                worker_active_slots=ctx.worker_active_slots(),
+                queue_wait_s=queue_wait_s,
+            )
         logger.info("task=%s document_ref=%s attempt %d/%d starting at page %d",
                     task_ref, doc_ref, task.attempts, task.max_attempts, task.next_page)
         path = document_file_path(document)
         if not path.is_file() or path.stat().st_size == 0:
             raise PermanentError("FILE_MISSING")
 
-        if path.suffix.lower() == ".pdf":
-            _process_pdf(db, task, document, path, ctx)
-        else:
-            _process_whole(db, task, document, path, ctx)
+        if (getattr(settings, "INGESTION_PHASE3_INCREMENTAL_ENABLED", True)
+                and task.chunks_staged > 0 and (document.file_size_bytes or 0) > 0
+                and path.stat().st_size != document.file_size_bytes):
+            logger.info("task=%s document_ref=%s file size changed since checkpoint; restarting from page 1",
+                        task_ref, doc_ref)
+            db.query(IngestionStagedChunk).filter(IngestionStagedChunk.task_id == task.id).delete(synchronize_session=False)
+            document.file_hash = document_service.compute_file_hash(path)
+            document.file_size_bytes = path.stat().st_size
+            task.chunks_staged = 0
+            task.next_page = 1
+            task.total_pages = 0
+            _commit(db, task, ctx)
+
+        use_cache = bool(getattr(settings, "INGESTION_EMBED_CACHE_ENABLED", True))
+        if use_cache:
+            try:
+                job = db.get(q.IngestionJob, task.job_id) if task.job_id else None
+                is_forced = bool(getattr(job, "force", False))
+                if is_forced and not getattr(settings, "INGESTION_EMBED_CACHE_ON_FORCE", True):
+                    use_cache = False
+                else:
+                    embedding_cache.seed_from_document_chunks(
+                        db, document, build_embed_cache_context(getattr(document, "allowed_groups", None), "minilm")
+                    )
+            except Exception as err:
+                logger.warning("Embedding cache seed skipped (%s)", type(err).__name__)
+
+        prev_use_cache = getattr(_USE_CACHE_LOCAL, "enabled", True)
+        _USE_CACHE_LOCAL.enabled = use_cache
+        try:
+            with bind_tracker(tracker), bind_document_metadata_cache(
+                document.filename, document.file_hash or "", str(document.id)
+            ):
+                if path.suffix.lower() == ".pdf":
+                    _process_pdf(db, task, document, path, ctx)
+                else:
+                    _process_whole(db, task, document, path, ctx)
+        finally:
+            _USE_CACHE_LOCAL.enabled = prev_use_cache
 
         if task.chunks_staged == 0:
             raise PermanentError("NO_READABLE_TEXT")
@@ -406,20 +648,25 @@ def _run_task(task_id: str, session_factory, ctx: TaskContext, retry_now: bool) 
             logger.warning("Retrieval index refresh not scheduled (%s)", type(err).__name__)
         q._after_final(document.id)
         q.finish_job_if_done(db, task.job_id)
-        return OUTCOME_COMPLETED
+        outcome = OUTCOME_COMPLETED
+        return outcome
     except q.LeaseLost:
         db.rollback()
         logger.warning("task=%s was taken over or released; this worker stops without writing", task_ref)
-        return OUTCOME_LOST
+        outcome = OUTCOME_LOST
+        return outcome
     except Interrupted as stop:
         db.rollback()
         if stop.action == "cancel":
             q.cancel_running_task(db, task_id, ctx.worker_id)
-            return OUTCOME_CANCELLED
+            outcome = OUTCOME_CANCELLED
+            return outcome
         if stop.action in ("pause", "release"):
             q.release_task(db, task_id, ctx.worker_id, stop.action)
-            return OUTCOME_PAUSED if stop.action == "pause" else OUTCOME_RELEASED
-        return OUTCOME_LOST
+            outcome = OUTCOME_PAUSED if stop.action == "pause" else OUTCOME_RELEASED
+            return outcome
+        outcome = OUTCOME_LOST
+        return outcome
     except Exception as err:
         code, permanent = classify_error(err)
         logger.error("task=%s ingestion failed (%s, %s)", task_ref, code, type(err).__name__, exc_info=True)
@@ -428,11 +675,16 @@ def _run_task(task_id: str, session_factory, ctx: TaskContext, retry_now: bool) 
             status = q.record_failure(db, task_id, code, permanent=permanent, retry_now=retry_now,
                                       worker_id=ctx.worker_id)
             if status == "lost":
-                return OUTCOME_LOST
+                outcome = OUTCOME_LOST
+                return outcome
         except Exception as record_err:
             logger.error("task=%s failure could not be recorded (%s); the lease will expire and it is retried",
                          task_ref, type(record_err).__name__)
-            return OUTCOME_RETRY
-        return OUTCOME_RETRY if status != "failed" else OUTCOME_FAILED
+            outcome = OUTCOME_RETRY
+            return outcome
+        outcome = OUTCOME_RETRY if status != "failed" else OUTCOME_FAILED
+        return outcome
     finally:
+        if tracker is not None:
+            tracker.finalize(outcome)
         db.close()
