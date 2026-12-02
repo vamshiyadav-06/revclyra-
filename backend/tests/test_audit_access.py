@@ -21,7 +21,7 @@ from backend.app.models.user import User
 from backend.app.security.access import retrieval_groups
 from backend.app.security.auth import create_access_token, hash_password
 from backend.app.services.rag_service import rag_service
-from backend.app.services.retrieval_service import retrieval_service
+from backend.app.services.retrieval_service import lexical_fallback_on_embedding_error, retrieval_service
 
 DIM = settings.EMBEDDING_DIM
 UNIT = [1.0] + [0.0] * (DIM - 1)
@@ -77,6 +77,19 @@ def test_f01_user_outside_the_group_cannot_retrieve_the_chunk(two_documents):
     found = _search(two_documents["db"], regular())
     assert two_documents["open"] in found
     assert two_documents["secret"] not in found
+
+
+def test_rfp_lexical_fallback_keeps_access_filters_and_does_not_cache_degraded_results(two_documents):
+    query = f"{SECRET_TOKEN} {OPEN_TOKEN} posting area for billing"
+    db = two_documents["db"]
+    groups = retrieval_groups(regular())
+    with patch("backend.app.services.retrieval_service.embedding_service.embed_text", side_effect=RuntimeError("model unavailable")):
+        with lexical_fallback_on_embedding_error():
+            rows = retrieval_service.hybrid_search(db, query, allowed_groups=groups)
+        assert any(row["document_name"] == two_documents["open"] and row["vector_score"] == 0.0 for row in rows)
+        assert all(row["document_name"] != two_documents["secret"] for row in rows)
+        with pytest.raises(RuntimeError, match="model unavailable"):
+            retrieval_service.hybrid_search(db, query, allowed_groups=groups)
 
 
 def test_f01_group_members_and_admins_can_retrieve_it(two_documents):

@@ -111,7 +111,9 @@ export const ChatPage: React.FC = () => {
   const isAutoScrollingRef = useRef(false);
 
   useEffect(() => {
-    setDiscoverySession(null);
+    // Opening a new chat and starting discovery run together. Keep the questionnaire
+    // returned by the start request if it wins the race against route restoration.
+    setDiscoverySession((current) => current?.chat_id === conversationId ? current : null);
     if (import.meta.env.DEV && searchParams.get('previewRfpDiscovery') === '1') {
       setDiscoverySession(rfpDiscoveryPreviewSession());
       return;
@@ -119,7 +121,11 @@ export const ChatPage: React.FC = () => {
     if (!conversationId) return;
     let active = true;
     apiGetActiveDocumentDiscovery(conversationId)
-      .then((session) => { if (active) setDiscoverySession(session); })
+      .then((session) => {
+        if (active && session) {
+          setDiscoverySession((current) => current?.chat_id === conversationId ? current : session);
+        }
+      })
       .catch(() => {});
     return () => { active = false; };
   }, [conversationId, searchParams]);
@@ -371,8 +377,10 @@ export const ChatPage: React.FC = () => {
         setMessages((prev) => prev.map((item) => item.id === tempUserMsg.id ? message : item));
         setDiscoverySession(session);
         return;
-      } catch {
-        // Keep standard chat available when discovery is disabled or cannot be reached.
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not open the RFP questionnaire. Send your request again to retry.';
+        setMessages((prev) => [...prev, failureMessage(targetChatId || '', message)]);
+        return;
       } finally { setIsLoading(false); }
     }
     await streamAnswer(
@@ -542,7 +550,9 @@ export const ChatPage: React.FC = () => {
       onUserMessage: (storedId: string) => {
         if (!isActive()) return;
         // Swap the optimistic id for the stored one so this prompt can be edited later.
-        setMessages((prev) => prev.map((m) => (m.id === userMessageId ? { ...m, id: storedId } : m)));
+        setMessages((prev) => prev.some((message) => message.id === storedId && message.id !== userMessageId)
+          ? prev.filter((message) => message.id !== userMessageId)
+          : prev.map((message) => message.id === userMessageId ? { ...message, id: storedId } : message));
       },
       onStatus: (status: StreamStatus) => {
         if (isActive()) {
@@ -768,6 +778,7 @@ export const ChatPage: React.FC = () => {
       {discoverySession && discoverySession.status !== 'cancelled' && (discoverySession.status !== 'completed' || discoverySession.generation_status === 'completed') && (
         <DocumentQuestionnaire
           session={discoverySession}
+          canAccessVerification={user?.is_admin === true}
           preview={import.meta.env.DEV && searchParams.get('previewRfpDiscovery') === '1'}
           onChange={(session) => {
             setDiscoverySession(session);

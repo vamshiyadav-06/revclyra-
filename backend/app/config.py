@@ -3,6 +3,7 @@ import os
 import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
+from pydantic import Field, PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -226,6 +227,8 @@ class Settings(BaseSettings):
     # them across container restarts.
     DOCUMENT_GENERATION_ENABLED: bool = os.getenv("DOCUMENT_GENERATION_ENABLED", "True").lower() in ("true", "1")
     DOCUMENT_DISCOVERY_ENABLED: bool = os.getenv("DOCUMENT_DISCOVERY_ENABLED", "False").lower() in ("true", "1")
+    RFP_PEAK_TO_AVERAGE_REVIEW_RATIO: float = Field(default=1000.0, gt=1, allow_inf_nan=False)
+    RFP_EVALUATION_WEIGHTS: dict[str, PositiveInt] = Field(default_factory=dict)
     GENERATED_FILES_DIR: Path = Path(os.getenv("GENERATED_FILES_DIR", "") or (Path(tempfile.gettempdir()) / "clyptus_generated_files"))
     GENERATED_FILE_TTL_DAYS: int = int(os.getenv("GENERATED_FILE_TTL_DAYS", "14"))
     # Reference mode: retrieved passages are reference notes, not ground truth. The model answers as a senior SAP

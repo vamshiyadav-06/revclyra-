@@ -50,6 +50,35 @@ const classBefore = (html: string, marker: string, tag: 'span' | 'div' | 'button
 };
 
 describe('answer header', () => {
+  it('uses the RFP review panel instead of a generic grounding percentage for old RFPs', () => {
+    auth.user = { is_admin: true };
+    try {
+      const html = render(answer({ source_type: 'rfp_generation', grounding_score: 0.01 }));
+      expect(html).toContain('SAP BRIM RFP');
+      expect(html).not.toContain('Low Evidence');
+    } finally {
+      auth.user = null;
+    }
+  });
+  it.each([
+    ['sprint_partial', 'Partial answer · SAP sources'],
+    ['sprint_insufficient', 'Insufficient SAP evidence'],
+  ] as const)('labels %s and keeps its SAP links available to admins', (sourceType, label) => {
+    const message = answer({ source_type: sourceType, web_sources: [
+      { title: 'SAP Help', url: 'https://help.sap.com/', domain: 'help.sap.com', snippet: 'Fixture evidence' },
+    ] });
+    auth.user = { is_admin: true };
+    try {
+      const html = render(message);
+      expect(html).toContain(label);
+      expect(html).toContain('Sources (1)');
+      expect(html).not.toContain('Direct LLM Answer');
+      auth.user = { is_admin: false };
+      expect(render(message)).not.toContain('Sources (1)');
+    } finally {
+      auth.user = null;
+    }
+  });
   it('renders the Sources label and both count badges only for administrators', () => {
     const message = answer({
       citations: [{ document: 'Fixture guide', page: 1, score: 0.9, snippet: 'Fixture excerpt' }],

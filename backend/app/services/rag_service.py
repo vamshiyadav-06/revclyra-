@@ -929,6 +929,7 @@ class RAGService:
             "document": document,
             "page": page,
             "section": raw_chunk.get("section", "") or f"Page {page}",
+            **({"sap_release": raw_chunk["sap_release"]} if raw_chunk.get("sap_release") else {}),
             "score": round(float(raw_chunk.get("relevance_score", raw_chunk.get("rerank_score", raw_chunk.get("score", 0.0)))), 4),
             "snippet": snippet,
         }

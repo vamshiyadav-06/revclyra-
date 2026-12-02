@@ -9,6 +9,8 @@ import time
 import numpy as np
 from typing import List, Dict, Any, FrozenSet, Optional, Set, Tuple
 from collections import defaultdict
+from contextlib import contextmanager
+from contextvars import ContextVar
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -22,6 +24,16 @@ from backend.app.services.embedding_service import embedding_service
 from backend.app.services.query_terms import BASE_STOP_WORDS, query_tokens
 
 logger = logging.getLogger(__name__)
+_LEXICAL_FALLBACK = ContextVar("lexical_fallback_on_embedding_error", default=False)
+
+
+@contextmanager
+def lexical_fallback_on_embedding_error():
+    token = _LEXICAL_FALLBACK.set(True)
+    try:
+        yield
+    finally:
+        _LEXICAL_FALLBACK.reset(token)
 
 # Uploads and re-indexing invalidate in bursts; one rebuild after they settle is enough.
 REWARM_DELAY_SECONDS = 5.0
@@ -464,14 +476,19 @@ class RetrievalService:
         query_tech_ids = self.query_identifier_tokens(processed_query)
 
         profile_key = settings.RAG_DENSE_EMBEDDING_PROFILE
-        if profile_key == "minilm":
-            query_vector_list = embedding_service.embed_text(processed_query)
-        else:
-            query_vector_list = embedding_service.embed_profile_batch(profile_key, [processed_query], query=True)[0]
-        query_vector = np.array(query_vector_list, dtype=np.float32)
-        q_norm = float(np.linalg.norm(query_vector))
-        if q_norm > 0:
-            query_vector = query_vector / q_norm
+        query_vector = None
+        try:
+            values = (embedding_service.embed_text(processed_query) if profile_key == "minilm"
+                      else embedding_service.embed_profile_batch(profile_key, [processed_query], query=True)[0])
+            query_vector = np.array(values, dtype=np.float32)
+            norm = float(np.linalg.norm(query_vector))
+            if norm > 0:
+                query_vector /= norm
+        except Exception as exc:
+            if not _LEXICAL_FALLBACK.get():
+                raise
+            query_vector = None
+            logger.info("Using lexical retrieval after query-embedding failure (%s).", type(exc).__name__)
 
         (
             cached_meta,
@@ -482,7 +499,7 @@ class RetrievalService:
             avg_doc_len,
             idf_dict
         ) = (
-            self._get_cache(db) if profile_key == "minilm" else self._get_profile_cache(db, profile_key)
+            self._get_cache(db) if profile_key == "minilm" or query_vector is None else self._get_profile_cache(db, profile_key)
         )
         sorted_tokens = self._cache_sorted_tokens
 
@@ -506,20 +523,16 @@ class RetrievalService:
             return []
 
         # CHANNEL 1: INDEPENDENT DENSE VECTOR RETRIEVAL
-        sims = cached_matrix @ query_vector
-        # Cosine similarity already has a meaningful zero point. Mapping it to
-        # (cosine + 1) / 2 gives unrelated vectors a misleading 0.50 baseline.
-        normalized_sims = np.clip(sims, 0.0, 1.0)
-        dense_eligible = eligible & np.fromiter(
-            (meta["embedding_compatible"] for meta in cached_meta), dtype=bool, count=len(cached_meta)
-        )
-        top_vec_indices = self._top_score_indices(
-            normalized_sims, dense_eligible, CANDIDATES_PER_CHANNEL
-        )
-
+        normalized_sims = np.zeros(len(cached_meta), dtype=np.float32)
         vec_rank_map: Dict[int, int] = {}
-        for rank, idx in enumerate(top_vec_indices, start=1):
-            vec_rank_map[idx] = rank
+        if query_vector is not None:
+            # Capping at zero preserves the meaning of an unrelated cosine score.
+            normalized_sims = np.clip(cached_matrix @ query_vector, 0.0, 1.0)
+            dense_eligible = eligible & np.fromiter(
+                (meta["embedding_compatible"] for meta in cached_meta), dtype=bool, count=len(cached_meta)
+            )
+            top_vec_indices = self._top_score_indices(normalized_sims, dense_eligible, CANDIDATES_PER_CHANNEL)
+            vec_rank_map = {idx: rank for rank, idx in enumerate(top_vec_indices, start=1)}
 
         # CHANNEL 2: INDEPENDENT LEXICAL BM25 RETRIEVAL (FULL CORPUS)
         bm25_scores = defaultdict(float)
@@ -666,7 +679,7 @@ class RetrievalService:
                 break
 
         with self._cache_lock:
-            if self._index_version == index_version:  # not computed from an index replaced meanwhile
+            if query_vector is not None and self._index_version == index_version:
                 if len(self._query_result_cache) >= 512:
                     self._query_result_cache.pop(next(iter(self._query_result_cache)))
                 self._query_result_cache[cache_key] = results

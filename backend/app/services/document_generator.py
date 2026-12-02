@@ -193,10 +193,9 @@ def parse_markdown(markdown: str) -> List[Block]:
     blocks: List[Block] = []
     lists: List[List[Any]] = []  # [ordered, counter]
     heading_level = 0
-    in_item = False
+    items: List[bool] = []
     row: Optional[List[List[Run]]] = None
     table: Optional[Block] = None
-    item_has_text = False
 
     for token in tokens:
         kind = token.type
@@ -206,11 +205,9 @@ def parse_markdown(markdown: str) -> List[Block]:
             if lists:
                 lists.pop()
         elif kind == "list_item_open":
-            in_item, item_has_text = True, False
-            if lists and lists[-1][0]:
-                lists[-1][1] += 1
+            items.append(False)
         elif kind == "list_item_close":
-            in_item = False
+            items.pop()
         elif kind == "heading_open":
             heading_level = int(token.tag[1])
         elif kind == "table_open":
@@ -232,12 +229,14 @@ def parse_markdown(markdown: str) -> List[Block]:
             elif heading_level:
                 blocks.append(Block("heading", level=heading_level, runs=runs))
                 heading_level = 0
-            elif in_item and lists:
+            elif items and lists:
                 ordered = lists[-1][0]
                 blocks.append(Block("item", level=len(lists) - 1, runs=runs, ordered=ordered,
-                                    number=lists[-1][1] if ordered else 0) if not item_has_text
+                                    number=lists[-1][1] if ordered else 0) if not items[-1]
                               else Block("paragraph", level=len(lists), runs=runs))
-                item_has_text = True
+                if ordered and not items[-1]:
+                    lists[-1][1] += 1
+                items[-1] = True
             else:
                 blocks.append(Block("paragraph", runs=runs))
         elif kind in ("fence", "code_block"):
@@ -505,20 +504,34 @@ def _docx_runs(paragraph, runs: List[Run]):
             piece.font.size = Pt(9.5)
 
 
-def render_docx(markdown: str, title: str) -> bytes:
+def render_docx(markdown: str, title: str, *, rfp: bool = False) -> bytes:
     from docx import Document
     from docx.enum.table import WD_TABLE_ALIGNMENT
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Inches, Pt, RGBColor
 
     document = Document()
     document.core_properties.title = title
-    document.core_properties.author = "Clyptus.AI"
+    document.core_properties.author = "RevClyra" if rfp else "Clyptus.AI"
     normal = document.styles["Normal"]
     normal.font.name, normal.font.size = "Calibri", Pt(11)
     for section in document.sections:
         section.left_margin = section.right_margin = Inches(1)
+        if rfp:
+            section.different_first_page_header_footer = True
+            section.header.paragraphs[0].text = "RevClyra | Request for Proposal"
+            footer = section.footer.paragraphs[0]
+            footer.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            footer.add_run("Page ")
+            field = OxmlElement("w:fldSimple")
+            field.set(qn("w:instr"), "PAGE")
+            footer._p.append(field)
+
+    if rfp:
+        brand = document.add_paragraph("RevClyra", style="Subtitle")
+        brand.paragraph_format.space_before = Pt(120)
 
     for block in parse_markdown(_clean_markdown(markdown)):
         if block.kind == "heading":
@@ -527,6 +540,13 @@ def render_docx(markdown: str, title: str) -> bytes:
             if block.level == 1:
                 for run in heading.runs:
                     run.font.color.rgb = RGBColor(0xC2, 0x41, 0x0C)
+            if rfp and block.level == 2 and _plain(block.runs) == "Contents":
+                heading.paragraph_format.page_break_before = True
+                toc = document.add_paragraph()
+                field = OxmlElement("w:fldSimple")
+                field.set(qn("w:instr"), 'TOC \\o "2-3" \\h \\z')
+                field.set(qn("w:dirty"), "true")
+                toc._p.append(field)
         elif block.kind == "paragraph":
             paragraph = document.add_paragraph()
             if block.level:
@@ -547,10 +567,14 @@ def render_docx(markdown: str, title: str) -> bytes:
             table.style = "Table Grid"
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
             for r_index, values in enumerate(rows):
+                properties = table.rows[r_index]._tr.get_or_add_trPr()
+                properties.append(OxmlElement("w:cantSplit"))
+                if r_index == 0:
+                    properties.append(OxmlElement("w:tblHeader"))
                 for c_index, text in enumerate(values):
                     cell = table.cell(r_index, c_index)
                     cell.text = ""
-                    run = cell.paragraphs[0].add_run(text)
+                    run = cell.paragraphs[0].add_run(re.sub(r"(?i)<br\s*/?\s*>", "\n", text))
                     run.font.size = Pt(10)
                     if r_index == 0:
                         run.bold = True
@@ -808,7 +832,8 @@ def load_file(owner_id: str, file_id: str) -> Optional[Tuple[Path, Dict[str, Any
 LINK_PREFIX = "/generated-files/"  # relative, so Markdown keeps the link; the chat turns it into a download button
 
 
-def create_documents(owner_id: Optional[str], markdown: str, formats: List[str], request_title: str = "") -> Tuple[str, List[GeneratedFile]]:
+def create_documents(owner_id: Optional[str], markdown: str, formats: List[str], request_title: str = "",
+                     *, rfp: bool = False, workbook_markdown: Optional[str] = None) -> Tuple[str, List[GeneratedFile]]:
     """
     Build the requested files from `markdown`. Returns (the chat message with download links, the files). If no
     file could be created the message is the content itself plus a note, so nothing the model wrote is lost.
@@ -821,7 +846,10 @@ def create_documents(owner_id: Optional[str], markdown: str, formats: List[str],
     files: List[GeneratedFile] = []
     for fmt in normalize_formats(formats):
         try:
-            data = render(content, fmt, title)
+            if rfp and fmt == "docx":
+                data = render_docx(content, title, rfp=True)
+            else:
+                data = render(workbook_markdown if fmt == "xlsx" and workbook_markdown else content, fmt, title)
             files.append(store_file(owner_id, data, _safe_filename(title, FORMATS[fmt][0]), fmt))
         except Exception as exc:
             logger.warning("Creating a %s file failed (%s)", fmt, type(exc).__name__, exc_info=True)

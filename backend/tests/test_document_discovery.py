@@ -60,9 +60,9 @@ def test_unverifiable_fact_is_never_promoted_to_confirmed_requirement():
 def test_evidence_matching_accepts_typographic_normalization_but_not_paraphrases():
     analysis = DiscoveryLLMAnalysis.model_validate({"requirements": [{"key": "organization_industry",
         "value": "subscription services", "source": "initial_request",
-        "evidence": "Customers’ subscriptions — across 12 countries", "confidence": 0.95}]})
+        "evidence": "Customers’ subscription services — across 12 countries", "confidence": 0.95}]})
     requirements, _ = discovery.validate_analysis(analysis,
-        source_texts={"initial_request": 'Customers\' subscriptions - across 12 countries'},
+        source_texts={"initial_request": 'Customers\' subscription services - across 12 countries'},
         current_requirements={}, asked=[], answer_keys=[])
     assert requirements["organization_industry"]["confirmation"] == "explicit"
 
@@ -73,6 +73,102 @@ def test_evidence_matching_accepts_typographic_normalization_but_not_paraphrases
         source_texts={"initial_request": 'Customers\' subscriptions - across 12 countries'},
         current_requirements={}, asked=[], answer_keys=[])
     assert requirements == {}
+
+
+def test_historical_migration_window_never_becomes_a_project_schedule():
+    history = "Historical data migration scope: Migrate last 12 months only."
+    analysis = DiscoveryLLMAnalysis.model_validate({"requirements": [
+        {"key": "timeline", "value": "12 months", "source": "conversation_history", "evidence": history, "confidence": 1},
+        {"key": "brim_modules", "value": ["FI-CA", "RAR"], "source": "initial_request",
+         "evidence": "Use FI-CA. Improve revenue recognition.", "confidence": 1},
+    ]})
+    values, _ = discovery.validate_analysis(analysis, current_requirements={},
+        source_texts={"conversation_history": history, "initial_request": "Use FI-CA. Improve revenue recognition."},
+        asked=[], answer_keys=[])
+    assert "timeline" not in values
+    assert "brim_modules" not in values
+    assert "timeline" not in {item["key"] for item in discovery._literal_facts({"conversation_history": history})}
+    assert discovery.supported_timeline({"value": "18 months", "evidence": "Implementation must be completed within 18 months"})
+    with pytest.raises(ValueError, match="separately"):
+        discovery.apply_answers({}, {"timeline": "Migrate last 12 months only"})
+
+
+def test_negated_scope_is_not_promoted_to_a_confirmed_module():
+    text = "Do not include SAP SOM, CC, CI, FI-CA or RAR. No data migration."
+    analysis = DiscoveryLLMAnalysis.model_validate({"requirements": [{
+        "key": "brim_modules", "value": "SAP SOM", "source": "initial_request",
+        "evidence": "Do not include SAP SOM", "confidence": 1,
+    }]})
+    values, _ = discovery.validate_analysis(analysis, source_texts={"initial_request": text},
+        current_requirements={}, asked=[], answer_keys=[])
+    assert "brim_modules" not in values
+    assert "migration" not in {fact["key"] for fact in discovery._literal_facts({"initial_request": text})}
+
+
+def test_quantity_and_deployment_keep_original_values_and_require_clarification():
+    values = discovery.apply_answers({}, {"daily_usage_events": 2, "deployment": "Private Cloud (SAP Cloud Platform)",
+        "peak_event_throughput": "Skip", "invoice_processing_volume": "3 million invoices per billing cycle"})
+    assert values["daily_usage_events"]["quantity"] == {"amount": 2, "unit": None, "scale": None}
+    assert values["daily_usage_events"]["clarification_status"] == "required"
+    assert values["deployment"]["original_value"] == "Private Cloud (SAP Cloud Platform)"
+    assert values["deployment"]["clarification_status"] == "required"
+    assert values["peak_event_throughput"]["confirmation"] == "deferred"
+    assert values["invoice_processing_volume"]["quantity"] == {"amount": 3, "unit": "invoices per billing cycle", "scale": "million"}
+    with pytest.raises(ValueError):
+        discovery.apply_answers({}, {"daily_usage_events": -2})
+
+
+def test_cross_field_capacity_and_architecture_preserve_original_answers():
+    values = discovery.apply_answers({}, {
+        "daily_usage_events": "3 million events per day",
+        "peak_event_throughput": "9 million events per second",
+        "invoice_processing_volume": "90 thousand invoices per billing cycle",
+        "target_environment": "S/4HANA Hybrid",
+        "deployment": "SAP Cloud (Private)",
+        "revenue_accounting_process": "Manual spreadsheets, SAP FI standard, specific legacy system)",
+    })
+    peak = values["peak_event_throughput"]
+    assert peak["original_value"] == "9 million events per second"
+    assert peak["sizing_analysis"]["average_events_per_second"] == "34.72"
+    assert peak["sizing_analysis"]["peak_to_average_ratio"] == "259200.00"
+    assert peak["sizing_analysis"]["seconds_for_daily_volume_at_peak"] == "0.3333"
+    assert all(values[key]["clarification_status"] == "required" for key in (
+        "peak_event_throughput", "target_environment", "deployment", "revenue_accounting_process",
+    ))
+    questions = discovery.targeted_questions(values, [])
+    assert {question["requirement_key"] for question in questions} == {"peak_load_clarification", "target_erp_edition"}
+    assert discovery.targeted_questions(values, questions) == []
+    confirmed = discovery.apply_answers(values, {"peak_load_clarification": "Confirm burst for 5 seconds as required capacity"})
+    assert confirmed["peak_event_throughput"]["clarification_status"] == "resolved"
+    corrected = discovery.apply_answers(confirmed, {"daily_usage_events": "6 million events per day"})
+    assert corrected["peak_event_throughput"]["clarification_status"] == "required"
+
+
+def test_availability_consolidates_duplicate_values_and_keeps_different_recovery_targets():
+    values = discovery.apply_answers({}, {
+        "nonfunctional": "99.900% availability", "availability_recovery": "99.9% availability",
+        "recovery_time_objective": "2 hours", "recovery_point_objective": "30 minutes",
+    })
+    assert "nonfunctional" not in values and "availability_recovery" not in values
+    assert values["availability_target"]["value"] == "99.9% availability"
+    assert {row["requirement_key"] for row in values["availability_target"]["supporting_sources"]} == {
+        "nonfunctional", "availability_recovery",
+    }
+    assert values["recovery_time_objective"]["value"] == "2 hours"
+    assert discovery.validate_requirements(values) == values
+    conflict = discovery.apply_answers(values, {"nonfunctional": "99.95% availability"})
+    assert conflict["availability_target"]["clarification_status"] == "required"
+    assert conflict["nonfunctional"]["clarification_status"] == "required"
+
+
+def test_reanalysis_drops_earlier_assumptions_after_answers_resolve_them(monkeypatch):
+    from backend.app.services.llm_service import llm_service
+    answers = {key: "Confirmed" for key, (_, needed) in discovery.REQUIREMENT_CATALOG.items() if needed}
+    answers["migration_scope"] = "Last 12 months"
+    monkeypatch.setattr(llm_service, "generate_completion", lambda *_args, **_kwargs: '{"assumptions":["Confirm archive access."]}')
+    _, result = discovery.analyze("Create an RFP", requirements=discovery.apply_answers({}, answers), values=answers,
+        metadata={"assumptions": ["Historical migration scope is undefined."]})
+    assert result["assumptions"] == ["Confirm archive access."]
 
 
 def test_exact_subscription_rfp_request_retains_each_explicit_requirement():
@@ -117,6 +213,66 @@ def test_contextual_questions_need_distinct_options_and_known_keys():
         "input_type": "multi_select", "options": ["Prepaid", "Postpaid", "Prepaid"], "required": True}]})
     _, normalized = discovery.validate_analysis(analysis, source_texts={}, current_requirements={}, asked=[], answer_keys=[])
     assert normalized["questions"][0]["options"] == ["Prepaid", "Postpaid"]
+
+
+def test_explicit_migration_source_is_preserved_without_treating_the_target_as_existing():
+    facts = discovery._literal_facts({
+        "initial_request": "We are migrating from SAP ECC 6.0 to SAP S/4HANA Private Cloud."
+    })
+    landscape = next(item for item in facts if item["key"] == "sap_landscape")
+    assert landscape["value"] == "SAP ECC 6.0"
+    assert landscape["evidence"] == "migrating from SAP ECC 6.0"
+    assert any(item["key"] == "implementation_type" and item["value"] == "Migration" for item in facts)
+    assert all(item["key"] != "sap_landscape" for item in discovery._literal_facts({
+        "initial_request": "We are migrating to SAP S/4HANA."
+    }))
+
+
+def test_provider_free_text_options_are_normalized_without_accepting_null_select_options():
+    question = {"id": "q.security", "requirement_key": "security", "category": "Security",
+                "title": "Customer data protection",
+                "text": "What protections should vendors demonstrate for subscriber data?", "options": None}
+    for options in (None, ["GDPR", "ISO 27001"]):
+        free_text = discovery._filter_known_facts(
+            {"questions": [{**question, "input_type": "short_text", "options": options}]}, {}, {}, {})
+        assert DiscoveryLLMAnalysis.model_validate(free_text).questions[0].options == []
+    select = discovery._filter_known_facts(
+        {"questions": [{**question, "input_type": "multi_select"}]}, {}, {}, {})
+    with pytest.raises(ValueError, match="valid list"):
+        DiscoveryLLMAnalysis.model_validate(select)
+
+
+def test_literal_scope_keeps_explicit_billing_modules_and_does_not_promote_exclusions():
+    requirements = discovery._literal_facts({
+        "initial_request": "The approved BRIM scope includes Convergent Charging and FI-CA."
+    })
+    scope = next(item for item in requirements if item["key"] == "brim_modules")
+    assert scope["value"] == "Convergent Charging and FI-CA"
+    assert scope["evidence"] == "approved BRIM scope includes Convergent Charging and FI-CA"
+    for request in ("Convergent Charging could be helpful.", "The approved scope includes FI-CA, excluding RAR."):
+        assert all(item["key"] != "brim_modules" for item in discovery._literal_facts({"initial_request": request}))
+
+
+def test_literal_availability_satisfies_nonfunctional_requirement_without_guessing_service_boundary():
+    facts = discovery._literal_facts({"initial_request": "Require 99.9% availability."})
+    values = {item["key"]: item for item in facts}
+    assert values["availability_target"]["value"] == "99.9% availability"
+    assert "nonfunctional" not in discovery.unresolved_critical(values)
+    assert "service_boundary" not in values
+
+
+def test_literal_migration_deliverables_preserve_explicit_supporting_logs():
+    requirements = discovery._literal_facts({
+        "initial_request": "Migrate only the last 12 months of historical data. "
+        "Require 99.9% availability and data migration scripts with execution and reconciliation logs."
+    })
+    deliverables = next(item for item in requirements if item["key"] == "deliverables")
+    assert deliverables["value"] == "data migration scripts with execution and reconciliation logs"
+    assert any(item["key"] == "migration_scope" and item["value"] == "Migrate only the last 12 months of historical data"
+               for item in requirements)
+    assert all(item["key"] != "timeline" for item in requirements)
+    suggestion = discovery._literal_facts({"initial_request": "Data migration scripts with execution logs could be helpful."})
+    assert not any(item["key"] == "deliverables" for item in suggestion)
 
 
 def test_select_options_collapse_duplicate_open_ended_aliases():

@@ -55,6 +55,24 @@ SELECT * FROM dfkkop;
 """
 
 
+def test_rfp_docx_numbers_lists_and_uses_word_table_breaks():
+    from docx import Document
+    from docx.oxml.ns import qn
+
+    word = Document(io.BytesIO(dg.render_docx(
+        "# RFP\n\n## Contents\n\n1. First\n2. Second\n\n4. Third\n\n"
+        "| Deliverable | Evidence |\n|---|---|\n| Logs | Counts<br>Exceptions |",
+        "RFP", rfp=True,
+    )))
+    rows = word.tables[0].rows
+    assert rows[0]._tr.trPr.find(qn("w:tblHeader")) is not None
+    assert rows[1]._tr.trPr.find(qn("w:cantSplit")) is not None
+    assert rows[1].cells[1].text == "Counts\nExceptions"
+    assert [p.text.replace("\u00a0", " ") for p in word.paragraphs if p.text[:2] in ("1.", "2.", "3.")] == [
+        "1. First", "2. Second", "3. Third",
+    ]
+
+
 @pytest.fixture(autouse=True)
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "GENERATED_FILES_DIR", tmp_path / "generated")

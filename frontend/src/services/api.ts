@@ -402,7 +402,7 @@ export interface DiscoverySession {
   document_type: string;
   initial_request?: string;
   status: string;
-  requirements: Record<string, { value: unknown; source: string; confirmation: string; confidence: number }>;
+  requirements: Record<string, { value: unknown; source: string; confirmation: string; confidence: number; clarification_status?: string; validation_issue?: string }>;
   assumptions: string[];
   ambiguities: DiscoveryFinding[];
   conflicts: DiscoveryFinding[];
@@ -416,7 +416,8 @@ export interface DiscoverySession {
   generation_status?: string | null;
   generation_progress?: { stage?: string; completed?: number; total?: number; active_section_id?: string; message?: string } | null;
   generation_sections: Array<{ id: string; title: string; status: string; technical: boolean; requirement_ids: string[] }>;
-  traceability_matrix: Array<{ requirement_id: string; approved_requirement: string; document_section: string; coverage_status: string; evidence_reference: string }>;
+  traceability_matrix: Array<{ requirement_id: string; approved_requirement: string; document_section: string; coverage_status: string;
+    section_id?: string; relevant_content?: string; remaining_gap?: string }>;
   quality_report?: Record<string, any> | null;
   generated_message_id?: string | null;
 }
@@ -426,7 +427,9 @@ export const apiStartDocumentDiscovery = async (chatId: string, initialRequest: 
     method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ chat_id: chatId, initial_request: initialRequest }),
   });
-  if (!resp.ok) throw new Error('Could not start the RFP questionnaire');
+  if (resp.status === 404) throw new ApiError('The RFP questionnaire is unavailable on this server. Ask your administrator to check that it is enabled.', 404);
+  if (resp.status === 503) throw new ApiError('The RFP questionnaire is temporarily unavailable. Send your request again to retry.', 503);
+  if (!resp.ok) throw httpError(resp, 'Could not open the RFP questionnaire');
   return resp.json();
 };
 
@@ -439,6 +442,12 @@ export const apiGetActiveDocumentDiscovery = async (chatId: string): Promise<Dis
 export const apiGetDocumentDiscovery = async (sessionId: string): Promise<DiscoverySession> => {
   const resp = await authFetch(`${API_BASE_URL}/document-discovery/${sessionId}`, { headers: { ...authHeaders() } });
   if (!resp.ok) throw new Error('Could not refresh RFP generation status');
+  return resp.json();
+};
+
+export const apiGetInternalRfpVerification = async (sessionId: string): Promise<unknown> => {
+  const resp = await authFetch(`${API_BASE_URL}/document-discovery/${encodeURIComponent(sessionId)}/verification`, { headers: { ...authHeaders() } });
+  if (!resp.ok) throw new Error('Could not load the internal verification report');
   return resp.json();
 };
 
@@ -456,6 +465,14 @@ export const apiApproveDocumentDiscovery = async (session: DiscoverySession): Pr
     method: 'POST', headers: { ...authHeaders() },
   });
   if (!resp.ok) throw new Error('Resolve critical requirements before approving');
+  return resp.json();
+};
+
+export const apiReviseDocumentDiscovery = async (session: DiscoverySession): Promise<DiscoverySession> => {
+  const resp = await authFetch(`${API_BASE_URL}/document-discovery/${session.id}/revise`, {
+    method: 'POST', headers: { ...authHeaders() },
+  });
+  if (!resp.ok) throw new Error('Could not start a new requirements revision');
   return resp.json();
 };
 
@@ -608,7 +625,7 @@ export interface StreamStatus {
 
 export interface StreamMetadata {
   message_id?: string;
-  source_type?: 'knowledge_base' | 'github_repo' | 'web' | 'combined' | 'abstention' | 'insufficient' | 'insufficient_evidence' | 'refusal' | 'error' | 'interrupted' | 'attached_document' | 'unavailable' | 'sprint' | 'llm_knowledge' | 'rfp_generation';
+  source_type?: Message['source_type'];
   grounding_score?: number | null;
   citations?: Citation[];
   web_sources?: WebSource[];
@@ -619,7 +636,7 @@ export interface StreamMetadata {
   winning_score?: number;
   source_scores?: Record<string, number>;
   comparison_audit?: Record<string, unknown>;
-  verification_status?: 'verified' | 'partial' | 'unverified' | 'abstention' | 'unavailable';
+  verification_status?: Message['verification_status'];
   internal_evidence_confidence?: number;
   selected_evidence_quality?: number;
   external_search_used?: boolean;

@@ -107,11 +107,11 @@ export interface Message {
   role: 'user' | 'assistant';
   content: string;
   attachments?: DocumentAttachment[];
-  source_type?: 'knowledge_base' | 'github_repo' | 'web' | 'combined' | 'abstention' | 'insufficient' | 'insufficient_evidence' | 'refusal' | 'error' | 'interrupted' | 'security_policy' | 'conversational' | 'attached_document' | 'unavailable' | 'sprint' | 'llm_knowledge' | 'rfp_generation';
+  source_type?: 'knowledge_base' | 'github_repo' | 'web' | 'combined' | 'abstention' | 'insufficient' | 'insufficient_evidence' | 'refusal' | 'error' | 'interrupted' | 'security_policy' | 'conversational' | 'attached_document' | 'unavailable' | 'sprint' | 'sprint_partial' | 'sprint_insufficient' | 'llm_knowledge' | 'rfp_generation';
   grounding_score?: number | null;
   confidence?: number;
   grounding?: string;
-  verification_status?: 'verified' | 'partial' | 'unverified' | 'abstention' | 'restricted' | 'unavailable';
+  verification_status?: 'verified' | 'partial' | 'unverified' | 'abstention' | 'restricted' | 'unavailable' | 'insufficient';
   internal_evidence_confidence?: number;
   selected_evidence_quality?: number;
   kb_score?: number;

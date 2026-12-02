@@ -121,7 +121,8 @@ def test_sprint_stream_buffers_and_verifies_web_grounded_tcode_answer(monkeypatc
     monkeypatch.setattr(messages_api.llm_service, "stream_sprint_reply",
                         lambda *_a, **_k: iter(["XYZ_NONEXISTENT_TCODE displays billing documents."]))
     monkeypatch.setattr(messages_api.conversation_memory_service, "update_rolling_summary", lambda *_a, **_k: None)
-    monkeypatch.setattr(messages_api, "SessionLocal", FakeSession)
+    session = FakeSession()
+    monkeypatch.setattr(messages_api, "SessionLocal", lambda: session)
     monkeypatch.setattr(messages_api, "issue_stream_token", lambda *_args: "signed-stream")
 
     response = messages_api.handle_sprint_streaming_response(
@@ -133,7 +134,53 @@ def test_sprint_stream_buffers_and_verifies_web_grounded_tcode_answer(monkeypatc
     visible_tokens = "".join(event.get("content", "") for event in events if event["type"] == "token")
     assert "XYZ_NONEXISTENT_TCODE" not in visible_tokens
     assert done["external_search_used"] is True and done["is_in_rag_pipeline"] is False
-    assert done["source_type"] == "sprint" and done["web_sources"][0]["url"].startswith("https://help.sap.com")
+    assert done["source_type"] == "sprint_insufficient"
+    assert done["verification_status"] == "insufficient"
+    assert session.added[0].web_sources[0].url == done["web_sources"][0]["url"]
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_sprint_keeps_supported_troubleshooting_claims_and_omits_unsupported_codes(monkeypatch, stream):
+    question = "Which troubleshooting steps and transaction codes apply to missing billable items in SAP Convergent Invoicing?"
+    fact = "Convergent Invoicing receives billable items from SAP Convergent Charging."
+    draft = f"### Unsupported heading XYZ_NONEXISTENT_TCODE\n\n{fact} [E1]\n\nXYZ_NONEXISTENT_TCODE displays billing documents."
+    monkeypatch.setattr(settings, "WEB_FALLBACK_ENABLED", True)
+    monkeypatch.setattr(messages_api.intent_analyzer, "analyze", lambda *_a, **_k: _analysis(question))
+    monkeypatch.setattr(messages_api.web_search_service, "search_sap_authoritative", lambda *_a, **_k: [{
+        "source_id": "test", "title": "SAP Help", "url": "https://help.sap.com/example",
+        "domain": "help.sap.com", "chunk_text": fact, "source_type": "web",
+    }])
+    monkeypatch.setattr(messages_api.llm_service, "generate_sprint_reply", lambda *_a, **_k: draft)
+    monkeypatch.setattr(messages_api.llm_service, "stream_sprint_reply", lambda *_a, **_k: iter([draft]))
+    monkeypatch.setattr(messages_api.conversation_memory_service, "update_rolling_summary", lambda *_a, **_k: None)
+    session = FakeSession()
+    monkeypatch.setattr(messages_api, "SessionLocal", lambda: session)
+    monkeypatch.setattr(messages_api, "issue_stream_token", lambda *_args: "signed-stream")
+
+    if stream:
+        response = messages_api.handle_sprint_streaming_response(
+            "chat-id", question, chat_history=[], current_user=SimpleNamespace(id="user-id", is_admin=True),
+            attachments=[], user_message_id="m1",
+        )
+        events = _sse_events(response)
+        result = next(event for event in events if event["type"] == "done")
+        assert "".join(event.get("content", "") for event in events if event["type"] == "token") == result["answer"]
+        assert session.added[0].web_sources[0].url == result["web_sources"][0]["url"]
+    else:
+        result = messages_api._sprint_result(question, [], [])
+    assert result["source_type"] == "sprint_partial"
+    assert result["verification_status"] == "partial"
+    assert fact in result["answer"]
+    assert "could not be verified" in result["answer"]
+    assert "XYZ_NONEXISTENT_TCODE" not in result["answer"]
+    assert "[E1]" not in result["answer"]
+
+
+def test_sprint_preserves_provider_unavailable_status_when_web_evidence_exists():
+    answer, status, _score = messages_api._verify_sprint_web_answer(
+        "Which transaction codes are supported?", messages_api.UNAVAILABLE_RESPONSE, [{"evidence_id": "E1"}],
+    )
+    assert answer == messages_api.UNAVAILABLE_RESPONSE and status == "unavailable"
 
 
 def test_identifier_types_include_bapi_function_module_fiori_business_and_config_objects():
