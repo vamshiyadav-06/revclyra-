@@ -562,15 +562,15 @@ def main() -> int:
     p_backup.add_argument("--out-dir", default=str(DEFAULT_BACKUP_DIR))
     p_backup.set_defaults(func=cmd_backup)
 
-    for name, func, help_text in (("migrate", cmd_migrate, "Copy SQLite rows into PostgreSQL"),
-                                  ("verify", cmd_verify, "Compare SQLite source with PostgreSQL")):
+    for name, handler, help_text in (("migrate", cmd_migrate, "Copy SQLite rows into PostgreSQL"),
+                                     ("verify", cmd_verify, "Compare SQLite source with PostgreSQL")):
         p = sub.add_parser(name, help=help_text)
         p.add_argument("--source", required=True, help="SQLite file (use the backup, not the live file)")
         p.add_argument("--target-url", default=None, help="PostgreSQL URL (default: DATABASE_URL)")
         if name == "migrate":
             p.add_argument("--allow-existing", action="store_true",
                            help="Target may already hold rows; only missing IDs are inserted")
-        p.set_defaults(func=func)
+        p.set_defaults(func=handler)
 
     args = parser.parse_args()
     return args.func(args)

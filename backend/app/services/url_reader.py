@@ -17,8 +17,6 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
-import httpx
-
 from backend.app.config import settings
 from backend.app.security.safe_http import SafeHttpError, safe_http
 from backend.app.security.ssrf_protection import OutboundPolicy
