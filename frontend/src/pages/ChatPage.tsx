@@ -16,6 +16,7 @@ import { revealStep } from '../components/chat/reveal';
 import { useAuth } from '../context/AuthContext';
 import { useOrgSharedMessageIds } from '../hooks/useOrgSharedMessageIds';
 import { isOrgUser } from '../layouts/accountRouting';
+import { CHAT_LIST_CHANGED } from '../layouts/chatListLoader';
 import { answersInProgress } from '../services/answersInProgress';
 import { projectService } from '../services/projectService';
 import { loadChatForScreen } from './chatLoading';
@@ -366,13 +367,13 @@ export const ChatPage: React.FC = () => {
       setIsLoading(true);
       try {
         if (!targetChatId) {
-          const title = content.length > 35 ? content.slice(0, 35) + '...' : content;
-          const newChat = await apiCreateChat(title, newChatProjectId ?? undefined);
+          const newChat = await apiCreateChat(undefined, newChatProjectId ?? undefined);
           targetChatId = newChat.id;
           justCreatedChatIdRef.current = newChat.id;
           navigate(`/app/chat/${newChat.id}`, { replace: true });
         }
         const session = await apiStartDocumentDiscovery(targetChatId, content);
+        window.dispatchEvent(new Event(CHAT_LIST_CHANGED));
         const message = { ...tempUserMsg, id: session.message_id || tempUserMsg.id, chat_id: targetChatId };
         setMessages((prev) => prev.map((item) => item.id === tempUserMsg.id ? message : item));
         setDiscoverySession(session);
@@ -391,8 +392,7 @@ export const ChatPage: React.FC = () => {
         // A first question starts a chat (inside the project it was opened from, if any); failures are
         // shown in the chat by streamAnswer.
         if (!targetChatId) {
-          const title = content.length > 35 ? content.slice(0, 35) + '...' : content;
-          const newChat = await apiCreateChat(title, newChatProjectId ?? undefined);
+          const newChat = await apiCreateChat(undefined, newChatProjectId ?? undefined);
           targetChatId = newChat.id;
           // If the user already went elsewhere, the answer is generated and saved without pulling them back.
           if (isActive()) {
@@ -402,7 +402,13 @@ export const ChatPage: React.FC = () => {
           }
           if (signal.aborted) return;
         }
-        await apiStreamMessage(targetChatId, content, callbacks, signal, attachments, chatMode);
+        await apiStreamMessage(targetChatId, content, {
+          ...callbacks,
+          onUserMessage: (messageId) => {
+            window.dispatchEvent(new Event(CHAT_LIST_CHANGED));
+            callbacks.onUserMessage?.(messageId);
+          },
+        }, signal, attachments, chatMode);
       }
     );
   };

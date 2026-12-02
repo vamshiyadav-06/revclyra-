@@ -47,7 +47,7 @@ def test_message_mode_defaults_to_scholar_for_legacy_api_callers():
 
 @pytest.mark.parametrize("direct_stream", [False, True])
 def test_first_message_names_default_chat_and_preserves_custom_titles(monkeypatch, direct_stream):
-    chat = SimpleNamespace(title="New SAP Chat")
+    chat = SimpleNamespace(id="chat-id", title="New SAP Chat")
     user = SimpleNamespace(id="user-id")
     monkeypatch.setattr(messages_api, "verify_chat_ownership", lambda *_args: chat)
     monkeypatch.setattr(messages_api, "_resend_regeneration", lambda *_args: (0, None))
@@ -59,11 +59,16 @@ def test_first_message_names_default_chat_and_preserves_custom_titles(monkeypatc
     endpoint = messages_api.send_message_stream if direct_stream else messages_api.send_message
     options = {} if direct_stream else {"stream": True}
     question = MessageCreate(content="Explain the end to end process of SAP BRIM", mode="sprint")
-    endpoint("chat-id", question, current_user=user, db=FakeSession(), **options)
-    assert chat.title == "Explain the end to end process..."
+    db = FakeSession()
+    writes = []
+    db.execute = writes.append
+    endpoint("chat-id", question, current_user=user, db=db, **options)
+    assert len(writes) == 1
+    assert writes[0].compile().params["title"] == "SAP BRIM Process Overview"
 
     chat.title = "My billing notes"
-    endpoint("chat-id", question, current_user=user, db=FakeSession(), **options)
+    endpoint("chat-id", question, current_user=user, db=db, **options)
+    assert len(writes) == 1
     assert chat.title == "My billing notes"
 
 

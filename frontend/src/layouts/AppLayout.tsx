@@ -16,10 +16,8 @@ import {
   UserRound,
   X,
   ChevronDown,
-  Trash2,
   MessageSquare,
   ShieldCheck,
-  Pencil,
   Check,
 } from 'lucide-react';
 
@@ -32,9 +30,17 @@ import { useAppearance } from '../hooks/useAppearance';
 import { OrgConsoleLayout } from '../pages/organisation/OrgConsoleLayout';
 import { ORG_ADMIN_PATH, ORG_HUB_PATH, isOrgAdmin, isOrgUser, postSignInPath, signOutPathFor } from './accountRouting';
 import { apiGetChats, apiCreateChat, apiDeleteChat, apiUpdateChat } from '../services/api';
-import { createChatListLoader } from './chatListLoader';
+import { CHAT_LIST_CHANGED, createChatListLoader } from './chatListLoader';
+import { ChatRowActions } from './ChatRowActions';
 import { PROJECTS_CHANGED, projectService } from '../services/projectService';
 import { userStorageKey } from '../services/userStorage';
+import {
+  MAX_SIDEBAR_WIDTH,
+  MIN_SIDEBAR_WIDTH,
+  SIDEBAR_KEYBOARD_STEP,
+  clampSidebarWidth,
+  storedSidebarWidth,
+} from './sidebarResize';
 import type { Chat, Project } from '../types';
 
 function dateGroup(chat: Chat): string {
@@ -87,9 +93,18 @@ const AccountWorkspace: React.FC = () => {
   }, [menuOpen]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    try {
+      return storedSidebarWidth(user?.id ? localStorage.getItem(userStorageKey(user.id, 'sidebar_width')) : null);
+    } catch {
+      return storedSidebarWidth(null);
+    }
+  });
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const sidebarResizeStart = useRef<{ pointerId: number; pointerX: number; width: number } | null>(null);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [editingChatId, setEditingChatId] = useState<string | null>(null);
+  const [editingChatRow, setEditingChatRow] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.innerWidth <= 900);
 
@@ -155,6 +170,11 @@ const AccountWorkspace: React.FC = () => {
   useEffect(() => {
     void refreshChats();
   }, [location.pathname, refreshChats]);
+
+  useEffect(() => {
+    window.addEventListener(CHAT_LIST_CHANGED, refreshChats);
+    return () => window.removeEventListener(CHAT_LIST_CHANGED, refreshChats);
+  }, [refreshChats]);
 
   // Light/dark follows Settings, other tabs and (for System) the OS setting; shared with the admin consoles.
   useAppearance();
@@ -234,9 +254,7 @@ const AccountWorkspace: React.FC = () => {
     }
   };
 
-  const handleDeleteChat = async (chatId: string, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
+  const handleDeleteChat = async (chatId: string) => {
     if (!window.confirm('Delete this conversation?')) return;
     try {
       await apiDeleteChat(chatId);
@@ -269,7 +287,7 @@ const AccountWorkspace: React.FC = () => {
 
   const saveRename = async (chat: Chat) => {
     const title = renameDraft.trim().slice(0, 100);
-    setEditingChatId(null);
+    setEditingChatRow(null);
     if (!title || title === chat.title) return;
     try {
       setActionError(null);
@@ -282,10 +300,11 @@ const AccountWorkspace: React.FC = () => {
 
   const renderChatRow = (chat: Chat & { isPinned?: boolean }, keyPrefix = '') => {
     const isSelected = location.pathname === `/app/chat/${chat.id}`;
-    if (editingChatId === chat.id) {
+    const rowKey = `${keyPrefix}${chat.id}`;
+    if (editingChatRow === rowKey) {
       return (
         <form
-          key={`${keyPrefix}${chat.id}`}
+          key={rowKey}
           className="chatgpt-chat-item selected-chat"
           onSubmit={e => {
             e.preventDefault();
@@ -298,56 +317,33 @@ const AccountWorkspace: React.FC = () => {
             maxLength={100}
             value={renameDraft}
             onChange={e => setRenameDraft(e.target.value)}
-            onKeyDown={e => e.key === 'Escape' && setEditingChatId(null)}
+            onKeyDown={e => e.key === 'Escape' && setEditingChatRow(null)}
             className="flex-1 min-w-0 text-sm px-2 py-1 rounded-md bg-transparent border border-orange-500/40 outline-none"
           />
           <button className="item-action-btn" type="submit" aria-label="Save chat name" title="Save">
             <Check size={13} strokeWidth={2.2} />
           </button>
-          <button className="item-action-btn" type="button" aria-label="Cancel rename" title="Cancel" onClick={() => setEditingChatId(null)}>
+          <button className="item-action-btn" type="button" aria-label="Cancel rename" title="Cancel" onClick={() => setEditingChatRow(null)}>
             <X size={13} strokeWidth={2.2} />
           </button>
         </form>
       );
     }
     return (
-      <div className={`chatgpt-chat-item ${isSelected ? 'selected-chat' : ''}`} key={`${keyPrefix}${chat.id}`}>
+      <div className={`chatgpt-chat-item ${isSelected ? 'selected-chat' : ''}`} key={rowKey}>
         <NavLink className="chat-item-link" to={`/app/chat/${chat.id}`} title={chat.title}>
           <MessageSquare size={14} strokeWidth={2} className="chat-item-icon" />
           <span className="truncate flex-1">{chat.title}</span>
         </NavLink>
-        <div className="chat-item-actions">
-          <button
-            className="item-action-btn"
-            type="button"
-            aria-label="Rename chat"
-            title="Rename chat"
-            onClick={() => {
-              setRenameDraft(chat.title);
-              setEditingChatId(chat.id);
-            }}
-          >
-            <Pencil size={13} strokeWidth={2} />
-          </button>
-          <button
-            className="item-action-btn"
-            type="button"
-            aria-label={chat.isPinned ? 'Unpin chat' : 'Pin chat'}
-            title={chat.isPinned ? 'Unpin chat' : 'Pin chat'}
-            onClick={() => toggleChatPin(chat.id)}
-          >
-            {chat.isPinned ? <PinOff size={13} strokeWidth={2} /> : <Pin size={13} strokeWidth={2} />}
-          </button>
-          <button
-            className="item-action-btn hover:text-rose-500"
-            type="button"
-            aria-label="Delete chat"
-            title="Delete chat"
-            onClick={(e) => handleDeleteChat(chat.id, e)}
-          >
-            <Trash2 size={13} strokeWidth={2} />
-          </button>
-        </div>
+        <ChatRowActions
+          pinned={Boolean(chat.isPinned)}
+          onTogglePin={() => toggleChatPin(chat.id)}
+          onRename={() => {
+            setRenameDraft(chat.title);
+            setEditingChatRow(rowKey);
+          }}
+          onDelete={() => void handleDeleteChat(chat.id)}
+        />
       </div>
     );
   };
@@ -377,14 +373,65 @@ const AccountWorkspace: React.FC = () => {
     }
   };
 
+  const saveSidebarWidth = (width: number) => {
+    if (!user?.id) return;
+    try {
+      localStorage.setItem(userStorageKey(user.id, 'sidebar_width'), String(width));
+    } catch {
+      // Resizing remains available when browser storage is disabled.
+    }
+  };
+
+  const handleSidebarResizeStart = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || sidebarResizeStart.current) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    sidebarResizeStart.current = { pointerId: event.pointerId, pointerX: event.clientX, width: sidebarWidth };
+    setIsResizingSidebar(true);
+    event.preventDefault();
+  };
+
+  const handleSidebarResizeMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = sidebarResizeStart.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    setSidebarWidth(clampSidebarWidth(start.width + event.clientX - start.pointerX));
+  };
+
+  const handleSidebarResizeEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    const start = sidebarResizeStart.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    sidebarResizeStart.current = null;
+    const width = event.type === 'pointerup'
+      ? clampSidebarWidth(start.width + event.clientX - start.pointerX)
+      : start.width;
+    setSidebarWidth(width);
+    setIsResizingSidebar(false);
+    if (event.type === 'pointerup') saveSidebarWidth(width);
+  };
+
+  const handleSidebarResizeKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    let nextWidth: number | null = null;
+    if (event.key === 'ArrowLeft') nextWidth = sidebarWidth - SIDEBAR_KEYBOARD_STEP;
+    if (event.key === 'ArrowRight') nextWidth = sidebarWidth + SIDEBAR_KEYBOARD_STEP;
+    if (event.key === 'Home') nextWidth = MIN_SIDEBAR_WIDTH;
+    if (event.key === 'End') nextWidth = MAX_SIDEBAR_WIDTH;
+    if (nextWidth === null) return;
+    event.preventDefault();
+    const width = clampSidebarWidth(nextWidth);
+    setSidebarWidth(width);
+    saveSidebarWidth(width);
+  };
+
   const userInitial = user?.name ? user.name.charAt(0).toUpperCase() : 'C';
   const compactBrand = (isMobile ? !sidebarOpen : desktopCollapsed)
     ? <BrandMark />
     : null;
 
   return (
-    <div className={`app-shell ${desktopCollapsed ? 'desktop-collapsed' : ''}`}>
-      {sidebarOpen && (
+    <div
+      className={`app-shell ${desktopCollapsed && !isMobile ? 'desktop-collapsed' : ''} ${isResizingSidebar ? 'sidebar-resizing' : ''}`}
+      style={{ '--sidebar-width': `${sidebarWidth}px` } as React.CSSProperties}
+    >
+      {isMobile && sidebarOpen && (
         <button
           className="sidebar-backdrop"
           type="button"
@@ -394,7 +441,7 @@ const AccountWorkspace: React.FC = () => {
       )}
 
       {/* ChatGPT-Style Sidebar */}
-      <aside className={`app-sidebar ${sidebarOpen ? 'app-sidebar-open' : ''}`} aria-label="Workspace sidebar">
+      <aside id="workspace-sidebar" className={`app-sidebar ${sidebarOpen ? 'app-sidebar-open' : ''}`} aria-label="Workspace sidebar">
         {/* Top Header Row with Logo & Collapse Toggle */}
         <div className="sidebar-top-header">
           <BrandLogo to={postSignInPath(user)} />
@@ -687,6 +734,23 @@ const AccountWorkspace: React.FC = () => {
           </div>
 
         </div>
+        <div
+          className="sidebar-resize-handle"
+          role="separator"
+          aria-label="Resize chat sidebar"
+          aria-controls="workspace-sidebar"
+          aria-orientation="vertical"
+          aria-valuemin={MIN_SIDEBAR_WIDTH}
+          aria-valuemax={MAX_SIDEBAR_WIDTH}
+          aria-valuenow={sidebarWidth}
+          tabIndex={0}
+          onPointerDown={handleSidebarResizeStart}
+          onPointerMove={handleSidebarResizeMove}
+          onPointerUp={handleSidebarResizeEnd}
+          onPointerCancel={handleSidebarResizeEnd}
+          onLostPointerCapture={handleSidebarResizeEnd}
+          onKeyDown={handleSidebarResizeKeyDown}
+        />
       </aside>
 
       {/* Main Container */}

@@ -73,6 +73,16 @@ describe('AppLayout sidebar navigation', () => {
     expect(header).toContain('aria-label="Collapse sidebar"');
   });
 
+  it('provides an accessible desktop divider with the saved profile width', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === userStorageKey('one', 'sidebar_width') ? '312' : null,
+    });
+    const html = renderLayout({ id: 'one', email: 'one@x.com', name: 'One' });
+    expect(html).toContain('style="--sidebar-width:312px"');
+    expect(html).toMatch(/role="separator" aria-label="Resize chat sidebar" aria-controls="workspace-sidebar" aria-orientation="vertical" aria-valuemin="220" aria-valuemax="420" aria-valuenow="312" tabindex="0"/);
+    expect(renderLayout({ id: 'two', email: 'two@x.com', name: 'Two' })).toContain('style="--sidebar-width:260px"');
+  });
+
   it('uses the same sidebar brand and keeps the organisation launch route in chat workspaces', () => {
     const html = renderLayout({ id: 'm', email: 'm@x.com', name: 'M', account_type: 'organisation', org_role: 'member' }, '/app/chat/c1');
     expect(html).toMatch(/aria-label="RevClyra home"[^>]*href="\/app\/organisation"/);

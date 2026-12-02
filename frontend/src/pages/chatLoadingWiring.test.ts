@@ -14,7 +14,7 @@ describe('chat screens load through the race-safe helpers', () => {
 
   it('the sidebar refreshes chats with createChatListLoader and never empties the list on a failed refresh', () => {
     const layout = source('../layouts/AppLayout.tsx');
-    expect(layout).toContain("import { createChatListLoader } from './chatListLoader';");
+    expect(layout).toContain("import { CHAT_LIST_CHANGED, createChatListLoader } from './chatListLoader';");
     expect(layout).toContain('createChatListLoader(() => apiGetChats()');
     expect(layout).not.toContain('setChats([])');
   });
