@@ -337,6 +337,7 @@ def test_generation_persists_progress_traceability_citations_and_export_link(mon
         return {**section, "status": "generated", "content": "Subscriber billing requirements. [E1]" if is_technical else "Vendor response instructions.",
             "citations": ([{"ref": "E1", "snippet": "SAP BRIM billing evidence", "document": "SAP BRIM Guide", "page": 12,
                             "source_type": "knowledge_base"}] if is_technical else []),
+            "internal_release_by_ref": {"E1": "s4hana 2023"} if is_technical else {},
             "web_sources": [], "verification_failures": [], "verification_status": "verified" if is_technical else None,
             "grounding_score": 0.93}
     monkeypatch.setattr(generation, "_run_section", draft)
@@ -358,6 +359,8 @@ def test_generation_persists_progress_traceability_citations_and_export_link(mon
     assert row.status == "completed"
     persisted = json.loads(row.generation_json)
     assert persisted["quality_report"]["citation_validity"]["status"] == "passed"
+    assert persisted["quality_report"]["evidence_register"][0]["release"] == "s4hana 2023"
+    assert "s4hana 2023" not in str(final)
     assert persisted["quality_report"]["formatting"]["status"] == "passed"
     assert persisted["traceability_matrix"][0]["coverage_status"] == "recorded_only"
     assert persisted["files"][0]["filename"] == "SAP-BRIM-RFP.docx"
@@ -584,19 +587,24 @@ def test_telecommunications_review_exports_word_even_without_evidence(monkeypatc
 
 def test_technical_verification_excludes_headers_and_keeps_supported_statements(monkeypatch):
     calls = []
-    def verify(_query, statement, _evidence, **_kwargs):
+    def verify(_query, statement, evidence, **_kwargs):
+        assert evidence[0]["sap_release"] == "s4hana 2023"
         calls.append(statement)
         verified = "unsupported" not in statement
         return {"verification_status": "verified" if verified else "unverified",
                 "all_material_claims_cited": verified}
 
     monkeypatch.setattr(generation.grounding_service, "verify_answer", verify)
-    monkeypatch.setattr(generation.rag_service, "process_query", lambda *_args, **_kwargs: {
-        "answer": ("### Component responsibilities\n\n| Module | Purpose |\n|---|---|\n"
-                   "| SAP CC | SAP CC handles rating [E1]. |\n\nAn unsupported feature [E1]."),
-        "verification_status": "partial",
-        "citations": [{"ref": "E1", "snippet": "SAP CC handles rating", "document": "Charging guide"}],
-    })
+    def query(*_args, include_internal_release_metadata, **_kwargs):
+        assert include_internal_release_metadata
+        return {
+            "answer": ("### Component responsibilities\n\n| Module | Purpose |\n|---|---|\n"
+                       "| SAP CC | SAP CC handles rating [E1]. |\n\nAn unsupported feature [E1]."),
+            "verification_status": "partial",
+            "citations": [{"ref": "E1", "snippet": "SAP CC handles rating", "document": "Charging guide"}],
+            "internal_release_by_ref": {"E1": "s4hana 2023", "E2": "s4hana 2022"},
+        }
+    monkeypatch.setattr(generation.rag_service, "process_query", query)
     section = generation._fallback_plan({"requirements": {"brim_modules": {"value": "CC"}}})["sections"][-1]
     draft = generation._run_section(None, SimpleNamespace(), "chat", {"requirements": {}}, section)
     assert len(calls) == 2
@@ -604,3 +612,5 @@ def test_technical_verification_excludes_headers_and_keeps_supported_statements(
     assert "handles rating [E1]" in draft["content"]
     assert "unsupported feature" not in draft["content"]
     assert draft["verification_status"] == "partial"
+    assert draft["internal_release_by_ref"] == {"E1": "s4hana 2023"}
+    assert "sap_release" not in draft["citations"][0]

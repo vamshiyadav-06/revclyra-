@@ -561,13 +561,14 @@ def _supported_section_claims(evidence_query: str, candidate: str, evidence: Lis
     return accepted, checks, failures
 
 
-def _citation_passages(citations: Sequence[Dict[str, Any]], web_sources: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _citation_passages(citations: Sequence[Dict[str, Any]], web_sources: Sequence[Dict[str, Any]],
+                       release_by_ref: Dict[str, str]) -> List[Dict[str, Any]]:
     passages = []
     for citation in citations:
         if citation.get("ref") and citation.get("snippet") and citation.get("source_type", "knowledge_base") == "knowledge_base":
             passages.append({"evidence_id": citation["ref"], "chunk_text": citation["snippet"],
                 "document_name": citation.get("document"), "source_type": citation.get("source_type", "knowledge_base"),
-                "sap_release": citation.get("sap_release"), "section": citation.get("section")})
+                "sap_release": release_by_ref.get(citation["ref"]), "section": citation.get("section")})
     for source in web_sources:
         url = source.get("url") or ""
         if re.fullmatch(r"/docs/(?:r/(?:p|product)/)?[^/]+(?:/(?:LATEST|en-US))*", urlsplit(url).path.rstrip("/"), re.I):
@@ -586,13 +587,15 @@ def _run_section(db, user: User, chat_id: str, snapshot: Dict[str, Any], section
     failures: List[Dict[str, str]] = []
     verification: Dict[str, Any] = {"verification_status": "not_applicable"}
     citations, web_sources = [], []
+    release_by_ref = {}
     if section["technical"]:
         evidence_query = section.get("retrieval_query") or section["purpose"]
         if correction:
             evidence_query += " SAP Help supported product releases and prerequisites"
         try:
             with strict_grounding(True), lexical_fallback_on_embedding_error():
-                result = rag_service.process_query(db, evidence_query, chat_history=[], user=user, attachments=None, chat_id=chat_id)
+                result = rag_service.process_query(db, evidence_query, chat_history=[], user=user, attachments=None,
+                                                   chat_id=chat_id, include_internal_release_metadata=True)
         except Exception as exc:
             logger.warning("RFP section evidence unavailable section=%s type=%s", section["id"], type(exc).__name__)
             # A failed retrieval can leave the shared SQLAlchemy transaction unusable.
@@ -600,7 +603,8 @@ def _run_section(db, user: User, chat_id: str, snapshot: Dict[str, Any], section
                 db.rollback()
         citations = result.get("citations") or []
         web_sources = result.get("web_sources") or []
-        evidence = _citation_passages(citations, web_sources)
+        release_by_ref = result.get("internal_release_by_ref") or {}
+        evidence = _citation_passages(citations, web_sources, release_by_ref)
         candidate = (result.get("answer") or "").strip()
         markers = set(extract_marker_ids(candidate))
         invalid = markers - {str(item["evidence_id"]) for item in evidence}
@@ -625,6 +629,7 @@ def _run_section(db, user: User, chat_id: str, snapshot: Dict[str, Any], section
         used = set(extract_marker_ids("\n".join(accepted)))
         citations = [item for item in citations if item.get("ref") in used]
         web_sources = [item for item in web_sources if item.get("ref") in used]
+        release_by_ref = {ref: release for ref, release in release_by_ref.items() if ref in used}
     evidence_text = ""
     if accepted:
         statements = []
@@ -644,6 +649,7 @@ def _run_section(db, user: User, chat_id: str, snapshot: Dict[str, Any], section
         "retrieval_query": section.get("retrieval_query"), "status": "generated",
         "content": base + evidence_text,
         "citations": citations, "web_sources": web_sources, "verification": verification,
+        "internal_release_by_ref": release_by_ref,
         "accepted_statements": accepted,
         "grounding_score": result.get("grounding_score") if accepted else None,
         "verification_status": ("partial" if accepted else "unverified") if failures else verification.get("verification_status"),
@@ -1068,10 +1074,19 @@ def run_generation(session_id: str, owner_id: str, chat_id: str, assistant_messa
         report["open_requirements"] = [{"requirement_id": requirement_id(key), "finding": item.get("validation_issue"),
             "calculation": item.get("sizing_analysis")} for key, item in snapshot.get("requirements", {}).items()
             if isinstance(item, dict) and item.get("clarification_status") == "required"]
+        releases_by_reference: Dict[str, set[str]] = {}
+        for section_id, section in sections.items():
+            for citation in section.get("citations", []):
+                ref = citation.get("ref")
+                reference = local_maps[section_id].get(ref)
+                release = section.get("internal_release_by_ref", {}).get(ref) or citation.get("sap_release")
+                if reference and release:
+                    releases_by_reference.setdefault(reference, set()).add(release)
         report["evidence_register"] = [{
             "reference": ref, "document": evidence.get("document") or evidence.get("title"),
             "page": evidence.get("page"), "section": evidence.get("section"),
-            "release": evidence.get("sap_release"), "url": evidence.get("url"),
+            "release": next(iter(releases_by_reference[ref])) if len(releases_by_reference.get(ref, ())) == 1 else None,
+            "url": evidence.get("url"),
             "section_ids": [key for key, mapping in local_maps.items() if ref in mapping.values()],
         } for ref, evidence in references.items()]
         report["requirements_provenance"] = {

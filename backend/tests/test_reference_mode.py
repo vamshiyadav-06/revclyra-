@@ -157,6 +157,21 @@ def test_pipeline_publishes_the_experts_answer_without_notice_or_web_retry(refer
     assert web == []  # a failed claim check no longer triggers a second, web-backed generation
 
 
+def test_pipeline_keeps_release_metadata_out_of_citations_even_when_requested(reference, monkeypatch):
+    _pipeline(monkeypatch, "SAP BRIM processes billable items [E1].")
+    evidence = [{**EVIDENCE[0], "sap_release": "s4hana 2023"}]
+    monkeypatch.setattr(rag_service, "_retrieve_aspect_evidence", lambda *a, **k: (evidence, 0.9, []))
+    query = "How is a billable item processed in SAP BRIM?"
+
+    public_result = rag_service.process_query(None, query, chat_history=[])
+    internal_result = rag_service.process_query(None, query, chat_history=[], include_internal_release_metadata=True)
+
+    assert "internal_release_by_ref" not in public_result
+    assert internal_result["internal_release_by_ref"] == {"E1": "s4hana 2023"}
+    assert public_result["citations"] == internal_result["citations"]
+    assert "s4hana 2023" not in str(internal_result["citations"])
+
+
 def test_pipeline_strict_mode_still_appends_the_notice(strict, monkeypatch):
     _pipeline(monkeypatch, "A billable item is invoiced first and posted afterwards.")
     monkeypatch.setattr(llm_service, "repair_answer", lambda **k: "")

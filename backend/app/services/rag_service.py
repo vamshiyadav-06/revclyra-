@@ -929,7 +929,6 @@ class RAGService:
             "document": document,
             "page": page,
             "section": raw_chunk.get("section", "") or f"Page {page}",
-            **({"sap_release": raw_chunk["sap_release"]} if raw_chunk.get("sap_release") else {}),
             "score": round(float(raw_chunk.get("relevance_score", raw_chunk.get("rerank_score", raw_chunk.get("score", 0.0)))), 4),
             "snippet": snippet,
         }
@@ -1328,6 +1327,8 @@ class RAGService:
         attachments: Optional[List[Dict[str, Any]]] = None,
         chat_id: Optional[str] = None,
         regeneration_index: Optional[int] = None,
+        *,
+        include_internal_release_metadata: bool = False,
     ) -> Dict[str, Any]:
         """Synchronous execution of the verified RAG pipeline with enterprise security enforcement."""
         start_time = time.perf_counter()
@@ -1666,6 +1667,7 @@ class RAGService:
             owner_id=user_id,
             streamed=False,
             regeneration_index=regeneration_index,
+            include_internal_release_metadata=include_internal_release_metadata,
         ))
 
     def _route_with_intent(self, query: str, chat_history, has_attachments: bool, db=None, access_groups=None):
@@ -1872,6 +1874,7 @@ class RAGService:
         regeneration_index: Optional[int] = None,
         analysis=None,
         owner_id=None,
+        include_internal_release_metadata: bool = False,
     ) -> Generator[Dict[str, Any], None, Dict[str, Any]]:
         """The answer pipeline with the question's trace id set on every log line of each step."""
         trace = new_trace()
@@ -1880,6 +1883,7 @@ class RAGService:
             historical_memory=historical_memory, routing_decision=routing_decision, start_time=start_time,
             streamed=streamed, access_groups=access_groups, regeneration_index=regeneration_index,
             analysis=analysis, owner_id=owner_id, trace=trace,
+            include_internal_release_metadata=include_internal_release_metadata,
         )))
 
     def _run_answer_pipeline(
@@ -1899,6 +1903,7 @@ class RAGService:
         regeneration_index: Optional[int] = None,
         analysis=None,
         owner_id=None,
+        include_internal_release_metadata: bool = False,
     ) -> Generator[Dict[str, Any], None, Dict[str, Any]]:
         """
         The retrieval-backed answer path shared by process_query and stream_query (AUDIT_REPORT F-27):
@@ -2384,6 +2389,15 @@ class RAGService:
         trace.note(outcome="evidence_limited" if repair_info.get("published_unverified") else verification_status)
         self._attach_stage_trace(trace, diagnostics, validation_audit, query_hash=query_hash)
 
+        internal_evidence = {}
+        if include_internal_release_metadata:
+            kb_refs = {item["ref"] for item in citations if item["source_type"] == "knowledge_base"}
+            internal_evidence["internal_release_by_ref"] = {
+                passage["evidence_id"]: passage["sap_release"]
+                for passage in selected_passages
+                if passage.get("evidence_id") in kb_refs and passage.get("sap_release")
+            }
+
         return {
             "answer": final_answer,
             "route": selected_route.value,
@@ -2417,6 +2431,7 @@ class RAGService:
             "answer_decision": validation_audit.get("decision"),
             "validation_audit": validation_audit,
             "diagnostics": diagnostics,
+            **internal_evidence,
         }
 
     def _build_citations(self, passages: List[Dict[str, Any]]):

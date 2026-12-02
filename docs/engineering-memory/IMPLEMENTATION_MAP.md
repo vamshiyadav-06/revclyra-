@@ -6,6 +6,8 @@ December 2 RFP remediation uses the existing `DocumentDiscoverySession` table. `
 
 Enterprise RFP completion adds cross-field review in `services/document_discovery.py`, the shared Word and Excel procurement model in `services/rfp_procurement.py`, and the owner-and-administrator evidence endpoint in `api/document_discovery.py`. The brief, evidence checks and synthetic artifact locations are recorded in the [enterprise completion report](../RFP_ENTERPRISE_COMPLETION_2026-12-02.md).
 
+RFP verification explicitly requests the internal release map from `services/rag_service.py`. The map ties the stored SAP release to the evidence ID for claim checks and the restricted evidence register. Shared knowledge-base citations have no release field.
+
 Last reviewed: 2026-12-01
 
 CI remediation: `.github/workflows/ci.yml` supplies absolute APP_ENV_FILE for both production services and excludes explicitly marked external-corpus checks. `test_deployment_config.py` guards wiring; `test_capacity_and_resilience.py` and `test_rag_trace_context.py` use deterministic synchronization/repeated cases; `test_postgres_migration.py` checks fixture-scoped real vector ordering/distances. `corpus_builder.export_identifier_index` emits LF/final newline; `BRIMRelevanceGate` normalizes CRLF before its checksum; repo comparison tests guard export reproducibility and tamper detection. `test_sap_brim_quality_v2_dataset.py` separates structure from original private-file availability. See `docs/CI_REMEDIATION_2026-12-01.md` for results and limits.

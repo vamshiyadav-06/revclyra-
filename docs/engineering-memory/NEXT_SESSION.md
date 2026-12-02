@@ -1,5 +1,11 @@
 # Next session handover
 
+## Backend CI citation privacy fix (2026-12-02)
+
+* Continued on `rfp-changes` at `e1c1938`. The merge check failed because the RFP change put stored `sap_release` in the shared knowledge-base citation formatter. The failing CI regression is `test_stored_release_never_reaches_a_public_citation`.
+* Public citation construction omits the release field. The synchronous RAG pipeline supplies a release map keyed by evidence ID only when the RFP service opts in. The claim verifier and owner-and-administrator evidence register consume that map. The report still reads release metadata from legacy persisted RFP sections on retry.
+* The final isolated run of `test_rag_hot_path_loops.py`, `test_reference_mode.py` and `test_rfp_generation.py` passed all 52 tests, including the CI regression. Ruff `F,E9`, Python compilation and `git diff --check` passed. GitHub's full backend job remains to be rerun after the branch update.
+
 ## Enterprise RFP procurement and validation (2026-12-02)
 
 * Continued on `main` at `f3f415d` with the earlier RFP, popup and Sprint fixes present as uncommitted changes. [Enterprise completion report](../RFP_ENTERPRISE_COMPLETION_2026-12-02.md) describes the changes, reproduction and artifact checks.
