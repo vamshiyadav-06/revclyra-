@@ -546,7 +546,11 @@ def logout(request: Request, response: Response, token: Optional[str] = Depends(
     the cookie. The access token may already have expired (it lives 15 minutes), so a valid refresh cookie
     identifies the account too; a stale cookie still has its own family revoked. 401 with neither."""
     user = user_for_access_token(token, db) if token else None
-    row = find_refresh_token(db, request.cookies.get(settings.REFRESH_COOKIE_NAME))
+    refresh_cookie = request.cookies.get(settings.REFRESH_COOKIE_NAME)
+    if refresh_cookie and request.headers.get(REFRESH_REQUEST_HEADER) != "1":
+        logger.warning("security_event logout_rejected reason=missing_csrf_header")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=REFRESH_REJECTED)
+    row = find_refresh_token(db, refresh_cookie)
     if user is None and row is not None and row.revoked_at is None:
         owner = db.query(User).filter(User.id == row.user_id).first()
         if owner is not None and owner.token_version == row.token_version:
