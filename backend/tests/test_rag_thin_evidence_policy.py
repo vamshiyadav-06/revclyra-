@@ -177,7 +177,7 @@ def test_usable_passages_drop_retrieval_gap_markers():
 
 def test_abstain_wording_and_free_source_types():
     assert INSUFFICIENT_SOURCE_TYPE == "insufficient_evidence"
-    assert FREE_SOURCE_TYPES == frozenset({"refusal", "insufficient_evidence"})
+    assert FREE_SOURCE_TYPES == frozenset({"refusal", "insufficient_evidence", "product_profile"})
     assert "approved" in INSUFFICIENT_EVIDENCE_RESPONSE and "sources" in INSUFFICIENT_EVIDENCE_RESPONSE
     assert "[E" not in INSUFFICIENT_EVIDENCE_RESPONSE and "http" not in INSUFFICIENT_EVIDENCE_RESPONSE
 

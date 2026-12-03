@@ -373,13 +373,15 @@ docker exec sap_assistant_postgres createdb -U sap_assistant -O sap_brim_ai sap_
 docker exec sap_assistant_postgres psql -U sap_assistant -d sap_brim_ai_test -c "CREATE EXTENSION IF NOT EXISTS vector"
 ```
 
-Then run the offline suite. Tests marked `live` call real LLM and web APIs and are excluded here:
+Then run the deterministic suite, matching CI. Live-service and authorized external-corpus checks run separately:
 
 ```sh
-python -m pytest backend/tests -m "not live"
+python -m pytest backend/tests -m "not live and not external_corpus" -q
 ```
 
-On a machine with little memory, run one file at a time (`python -m pytest backend/tests/test_security.py`) and set `OPENBLAS_NUM_THREADS=1`. Some retrieval tests expect the real indexed knowledge base, so they fail against an empty test database.
+On a machine with little memory, run one file at a time (`python -m pytest backend/tests/test_security.py`) and set `OPENBLAS_NUM_THREADS=1`. The deterministic suite supplies its own retrieval fixtures and can use an empty isolated database. Provision the test role as owner of that database so migration tests can create private schemas; do not elevate the production application role. CI also provisions a separate empty database selected by `AUDIT_EMPTY_TEST_DATABASE` for migration/idempotence checks.
+
+Explicit live RAG command: `python -m pytest backend/tests -m live --run-live -rs -q`. This permits configured providers only for marked live tests; working external search and the indexed authorized corpus are prerequisites. For original evidence files, follow [authorized quality evidence validation](docs/QUALITY_EVIDENCE_VALIDATION.md) and run `-m external_corpus` separately. A skipped live test or missing corpus is not a successful live verification.
 
 ### Frontend
 

@@ -16,6 +16,11 @@ const render = () =>
   );
 
 describe('LandingPage', () => {
+  it('identifies the approved developer without the legacy company name', () => {
+    const page = render();
+    expect(page).toContain('Clyptus Software Solutions');
+    expect(page).not.toContain('Clyptus Technologies');
+  });
   it('shows the "What is RevClyra" label without a section number', () => {
     const label = render().match(/<div class="intro-label">([\s\S]*?)<\/div>/)?.[1] ?? '';
 

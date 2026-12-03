@@ -15,6 +15,11 @@ from backend.app.services.reranking_service import reranking_service
 from backend.app.services.retrieval_service import RetrievalService
 
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("baseline_dense_profile")
+
+
 class _Rows:
     def __init__(self, rows):
         self.rows = rows

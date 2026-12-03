@@ -14,6 +14,10 @@ is bound to the test database from the start.
 
 import os
 
+# Match CI's secure boolean default even on Windows hosts exporting DEBUG=release.
+# This is scoped to the pytest process and does not edit the application's .env.
+os.environ["DEBUG"] = "false"
+
 from sqlalchemy.engine import make_url
 
 from backend.app.config import settings
@@ -41,6 +45,16 @@ if TEST_DATABASE_URL:
     settings.DATABASE_URL = TEST_DATABASE_URL
     os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
+# Tests exercise the documented CI security defaults, not a developer's optional
+# local opt-outs. Configure local counters before importing the application so a
+# test reset can never clear a deployment's shared Redis database.
+settings.REDIS_URL = ""
+settings.TRUSTED_PROXIES = ""
+settings.ENVIRONMENT = "development"
+settings.RATE_LIMIT_ENABLED = True
+settings.SAP_ONLY_SCOPE = True
+settings.BRIM_ONLY_SCOPE = True
+
 # Public self-registration is off by default (AUDIT_REPORT F-01); many tests register throwaway accounts.
 # Tests of the default patch it back to False.
 settings.REGISTRATION_ENABLED = True
@@ -62,12 +76,57 @@ _PROVIDER_KEY_SETTINGS = (
     "GEMINI_API_KEY_FALLBACK_1", "GEMINI_API_KEY_FALLBACK_2", "GEMINI_API_KEY_FALLBACK_3",
     "OPENROUTER_API_KEY_FALLBACK_1", "OPENROUTER_API_KEY_FALLBACK_2", "OPENROUTER_API_KEY_FALLBACK_3",
 )
+_LIVE_PROVIDER_KEYS = {name: getattr(settings, name, "") for name in _PROVIDER_KEY_SETTINGS}
 for _key_name in _PROVIDER_KEY_SETTINGS:
     setattr(settings, _key_name, "")
     os.environ.pop(_key_name, None)
 
 
 import pytest
+
+
+def pytest_addoption(parser):
+    parser.addoption("--run-live", action="store_true", default=False,
+                     help="Explicitly permit marked live tests to use configured external services.")
+
+
+def pytest_collection_modifyitems(config, items):
+    if not config.getoption("--run-live"):
+        for item in items:
+            if item.get_closest_marker("live"):
+                item.add_marker(pytest.mark.skip(reason="live service test: select -m live --run-live with its prerequisites"))
+
+
+@pytest.fixture(autouse=True)
+def _live_service_access(request, monkeypatch):
+    """Restore keys only inside explicitly opted-in live tests, never ordinary tests.
+
+    The existing tests require a provisioned SAP corpus; web scenarios also need
+    Tavily. A missing prerequisite is a reported skip, never a fake live success.
+    """
+    if request.node.get_closest_marker("live") is None:
+        return
+    if not request.config.getoption("--run-live"):
+        pytest.skip("live services require --run-live")
+    from backend.app.services.llm_service import llm_service
+    from backend.app.services.provider_keys import key_slots
+    for name, value in _LIVE_PROVIDER_KEYS.items():
+        monkeypatch.setattr(settings, name, value)
+    for provider in ("groq", "gemini", "openrouter"):
+        primary = _LIVE_PROVIDER_KEYS[f"{provider.upper()}_API_KEY"]
+        if provider == "openrouter":
+            primary = primary or _LIVE_PROVIDER_KEYS["LLM_API_KEY"]
+        monkeypatch.setattr(llm_service, f"{provider}_api_key", primary)
+    if not any(llm_service._provider_enabled(p) and key_slots(p, getattr(llm_service, f"{p}_api_key"))
+               for p in ("groq", "gemini", "openrouter")):
+        pytest.skip("no enabled text provider with a usable configured key")
+    if not _LIVE_PROVIDER_KEYS["WEB_SEARCH_API_KEY"]:
+        pytest.skip("legacy live RAG scenarios require a configured Tavily key and indexed SAP corpus")
+    if not settings.WEB_FALLBACK_ENABLED:
+        pytest.skip("legacy live RAG scenarios require WEB_FALLBACK_ENABLED")
+    from backend.app.services.search import unified_search_service
+    from backend.app.services.search.tavily_provider import TavilySearchProvider
+    monkeypatch.setattr(unified_search_service, "tavily", TavilySearchProvider(settings.WEB_SEARCH_API_KEY))
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -140,9 +199,12 @@ def _reference_mode_per_module(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _intent_analyzer_offline(monkeypatch):
+def _intent_analyzer_offline(monkeypatch, request):
     """The LLM intent analyzer is the first call of every question. Tests run offline, so it reports 'model
     unavailable' (None) and the rule-based routing answers; test_intent_analysis.py supplies fake replies."""
+    if request.node.get_closest_marker("live") and request.config.getoption("--run-live"):
+        yield
+        return
     from backend.app.services.llm_service import llm_service
     monkeypatch.setattr(llm_service, "analyze_question_intent", lambda prompt: None)
     yield
@@ -172,6 +234,16 @@ def open_scope(monkeypatch):
     """Lets a test exercise the open-scope (SAP_ONLY_SCOPE off) paths that answer non-SAP questions."""
     from backend.app.config import settings
     monkeypatch.setattr(settings, "SAP_ONLY_SCOPE", False)
+
+
+@pytest.fixture
+def baseline_dense_profile(monkeypatch):
+    """Tests supplying core-column vectors must select that profile explicitly.
+
+    This changes only the test's settings object, never the configured application
+    profile or stored vectors. Sidecar tests select and validate BGE separately.
+    """
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "minilm")
 
 
 _RAG_STAGE_FLAGS = (

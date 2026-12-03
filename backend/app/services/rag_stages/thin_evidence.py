@@ -12,13 +12,14 @@ it no longer gates the policy.
 from typing import Any, Dict, List, Optional
 
 from backend.app.services.query_router import QueryRoute
+from backend.app.core.product_identity import PRODUCT
 
 INSUFFICIENT_SOURCE_TYPE = "insufficient_evidence"
 # Answers that cost no tokens and show no savings figures: a declined question and an abstain.
-FREE_SOURCE_TYPES = frozenset({"refusal", INSUFFICIENT_SOURCE_TYPE})
+FREE_SOURCE_TYPES = frozenset({"refusal", INSUFFICIENT_SOURCE_TYPE, "product_profile"})
 
 INSUFFICIENT_EVIDENCE_RESPONSE = (
-    "I could not find enough information in the approved SAP sources available to Clyptus.AI to answer this "
+    f"I could not find enough information in the approved SAP sources available to {PRODUCT['name']} to answer this "
     "question reliably, so I will not guess. Please rephrase it with more detail (for example the SAP component, "
     "business process or release you mean), or check the official SAP documentation."
 )

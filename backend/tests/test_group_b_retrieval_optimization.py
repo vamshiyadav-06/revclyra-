@@ -1,5 +1,8 @@
 import json
+import pytest
 from unittest.mock import MagicMock
+
+pytestmark = pytest.mark.usefixtures("baseline_dense_profile")
 
 from backend.app.config import settings
 from backend.app.services.context_packing_service import context_packing_service

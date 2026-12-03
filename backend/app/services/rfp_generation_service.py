@@ -1104,14 +1104,20 @@ def run_generation(session_id: str, owner_id: str, chat_id: str, assistant_messa
             "counts": counts, "detailed": sum(bool(row["detailed_requirement_ids"]) for row in traceability)}
         report["document_status"] = "Review required"
         report["planning_status"] = generation.get("planning_status", "completed")
-        markdown = _render_document(snapshot, plan, sections, references, report["document_status"], procurement)
+        from backend.app.services.answer_privacy import public_answer, public_reference
+        export_references = references if user.is_admin else {
+            ref: public_reference(item, ref) for ref, item in references.items()}
+        export_sections = sections if user.is_admin else {
+            key: {**section, "content": public_answer(section.get("content", ""), section.get("citations", []), keep_markers=True)}
+            for key, section in sections.items()}
+        markdown = _render_document(snapshot, plan, export_sections, export_references, report["document_status"], procurement)
         report["formatting"] = _formatting_quality(markdown, plan)
         report["docx_layout"] = {"status": "requires_manual_review"}
         # The established export path owns file rendering, size checks, retention and authenticated downloads.
         workbook = rfp_procurement.render_matrices(procurement, workbook=True)
         if references:
             workbook += "\n\n## Evidence reference index\n\n| Reference | Document | URL |\n|---|---|---|\n"
-            workbook += "\n".join(f"| {ref} | {_markdown_value(str(item.get('document') or item.get('title') or 'SAP source'))} | {_markdown_value(str(item.get('url') or ''))} |" for ref, item in references.items())
+            workbook += "\n".join(f"| {ref} | {_markdown_value(str(item.get('document') or item.get('title') or 'SAP source'))} | {_markdown_value(str(item.get('url') or ''))} |" for ref, item in export_references.items())
         answer_with_file, files = create_documents(owner_id, markdown, ["docx", "xlsx"], request_title="SAP BRIM RFP", rfp=True, workbook_markdown=workbook)
         exported_formats = {item.fmt for item in files}
         report["export"] = {"status": "passed" if {"docx", "xlsx"} <= exported_formats else "partial" if "docx" in exported_formats else "failed",

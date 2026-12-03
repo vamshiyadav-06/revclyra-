@@ -142,6 +142,23 @@ def test_f06_unknown_accounts_lock_too_so_lockout_does_not_reveal_existence(clie
     assert statuses == [401] * (settings.LOGIN_MAX_FAILURES - 1) + [423, 423]
 
 
+@pytest.mark.parametrize("path", ["/api/auth/login", "/api/auth/admin-login", "/api/org/auth/login"])
+def test_locked_known_and_unknown_accounts_have_identical_public_responses(client, monkeypatch, path):
+    monkeypatch.setattr(settings, "LOGIN_RATE_LIMIT_PER_MINUTE", 100)
+    monkeypatch.setattr(settings, "AUTH_RATE_LIMIT_PER_MINUTE", 100)
+    traces=[]
+    for email in ("alice@example.com", "nobody@example.com"):
+        replies=[]
+        for _ in range(settings.LOGIN_MAX_FAILURES + 1):
+            response=client.post(path, json={"email":email,"password":"wrong-password-123"})
+            replies.append((response.status_code,response.json()))
+        response=client.post(path,json={"email":email,"password":"wrong-password-123","unlock_key":"invalid-key"})
+        replies.append((response.status_code,response.json()))
+        traces.append(replies)
+    assert traces[0] == traces[1]
+    assert traces[0][-2][0] == 423 and traces[0][-1][0] == 401
+
+
 def test_f06_locked_account_requires_correct_one_time_admin_key_and_password(client):
     session = app.dependency_overrides[get_db]()
     user = session.users["alice@example.com"]

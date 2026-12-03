@@ -5,10 +5,11 @@ from backend.app.main import app
 client = TestClient(app)
 
 @pytest.fixture
-def auth_headers():
-    client.post("/api/auth/register", json={"email": "rag_evaluator@sap.com", "name": "Evaluator", "password": "Password123!"})
-    login_resp = client.post("/api/auth/login", json={"email": "rag_evaluator@sap.com", "password": "Password123!"}).json()
-    return {"Authorization": f"Bearer {login_resp['access_token']}"}
+def auth_headers(fx):
+    # Provenance/citation assertions are an administrator-only contract. Regular
+    # user redaction is exercised by the deterministic API/privacy regressions.
+    from backend.tests.org_helpers import headers_for
+    return headers_for(fx.user(is_admin=True).id)
 
 @pytest.mark.live
 def test_rag_knowledge_base_retrieval(auth_headers):

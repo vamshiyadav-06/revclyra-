@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 
 from backend.app.config import settings
 from backend.app.services.company_info import COMPANY_ANSWER, is_company_question
+from backend.app.services.identity_service import analyzed_identity, classify_identity, identity_payload
+from backend.app.core.product_identity import PRODUCT
 from backend.app.services import languages
 from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, sap_classifier
 from backend.app.services.retrieval_service import retrieval_service
@@ -131,11 +133,11 @@ MAX_EXTERNAL_SEARCH_ASPECTS = 3
 # SAP web results are the final fallback; only when that also fails does the user get the error below.
 UNVERIFIED_ANSWER_NOTE = (
     "> **Note:** Parts of this answer could not be confirmed against the SAP documentation available to "
-    "Clyptus.AI. Check release-specific details in the official SAP documentation before relying on them."
+    f"{PRODUCT['name']}. Check release-specific details in the official SAP documentation before relying on them."
 )
 WEB_FALLBACK_INTRO = (
     "**The AI answer service is temporarily unavailable**, so this answer is assembled directly from approved "
-    "SAP web sources and has not been verified by Clyptus.AI. Open the linked pages for full details."
+    f"SAP web sources and has not been verified by {PRODUCT['name']}. Open the linked pages for full details."
 )
 ALL_METHODS_UNAVAILABLE_RESPONSE = (
     "All response-generation methods are temporarily unavailable: none of the AI models could answer and the "
@@ -1508,6 +1510,18 @@ class RAGService:
         access_groups = retrieval_groups(user)
         has_attachments = bool(attachments)
 
+        if chat_id and chat_history is None:
+            chat_history = conversation_memory_service.get_recent_messages(db, chat_id, limit=20)
+        identity = classify_identity(query, chat_history)
+        if identity:
+            profile = identity_payload(identity, user=user, history=chat_history, mode="scholar")
+            if not identity.remainder:
+                return profile
+            result = self.process_query(db, identity.remainder, chat_history=chat_history, user=user,
+                attachments=attachments, chat_id=chat_id, regeneration_index=regeneration_index,
+                include_internal_release_metadata=include_internal_release_metadata)
+            return {**result, "answer": profile["answer"] + "\n\n" + result["answer"]}
+
         # Strict 20-message conversation context window
         if chat_id and chat_history is None:
             chat_history = conversation_memory_service.get_recent_messages(db, chat_id, limit=20)
@@ -1712,6 +1726,9 @@ class RAGService:
         )
         direct_query = analysis.standalone_question if analysis else query
         selected_route = routing_decision.route
+        semantic_identity = analyzed_identity(analysis)
+        if semantic_identity:
+            return identity_payload(semantic_identity, user=user, history=chat_history, mode="scholar")
         logger.info(
             f"[QueryRouter] Route: {selected_route.value} | "
             f"Requires Retrieval: {routing_decision.requires_retrieval} | Streamed: False"
@@ -1872,6 +1889,10 @@ class RAGService:
                     base.reason = intent.reason
             return query, None, base
         corrected = analysis.corrected_question
+        semantic_identity = analyzed_identity(analysis)
+        if semantic_identity:
+            return corrected, analysis, QueryRoutingDecision(route=QueryRoute(semantic_identity.intents[0].value),
+                reason="Semantic product identity intent", cleaned_query=corrected, requires_retrieval=False)
         if is_company_question(query) or is_company_question(corrected):
             # The fixed Clyptus profile answers these (in the shared pipeline); not a general question.
             company_route = query_router.route(corrected, chat_history=chat_history)
@@ -2706,6 +2727,22 @@ class RAGService:
         access_groups = retrieval_groups(user)
         has_attachments = bool(attachments)
 
+        if chat_id and chat_history is None:
+            chat_history = conversation_memory_service.get_recent_messages(db, chat_id, limit=20)
+        identity = classify_identity(query, chat_history)
+        if identity:
+            profile = identity_payload(identity, user=user, history=chat_history, mode="scholar")
+            yield {"type": "token", "content": profile["answer"] + ("\n\n" if identity.remainder else "")}
+            if identity.remainder:
+                for event in self.stream_query(db, identity.remainder, chat_history=chat_history, user=user,
+                        attachments=attachments, chat_id=chat_id, regeneration_index=regeneration_index):
+                    if event.get("type") == "done":
+                        event = {**event, "answer": profile["answer"] + "\n\n" + event["answer"]}
+                    yield event
+            else:
+                yield {"type": "done", **profile}
+            return
+
         # Strict 20-message conversation context window
         if chat_id and chat_history is None:
             chat_history = conversation_memory_service.get_recent_messages(db, chat_id, limit=20)
@@ -2942,6 +2979,12 @@ class RAGService:
         )
         direct_query = analysis.standalone_question if analysis else query
         selected_route = routing_decision.route
+        semantic_identity = analyzed_identity(analysis)
+        if semantic_identity:
+            profile = identity_payload(semantic_identity, user=user, history=chat_history, mode="scholar")
+            yield {"type": "token", "content": profile["answer"]}
+            yield {"type": "done", **profile}
+            return
         logger.info(
             f"[QueryRouter] Route: {selected_route.value} | "
             f"Requires Retrieval: {routing_decision.requires_retrieval} | Streamed: True"

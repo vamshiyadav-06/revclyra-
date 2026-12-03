@@ -395,13 +395,13 @@ export const LandingPage: React.FC = () => {
         <section id="about" className="about-clyptus-section section-wrap">
           <div className="about-clyptus-inner">
             <div className="about-header">
-              <span className="eyebrow">ABOUT CLYPTUS TECHNOLOGIES &amp; RevClyra</span>
+              <span className="eyebrow">ABOUT CLYPTUS SOFTWARE SOLUTIONS &amp; RevClyra</span>
               <h2>
                 Engineered for SAP precision.<br />
                 <span>Less guesswork in critical billing processes.</span>
               </h2>
               <p className="about-lead">
-                <strong>Clyptus Technologies</strong> builds domain-specialised AI for complex ERP landscapes.
+                <strong>Clyptus Software Solutions</strong> develops AI and enterprise technology solutions.
                 <strong> RevClyra</strong> connects scattered SAP BRIM documentation to <strong>grounded, practical
                 answers</strong> for solution architects, billing consultants and support teams.
               </p>

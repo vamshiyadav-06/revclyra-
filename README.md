@@ -485,8 +485,8 @@ Rate limits apply per user (or per IP for anonymous calls): 20/min for authentic
 ## Testing
 
 ```sh
-# Backend: offline suite (tests marked "live" call real LLM/web APIs)
-python -m pytest backend/tests -m "not live"
+# Backend: deterministic suite, matching CI
+python -m pytest backend/tests -m "not live and not external_corpus" -q
 
 # Frontend
 cd frontend
@@ -496,6 +496,8 @@ npm run build      # type check + production build
 ```
 
 Backend tests run against a separate database whose name must end in `_test` (`sap_brim_ai_test` by default); `backend/tests/conftest.py` enforces this. Creating it is described in [SETUP.md §13](SETUP.md#13-run-the-tests).
+
+Live RAG tests require explicit opt-in (`python -m pytest backend/tests -m live --run-live -rs -q`), working configured providers/search and an indexed authorized corpus. Missing prerequisites are reported separately. Original evidence availability is checked with `-m external_corpus`; see [authorized quality evidence validation](docs/QUALITY_EVIDENCE_VALIDATION.md). Ordinary tests use CI security defaults and keep provider keys disabled; they do not alter the running application's configuration or embedding corpus.
 
 ---
 

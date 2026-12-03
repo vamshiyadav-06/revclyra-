@@ -83,7 +83,8 @@ def test_external_prompt_counts_once_the_provider_replies(monkeypatch):
         yield "answered"
 
     assert list(token_meter.metered(steps(), meter))[1] == 0, "nothing counted before a reply"
-    assert meter.llm_chars == 42 and meter.system_chars == 10
+    assert meter.system_chars > 10  # includes the mandatory product identity policy
+    assert meter.llm_chars == meter.system_chars + 32  # 30 prompt characters plus the two-character reply
 
 
 def test_failed_attempts_are_not_counted():
