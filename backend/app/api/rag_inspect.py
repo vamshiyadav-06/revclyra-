@@ -240,7 +240,7 @@ def test_similarity_search(
             "page_number": chunk.get("page_number", 0),
             "section": chunk.get("section", ""),
             "vector_score": round(float(chunk.get("vector_score", 0.0)), 4),
-            "keyword_score": round(float(chunk.get("keyword_score", 0.0)), 4),
+            "keyword_score": round(float(chunk.get("bm25_score", chunk.get("keyword_score", 0.0))), 4),
             "hybrid_score": round(float(chunk.get("score", 0.0)), 4),
             "rerank_score": round(float(chunk.get("rerank_score", chunk.get("score", 0.0))), 4),
             "snippet": (chunk.get("chunk_text", ""))[:300] + ("..." if len(chunk.get("chunk_text", "")) > 300 else ""),

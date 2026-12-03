@@ -186,6 +186,7 @@ class OptionalStep:
     issued: bool = False
     stop: bool = False
     score: float = 0.0
+    retrieval_metrics: Optional[Dict[str, Any]] = None
 
 
 def run_optional_retrieval(
@@ -197,17 +198,29 @@ def run_optional_retrieval(
     call skips only this step (it never adds evidence); a busy or timed-out call also stops the caller's loop.
     The candidates are ranked against `rerank_query` when given (the corrective round ranks a keyword follow-up
     against the original question or part, never against the follow-up), otherwise against `query`."""
-    found = _optional_call(trace, retrieve, query, own_session=True, top_k=top_k, allowed_groups=allowed_groups)
+    worker_metrics: Dict[str, Any] = {}
+
+    def _retrieve_with_metrics(session, q, **kw):
+        res = retrieve(session, q, **kw)
+        owner = getattr(retrieve, "__self__", None)
+        get_m = getattr(owner, "get_last_metrics", None)
+        if callable(get_m):
+            worker_metrics.update(get_m() or {})
+        return res
+
+    found = _optional_call(trace, _retrieve_with_metrics, query, own_session=True, top_k=top_k, allowed_groups=allowed_groups)
     if found.busy:
         return OptionalStep(stop=True)
     if not found.finished:
         return OptionalStep(issued=True, stop=True)
     if found.error is not None:
         logger.warning("Optional retrieval failed (%s); continuing", type(found.error).__name__)
-        return OptionalStep(issued=True)
+        return OptionalStep(issued=True, retrieval_metrics=worker_metrics or None)
+    if worker_metrics and hasattr(trace, "note"):
+        trace.note(optional_retrieval_perf=worker_metrics)
     ranked = _optional_call(trace, rerank, rerank_query or query, found.value, top_n=top_n)
     if ranked.busy or not ranked.finished:
-        return OptionalStep(issued=True, stop=True)
+        return OptionalStep(issued=True, stop=True, retrieval_metrics=worker_metrics or None)
     error = ranked.error
     score = 0.0
     if error is None:
@@ -217,9 +230,9 @@ def run_optional_retrieval(
             error = exc
     if error is not None:
         logger.warning("Optional rerank failed (%s); continuing", type(error).__name__)
-        return OptionalStep(issued=True)
+        return OptionalStep(issued=True, retrieval_metrics=worker_metrics or None)
     try:
         score = float(score or 0.0)
     except (TypeError, ValueError):
         score = 0.0
-    return OptionalStep(ranked=list(passages or []), issued=True, score=score)
+    return OptionalStep(ranked=list(passages or []), issued=True, score=score, retrieval_metrics=worker_metrics or None)

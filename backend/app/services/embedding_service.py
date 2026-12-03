@@ -44,15 +44,21 @@ class EmbeddingService:
             logger.error("Could not load SentenceTransformer model (%s).", type(e).__name__)
             raise RuntimeError(f"Unable to load embedding model '{self.embedding_model}'.") from e
 
+    def clear_query_cache(self) -> None:
+        """Clear cached single-query embeddings (called on retrieval cache invalidation)."""
+        with self._cache_lock:
+            self._query_cache.clear()
+
     def embed_text(self, text: str) -> List[float]:
         cleaned = text.strip()
         if not cleaned:
             return [0.0] * self.embedding_dim
 
+        cache_key = (self.embedding_model, self.embedding_version, cleaned)
         # Check embedding cache
         with self._cache_lock:
-            if cleaned in self._query_cache:
-                return self._query_cache[cleaned]
+            if cache_key in self._query_cache:
+                return self._query_cache[cache_key]
 
         tag, model = self._get_model()
         try:
@@ -73,7 +79,7 @@ class EmbeddingService:
         with self._cache_lock:
             if len(self._query_cache) >= 1024:
                 self._query_cache.pop(next(iter(self._query_cache)))
-            self._query_cache[cleaned] = res
+            self._query_cache[cache_key] = res
         return res
 
     def embed_batch(self, texts: List[str]) -> List[List[float]]:

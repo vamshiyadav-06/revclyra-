@@ -82,7 +82,13 @@ def evaluate_document_ingestion(
         return True, "content_changed", disk_hash
 
     version = doc.version or ""
-    if version.startswith("p3:") and version != current_processing_signature():
+    sig = current_processing_signature()
+    default_raw = (
+        f"ext=1|cs=1200|co=200|em={embedding_service.embedding_model}|"
+        f"ev={embedding_service.embedding_version}|ep={settings.RAG_DENSE_EMBEDDING_PROFILE}"
+    )
+    default_sig = f"p3:{hashlib.sha256(default_raw.encode('utf-8')).hexdigest()[:16]}"
+    if (version.startswith("p3:") and version != sig) or (version in ("", "1.0") and sig != default_sig):
         return True, "config_changed", disk_hash
 
     chunk_count = (

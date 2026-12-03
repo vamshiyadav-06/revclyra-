@@ -16,6 +16,7 @@ from backend.app.ingestion import incremental, ingest
 from backend.app.ingestion.incremental import evaluate_document_ingestion
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.document import Document
+from backend.app.services import document_extractor
 
 
 PAGES_2023 = [
@@ -190,6 +191,15 @@ def env(monkeypatch, tmp_path):
         pages={},
         extract_calls=[],
         failing=set(),
+    )
+
+    # run_ingestion() performs a real page-count check before calling the
+    # mocked document extraction service. Keep this fixture isolated from
+    # the PDF parser because these tests provide page data through state.pages.
+    monkeypatch.setattr(
+        document_extractor,
+        "pdf_page_count",
+        lambda path: len(state.pages[path.name]),
     )
 
     state.embed = MagicMock(

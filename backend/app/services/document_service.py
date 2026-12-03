@@ -578,14 +578,40 @@ class DocumentService:
         return chunks
 
     @staticmethod
+    def deduplicate_chunks(chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Deduplicate exact normalized duplicate chunks within the same document and page.
+
+        Preserves repeated content across different documents or different pages, as well as
+        chunks with distinct SAP technical identifiers or releases.
+        """
+        if not chunks:
+            return []
+        from backend.app.services.sap_technical_patterns import extract_sap_identifiers
+        seen: set = set()
+        out: List[Dict[str, Any]] = []
+        for idx, ch in enumerate(chunks):
+            txt = ch.get("chunk_text") or ""
+            norm_txt = re.sub(r"\s+", " ", txt.strip().lower())
+            techs = tuple(sorted(extract_sap_identifiers(norm_txt)))
+            rel = (ch.get("metadata") or {}).get("sap_release") or ch.get("sap_release")
+            key = (ch.get("document_name"), ch.get("page_number"), norm_txt, techs, rel)
+            if key in seen:
+                continue
+            seen.add(key)
+            ch_copy = dict(ch)
+            ch_copy["chunk_index"] = len(out)
+            out.append(ch_copy)
+        return out
+
+    @staticmethod
     def chunk_page_text(
         text: str,
         page_number: int,
         document_name: str,
         active_section: str,
         active_subsection: str = "",
-        target_chunk_size: int = 1200,
-        chunk_overlap: int = 200,
+        target_chunk_size: Optional[int] = None,
+        chunk_overlap: Optional[int] = None,
         token_aware: Optional[bool] = None,
         target_tokens: Optional[int] = None,
         overlap_tokens: Optional[int] = None,
@@ -633,8 +659,10 @@ class DocumentService:
             )
             if tracker:
                 tracker.add_stage("chunking_s", max(0.0, (time.perf_counter() - t_chunk_start) - meta_elapsed))
-            return tok_chunks
+            return DocumentService.deduplicate_chunks(tok_chunks)
 
+        target_chunk_size = int(target_chunk_size if target_chunk_size is not None else getattr(settings, "INGESTION_CHUNK_SIZE", 1200))
+        chunk_overlap = int(chunk_overlap if chunk_overlap is not None else getattr(settings, "INGESTION_CHUNK_OVERLAP", 200))
         # Detect structural features
         chunk_type = DocumentService._detect_chunk_type(cleaned)
         has_procedure = (chunk_type == "procedure")
@@ -737,7 +765,7 @@ class DocumentService:
 
         if tracker:
             tracker.add_stage("chunking_s", max(0.0, (time.perf_counter() - t_chunk_start) - meta_elapsed))
-        return chunks
+        return DocumentService.deduplicate_chunks(chunks)
 
 
 document_service = DocumentService()
