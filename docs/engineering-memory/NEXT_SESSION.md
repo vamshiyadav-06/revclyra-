@@ -1,6 +1,17 @@
 # Next session handover
 
-## Posting handoff chat title regression (2026-12-02)
+## Corrected cookie-backed logout CSRF regression (2026-12-03)
+
+* Restored the required `X-Refresh-Request: 1` proof for every logout request carrying a refresh cookie, including requests that also carry an Authorization bearer token. This keeps the refresh-token session active when the header is missing or has value `0`.
+* Updated the audit and pending-password logout fixtures to send the required header when their shared `TestClient` carries the refresh cookie. The logout route continues to audit successful logout and permits it while a password change is pending.
+
+## CI run 47066121795 / PR #13 targeted fixes (2026-12-03)
+
+* Preserved the production SSRF policy. The public-address URL regression now explicitly allowlists `example.com` within the test, and the redirect fake implements the `httpx.Client.close()` method used by the safe client; both URL tests pass.
+* Logout now requires the CSRF header for cookie-only logout. A bearer-authenticated logout is not rejected merely because a shared client carries a stale refresh cookie, so logout remains available during a pending password change and successful bearer logout reaches the audit write.
+* The exact four-node rerun reached **2 passed, 1 failed, 1 error**: the two URL tests passed; the audit and pending-password tests could not set up because PostgreSQL at `127.0.0.1:5434` was unavailable. Their post-fix assertions remain unverified locally. No database, Docker volume, credentials or production configuration was changed.
+
+## Backend CI citation privacy fix (2026-12-02)
 
 * Added a title rule for “How does … post to …?” prompts. Both streaming entry points now persist the expected compact title for the Convergent Invoicing example. The existing endpoint assertions were retained, and title coverage includes the plain and “please explain” forms.
 * All 44 focused tests in `test_answer_endpoint_consistency.py`, `test_chat_titles.py`, and `test_chat_modes.py` passed on the isolated test database. The rerun used process-local rate limiting to match CI. The full CI suite was not rerun.
@@ -108,6 +119,10 @@
 * At 00:13 IST the development database held 103 completed PDFs and nine failed PDFs. The nine had zero searchable chunks. Earlier jobs recorded a page-limit failure for all nine. In the 27 November 18:56 IST run, the two Convergent Charging error code manuals (3,130 and 3,242 pages) still exceeded the 2,000-page cap. The other seven PDFs (512 to 1,052 pages) exhausted three attempts with `PROCESSING_ERROR`, next page 1 and zero saved chunks.
 * Read-only verification reproduced both page-limit rejections. For the other seven originals, replaying pages 1 to 25 with the current extractor, chunker and offline embedding model produced 573 chunks with finite vectors. The staging code assembled each row in memory. The original worker traceback was unavailable, and the replay did not exercise the database write. The failing operation for those seven remains unconfirmed. A retry of one affected guide with worker exception capture would distinguish the remaining causes.
 * The per-document report is `output/pdf/document-chunking-failure-report-2026-11-28.pdf`. Verified the extracted page counts and replay totals and inspected the rendered single-page PDF. Diagnostics used read-only database transactions. No ingestion jobs were started or modified.
+
+## CI security-branch fixes (2026-12-02)
+
+On `feature/security-integration-2026-12-02`, fixed the missing `Settings.APP_DOMAIN`, removed Redis host-port publication from production Compose, reordered SSRF validation so DNS private-address rejection precedes domain allowlisting, and standardized SAP ingestion rejection to HTTPS-only destinations. Added focused regressions for APP_DOMAIN/Redis Compose exposure/private-IP ordering and updated the stale non-HTTPS expectation. Frontend `npm run lint` and `npm run build` pass; Python compilation and Compose config validation pass with dummy values. Full backend pytest remains unverified locally: the repository `.env` has an invalid `DEBUG=release` value unless overridden, and pytest hangs while the database-backed fixture waits for PostgreSQL in this environment. The exact GitHub Actions PostgreSQL service was not available locally. `PROJECT_CONTEXT.md` and `IMPLEMENTATION_MAP.md` were not present at the repository root.
 
 ## Audit-cleanup continuation (2026-11-27)
 
@@ -323,7 +338,6 @@ So the only uncommitted code is this fix. The older `redesign.patch` and `brim-k
 - vitest: 369/369. `tsc` clean, `vite build` passed, oxlint clean, `git diff --check` clean.
 - Browser, throwaway stack: `scratchpad/e2e/system-config.mjs` 24/24. Every row equals the API, the old rows are gone, light, dark and 390 px with no horizontal scroll, 0 console errors.
 
-
 **Owner's dev backend:** the `rag_inspect.py` change goes live on :8000's next start or reload. There is no migration.
 
 **Knowledge-base PDFs.** The owner deleted them on purpose (confirmed 2026-11-25).
@@ -359,6 +373,7 @@ Super Admin › Knowledge & AI › **BRIM** (`/admin/brim`, `/admin/brim/<id>`):
 - Rollback: §12 of the report.
 
 ## Super Admin UI/UX redesign (2026-11-24)
+
 **Follow-up the same day.** The owner found the first look "AI generated", with buttons too big, and asked for it to match the chat workspace.
 
 `admin-shell.css` was rewritten in the chat workspace's visual language. The values were copied from `index.css` `.app-sidebar`, `.chatgpt-chat-item` and `.app-topbar`:
@@ -499,6 +514,7 @@ Owner-approved plan: `docs/superpowers/specs/2026-11-24-super-admin-ui-redesign-
 - Rollback: `git apply -R docs/superpowers/specs/2026-11-24-super-admin-ui-redesign/redesign.patch` (dry-run checked).
 
 ## RAG stage architecture: rollout fixes before merge (2026-11-16)
+
 The owner chose to keep everything uncommitted and fix the rollout issues on branch `security-remediation-20261109-hardening` before any merge or PR. Nothing committed. This section supersedes the statements below that call `THIN_EVIDENCE_POLICY_ENABLED` default-on, and the "conftest guard not added" notes.
 
 **Changed**
@@ -522,6 +538,7 @@ The owner chose to keep everything uncommitted and fix the rollout issues on bra
 - Still unverified: any live provider, Docker image, database or cross-tenant run, real corpus, latency or answer quality, and the real cross-encoder model.
 
 ## RAG stage architecture: final fix wave after the whole-branch review (2026-11-15)
+
 Source: `.superpowers/sdd/2026-11-14-rag-stage-architecture/final-fix-brief.md` (report `final-fix-report.md` in the same folder). Nothing committed. Everything in the section below still applies, with these changes:
 
 **Fixed (each with a failing test first, then green)**
@@ -550,6 +567,7 @@ Source: `.superpowers/sdd/2026-11-14-rag-stage-architecture/final-fix-brief.md` 
 - Consequence of I1: a corrective round can no longer clear the web trigger when the first-round document match was below `DOCUMENT_MATCH_THRESHOLD` (it can only clear the confidence part). Intended by the review; unmeasured.
 
 ## RAG stage architecture: trace, evidence quality, adaptive router, corrective retrieval, thin-evidence policy, optional cross-encoder (2026-11-14)
+
 Spec: `docs/superpowers/specs/2026-11-14-rag-stage-architecture-design.md`; plan: `docs/superpowers/plans/2026-11-14-rag-stage-architecture.md`. Nothing was committed (owner's rule). All of it is uncommitted in the working tree next to the owner's earlier uncommitted work (`config.py`, the three `backend/evaluation/` modules, this file and the changelog).
 
 **What was built and where** (new package `backend/app/services/rag_stages/`, wired into `rag_service._answer_pipeline`):
@@ -601,6 +619,7 @@ Spec: `docs/superpowers/specs/2026-11-14-rag-stage-architecture-design.md`; plan
 4. Decide on `answer_quality_evaluator.py` (e), the LLM rewrite for corrective retrieval (c), and the MIXED-memory abstain edge (g).
 
 ## SAP BRIM RAG V2 audit and evaluation fixes (2026-11-13)
+
 - Audited on branch `security-remediation-20261109-hardening`, starting commit `b233598113ea5b3ec2707a020f5aa5a3db0e0832`. Root `AGENTS.md` and `docs/engineering-memory/NEXT_SESSION.md` were read; `PROJECT_CONTEXT.md` and `IMPLEMENTATION_MAP.md` are absent. Existing untracked audit/security reports were preserved.
 - Current architecture already has the expected ingestion workflow, access-group/provenance filtering before hybrid retrieval ranking, dense + BM25 + exact SAP-ID channels with RRF, reranking, evidence selection, grounding/citation checks, fallback, and a shared `_answer_pipeline` for Scholar stream/non-stream. Do not duplicate or rewrite these services. No auth, tenant filtering, billing, or deployment code changed.
 - Architecture gap analysis: ingestion is hash-idempotent and stores page/section chunks with embedding model/version provenance (`backend/app/ingestion/ingest.py`), but end-to-end table/OCR fidelity and corpus release coverage are unmeasured; indexed document version currently defaults to `1.0`. Intent analysis protects technical terms and resolves follow-ups, while simple conceptual SAP routes can still bypass retrieval and return `direct_llm`/unverified answers. The dedicated `context_packing_service` exists but is not called by Scholar's active `_answer_pipeline`; the active path bounds/formats evidence in generation. Grounding/repair and approved web fallback exist, but the final path can publish a claim-guarded, explicitly unverified answer rather than always abstaining. Structured confidence and request diagnostics exist; stage-level latency histograms and a reviewed quality benchmark do not. Group-aware filtering is applied before candidate ranking, and streaming API authorization tests exist, but no cross-tenant database run was possible here.
@@ -610,6 +629,7 @@ Spec: `docs/superpowers/specs/2026-11-14-rag-stage-architecture-design.md`; plan
 - Unverified: full live Scholar quality, independent answer-judge metrics, corpus inventory/release coverage, end-to-end performance on the deployed database, and external-search behavior. Do not claim historical `evaluation_results.json` metrics improved: baseline/current artifacts are identical and historical retrieval IDs are circular.
 
 ## Production-readiness fixes from the deployment audit (2026-11-11, latest)
+
 - Code/config (all with tests): `docker-compose.prod.yml` backend now gets `ENVIRONMENT=${ENVIRONMENT:-production}` and `REGISTRATION_ENABLED=${REGISTRATION_ENABLED:-False}` so a `.env` without them cannot start a development-mode site; the `web` (Caddy) container has `no-new-privileges`, `cap_drop: ALL`, `cap_add: NET_BIND_SERVICE`. `preflight.py` has `--expect-production` (production mode, rate limits on, `REDIS_URL` set; warns on open sign-up / staging gate). `ratelimit.py`: a Redis failure after startup now degrades to per-process limits (Redis skipped for 10 s after a failure, logged once a minute, back automatically); `/health` still returns 503 while Redis is down. `config.py` keeps only SHA-256 hashes of the three published secrets (`PUBLISHED_SECRET_HASHES`, `is_published_secret`); the plaintext password literal is gone from source and tests (it stays in old Git history until the rewrite in `HUMAN_ACTIONS.md`).
 - New `scripts/production/`: `validate_env.py` (placeholders incl. the Postgres superuser password, `ENVIRONMENT`, origin/domain match, reused or short secrets, `DATABASE_URL` vs `SAP_BRIM_DB_PASSWORD`, LLM key), `deploy.sh` (validate, build, start db+redis, preflight with DB, verified backup, up, health wait, records `.deploy/production-image-tag`), `backup.sh` (dump verified with `pg_restore --list`, documents archive, optional `BACKUP_UPLOAD_CMD`, prune), `install-backup-cron.sh`, `restore-check.sh` (scratch database only). `.github/workflows/ci.yml`: backend tests on a pgvector service, frontend tsc/vitest/build/`npm audit`, compose config and script checks. `DEPLOYMENT.md` and the go-live checklist describe all of it; the stale init-script comment is fixed.
 - Deleted `.env.bak` and `backend/.env.bak` after confirming every value in them was identical to `.env` (the rest were settings of removed SearXNG/Siftdog services).
@@ -619,36 +639,44 @@ Spec: `docs/superpowers/specs/2026-11-14-rag-stage-architecture-design.md`; plan
 - NOT done (needs the owner or a real server): rotating the Groq/Gemini/OpenRouter/Tavily keys, JWT secret and admin passwords; the Git history rewrite; moving the project out of OneDrive (the live `.env` still syncs to the cloud); the 61 tracked PDFs decision; image digest pinning. NOT verified: the shell scripts have only been syntax-checked (no Docker stack was started, disk is ~4 GB free), the Caddy `cap_drop` change has not been run against a real certificate issuance, and `ci.yml` has not run on GitHub.
 
 ## Chat box stays editable while an answer is generated (2026-11-11)
+
 - `ChatInput.tsx`: the textarea, the + button and the mic were `disabled={isLoading}`, so the box froze during streaming. They stay usable now so the next question can be typed (ChatGPT-style). Sending is still blocked: the button is Stop while loading and `handleSubmit` returns early on `isLoading`, so Enter mid-answer keeps the text and sends nothing. Typed text is kept after the answer ends.
 - Test: `ChatInput.test.tsx` (3, new; the editable-box case fails without the fix). `vitest run src` 294 passed, `tsc --noEmit` clean. Not checked in a browser, and Enter-then-send-after-finish was not exercised (static render only).
 
 ## Single env template: `.env.example` is now the production template (2026-11-11)
+
 - Owner asked for one template holding only what production needs. `.env.example` now has the former `.env.production.example` content (`cp .env.example .env`, `COMPOSE_FILE=docker-compose.prod.yml`). Deleted `.env.production.example`, `.env.staging.example`, `.env.e2e.example` (and `git rm --cached`); `.gitignore` allow-list reduced to `!.env.example`. `frontend/.env.example` is unchanged.
 - Consequences: local development no longer has a template. `SETUP.md` 4.1/4.4 now tell developers to create `.env` from the 4.4 example (development values); `docker-compose.yml` still needs `POSTGRES_HOST_PORT` etc. that only that example lists. Staging has no template of its own: `scripts/staging/init-env.sh` now fills secrets in `.env.example`, and `ACCESS_MODE=basic_auth`, `STAGING_BASIC_AUTH_*`, `WEB_BIND`, `COMPOSE_PROJECT_NAME`, `PROXY_SUBNET`/`WEB_IP` must be set by hand (not yet written into `docs/STAGING_DEPLOYMENT.md` beyond the pointer). The E2E `.env.e2e` values are inlined in that doc.
 - Tests: `test_deployment_config.py` (dev-template and staging-template tests removed; the two staging preflight tests now use `.env.example`) and `test_single_env_file.py` (now checks against `docker-compose.prod.yml`): 37 passed. Full backend suite not re-run. No Docker or staging deploy was run, so `init-env.sh` against the new template is unverified.
 - Not touched: the untracked `SECURITY_*` reports and older changelog entries still name the deleted files (historical). `.env.bak` and `backend/.env.bak` (ignored, may hold old secrets) were left alone.
 
 ## Low (Sprint) mode: closing the gaps where non-SAP questions were answered (2026-11-10)
+
 - Found by reading the code (no live reproduction): (1) `user_memory.matches_query` let ANY question through when the user had a saved memory and the question contained I/my/me/we/our/us, or shared a word like "the"/"how" with the memory — now stop-words are ignored and only a recall phrasing ("who am I", "do you remember…", "what did I save") or a real shared topic word qualifies; (2) the rule-based fallback (`_sprint_allowed`, used when the analyzer is unavailable, with attachments, and for recall) let ANY message inherit the SAP topic from the last 3 questions — now only a short message that leans on the chat (`_looks_like_follow_up`: pronouns, "more", "and…", ≤ 12 words) does; (3) the analyzer prompt now says `about_sap` is about the SUBJECT of the current message, a new subject mid-conversation is not SAP, other vendors/general programming/finance are not SAP, and "when unsure, false"; (4) `SPRINT_SYSTEM_PROMPT` now tells the model to decline any other subject even in an SAP conversation (backstop only: if the model still answers, that answer is metered like any other).
 - Tests: `backend/tests/test_sprint_scope.py` (6, new). Related suites (sprint/intent/memory/chat modes/languages/token savings/company, 183 tests) pass. Not verified live: whether the analyzer model now classifies borderline questions correctly. Still open: `sap_classifier.SAP_KEYWORDS` contains ordinary English words ("plant", "bit", "routing", "ale", "cap", "rap") so the fallback classifier can pass a non-SAP question containing one of them; left alone because Scholar and many tests depend on it. With attachments the analyzer is skipped and the attachment text decides.
 
 ## Document list toolbar: "Delete selected" alignment (2026-11-10)
+
 - `DocumentManagementPage.tsx`: the Delete selected button was a third child of the `justify-between` toolbar, so it floated between the tabs and the search box (and stretched full width on mobile). It now shares one right-hand group with the search box (`flex-col sm:flex-row`, `shrink-0`, forced white text). `tsc` clean, `vitest run src` passes; layout not checked in a browser.
 
 ## Super admin Refresh buttons show a spinning icon (2026-11-10)
+
 - The Refresh buttons worked but gave no sign: Individual users / Organisations / Authentication controls reloaded silently (the list already had data so no loading state), and the Sources / Documents buttons reloaded so fast the existing spin was invisible. New `components/ui/useRefreshSpinner.ts` (`start()` on click, `stop()` when the reload ends, minimum 700 ms visible, button disabled meanwhile) is wired into all five: `IndividualUsersAdminPanel`, `OrganisationsAdminPanel`, `AuthenticationControls`, `AdminDashboard` (Sources tab), `DocumentManagementPage`.
 - `tsc --noEmit` clean, `vitest run src` 291 passed. The hook's timing has no automated test (no DOM test library in the repo) and nothing was checked in a browser. Sources tab still only logs a console error when its reload fails (no on-screen message).
 
 ## Document inspect modal: unreadable Close button (2026-11-10)
+
 - Cause: `index.css` has an unlayered `button{color:inherit}`, which beats Tailwind v4 layered utilities, so `text-white` on a button is ignored (the Close button was near-black with dark inherited text). Fixed that one button with `!text-white dark:!text-slate-900` in `DocumentManagementPage.tsx` (same workaround already used at the Upload button). Build checked: both important rules are emitted in the CSS.
 - Not fixed globally on purpose: removing the reset would turn every `text-white` button white, including ones that currently render dark text on orange (brand `--on-orange`). Other Tailwind-coloured buttons may have the same latent problem — check any button reported as unreadable.
 - Not verified in a browser; no automated test (CSS cascade is not covered by static-markup tests).
 
 ## Every password field has its own show/hide eye (2026-11-10)
+
 - New `frontend/src/components/ui/PasswordReveal.tsx` (`usePasswordReveal`, `RevealButton`). Eyes added where they were missing: organisation activation confirmation, organisation change-password (current/new/confirm — the forced temporary-password screen a new org member sees), individual sign-up (`RegisterPage`), super-admin sign-in, and the super-admin "create individual user" form. Login, org login and the org add-member/reset modals already had one.
 - Tests: `PasswordReveal.test.tsx` (new) plus a stale `tokenSavings.test.tsx` expectation (1,000 → 100) fixed. `tsc --noEmit` clean; `vitest run src` 50 files / 291 passed. `e2e/tests/staging-access.spec.ts` is a Playwright spec that plain `vitest run` picks up and fails on — pre-existing, run only `vitest run src`. Not checked in a real browser.
 
 ## Top-bar avatar removed; profile menu closes on outside click (2026-11-10)
+
 - `AppLayout.tsx`: the initial-letter `top-avatar` in the non-chat top bar is gone (the sidebar profile card keeps its avatar). The sidebar profile dropdown now closes on a mousedown/touchstart outside it or on Escape (`profileMenuRef` + effect), besides the existing toggle on the profile button.
 - Verified: `tsc --noEmit` clean, `vitest run src/layouts` 28 passed (new static test: no `top-avatar`). The outside-click/Escape behaviour has no automated test (no jsdom/testing-library in the repo) — unverified in a browser.
 
@@ -747,7 +775,6 @@ Confirmed a real self-deadlock: `start_processing()` held a non-reentrant `threa
 
 Verification: `backend/tests/test_document_processing_concurrency.py` plus `test_generic_document_errors.py`: **7 passed**; `py_compile` and `git diff --check` passed. No production DB, repeated production uploads, or live `/health`/auth load test was performed. The requested Compose image build could not resolve required `APP_DOMAIN`; direct Docker build/daemon checks did not return (Docker daemon unavailable from this environment), so no image was rebuilt. Verify under staging load before redeploy. BullMQ was not introduced: the application currently has a FastAPI/Python backend, static React frontend, no Node worker or BullMQ dependency, and no task-management service; document processing is Python code and auth/user CRUD needs synchronous transaction semantics. A BullMQ adoption would require a separately scoped Node/Redis worker bridge and a defined asynchronous user-management workload. Existing optional Redis usage is for shared rate limits only.
 
-
 ## Targeted SAP BRIM RAG quality follow-up (2026-11-09)
 
 Traced “How does Convergent Invoicing post billing and invoice documents to FI-CA?” offline. Rewriter made no change without history; SAP route was `COMPLEX_SAP`, one aspect. Answer-style classification incorrectly selected balanced conceptual/no steps, and the normal RRF top-10 + rerank/selection top-4 cut relevant pages before prompt construction. The four selected passages used ~5,163 evidence chars within the budget, so prompt character truncation was not the observed loss. The active pipeline does not call `ContextPackingService.pack_context`; generation bounds evidence in `llm_service`.
@@ -771,7 +798,6 @@ Code review found two avoidable per-request costs: `_get_cache()` ran exact `Doc
 ## Security hardening pass on branch security-remediation-20261109-hardening (2026-11-09)
 
 Owner asked for full security remediation. Done and tested: Caddy-only trusted proxy via fixed network address (compose, templates), `backend/scripts/unlock_admin.py` server-shell admin recovery with audit event, minimal production `/` response, free-tier LLM models off by default, failed-login logs without email, http/https-only `urlopen`, ignore rules. Scanners run: Gitleaks 8.30.1, Bandit 1.9.4, pip-audit 2.10.1, Semgrep 1.184.0, npm audit. Gitleaks found 5 real-looking credentials in commit 685bb31 (on the origin remote, not on target): owner must rotate them (SECRET_ROTATION_CHECKLIST.md). Tests: deployment config 31 passed, LLM/deploy 49 passed, auth+recovery 36 passed, compose config valid. NOT done / NOT tested: Docker image build, Trivy, live proxy and forged-header check, Redis, backup/restore, browser CSP, two-account isolation (test hung because Postgres/Docker is down), upload sandbox, Argon2id, cookie-based access tokens, row-level security. Nothing pushed; history not rewritten; 61 tracked SAP PDFs kept (licensing needs owner decision). Docs: SECURITY_*.md (appended), SECRET_ROTATION_CHECKLIST.md, SECURITY_TOOLS_SETUP.md.
-
 
 ## Super admin dashboard alignment polish (2026-11-09)
 
@@ -1040,7 +1066,6 @@ Next three tasks:
 
 Read first: `PROJECT_CONTEXT.md`, `IMPLEMENTATION_MAP.md`, `AUDIT_REPORT.md`, then `KNOWN_ISSUES.md` and the affected README/Docker configuration.
 
-
 ## Python version guidance (2026-10-31)
 
 Updated user-facing setup guidance and actionable backend migration/compile examples to standardize on Python 3.12. Historical audit commands and outcomes remain unchanged because they record the Python 3.14 environment used at the time. git diff --check passed; no tests were run for this documentation and command-text update. Runtime verification under Python 3.12 remains unverified. Preserve existing owner edits to engineering-memory files and other modified files.
@@ -1208,7 +1233,6 @@ Owner actions and open points:
 
 Environment: commit memory on this host dropped to about 0.4-1.7 GB free and C: had 0.2-2.7 GB free. The first repro hit `MemoryError`; the `sap_assistant_postgres` container exited (code 0) mid-run and was restarted, and it is left running as it was at session start. Blank keys for tests with bash `env VAR=` (PowerShell `$env:VAR=''` deletes the variable, so the real `.env` keys load).
 
-
 Login follow-up (2026-11-03): read-only checks found that the account shown in the owner's screenshot does not exist in the connected database. Self-registration is disabled and no invite is configured. No accounts, passwords or registration settings were changed. Account creation or enabling local signup needs the owner's intended next step; successful login remains unverified.
 
 Direct-login account (2026-11-03): at the owner's request, created one new active individual consultant account with a randomly generated password and verified HTTP 200 plus token issuance through /api/auth/login. Credentials were delivered only in chat, not saved to repository files. Existing accounts were not modified; public registration remains disabled. No application code changed; chat generation remains unverified.
@@ -1249,3 +1273,37 @@ Session summary requested (2026-11-03): created SESSION_CHANGES_2026-11-03.md at
 Branch delivery preparation (2026-11-03): created updated_admin_dashboard from main 9dcae91 at the owner's explicit request to commit/push this session's changes. Final full frontend suite: 120 passed (18 files); npm run build passed (TypeScript plus Vite); git diff --check passed. Application/test/report and this session's engineering-memory edits are intended for the branch commit. Local .env.example edits contain credentials and remain unstaged, unchanged; active .env and scratch/browser artifacts stay ignored. Checked pending source/documentation additions against configured secret values without exposing them. SESSION_CHANGES_2026-11-03.md now reflects final verification and the delivery branch. Push follows commit; record any failure before ending.
 
 Branch published (2026-11-03): implementation commit 8486313 successfully pushed to origin/updated_admin_dashboard; upstream tracking configured. Includes the complete local frontend changes, regression tests, engineering notes and session report. Final full suite 120 passed; production build passed. Credential-bearing owner .env.example edits remain local and unstaged; .env/scratch ignored. The original pre-pull stash remains available. This publication note/report update is a documentation-only follow-up commit. No unresolved blockers.
+
+## CSRF audit (2026-12-02)
+
+Audited refresh-token and logout CSRF handling. Refresh cookies already use HttpOnly, SameSite=Strict and Secure in production; refresh already requires the existing `X-Refresh-Request: 1` custom-header proof, and production CORS is explicit rather than wildcard. The confirmed gap was cookie-backed logout: it could revoke a session without that proof. Added the same header requirement to logout only when a refresh cookie is present; bearer-only logout remains unchanged. Updated the frontend logout request and focused refresh-token regressions. Frontend API tests passed (22/22), lint and build completed with existing warnings. Backend refresh-token tests could not complete after collection entered the database-backed fixture setup; no backend assertion result is claimed. No production database or Docker volume was touched.
+
+## Production infrastructure audit (2026-12-02)
+
+Audited the actual available environment and Clyra production Compose without making system changes. The available host is Windows 10 Home, not the production Linux server. Read-only listening-port output showed unrelated host services including MySQL on 0.0.0.0:3306 and SMB on 0.0.0.0:445; these were not changed because they are outside the Clyra deployment and firewall/service changes require an identified production host and recovery plan. Clyra Compose statically publishes only Caddy 80/443; PostgreSQL, Redis, backend and worker have no host port publication. Backend/worker use non-root `app`, `no-new-privileges`, and dropped capabilities; Caddy retains its non-root configuration with only `NET_BIND_SERVICE`. Docker daemon access and privileged Windows firewall/listener/time queries were unavailable, so live container/network/firewall/permissions verification remains unverified. `docker compose ... config --quiet` completed with only a local Docker config permission warning. No files were changed for this audit beyond this handover note.
+
+## CI/CD security audit (2026-12-02)
+
+Audited `.github/workflows/ci.yml`, `scripts/production/deploy.sh`, and deployment documentation. CI has least-privilege top-level `contents: read`, PR validation, concurrency cancellation, job timeouts, locked backend installs with `pip check`, frontend lint/tests/build and production npm audit, Compose validation, and no deployment job or production secret usage. The deploy script validates production configuration, preflights, backs up before replacement, health-checks, records the image tag and prints a rollback command without deleting volumes. Confirmed gaps remain: no Python `pip-audit`, secret scan, or Docker image scan; action references use mutable major tags; branch-protection rules, required checks, environments and approval reviewers cannot be verified from the checkout. No workflow or repository settings were changed because approved immutable action SHAs and GitHub-admin policy are unavailable; adding unverified scanner actions would create supply-chain risk. Existing working-tree changes were preserved.
+
+## Backend CI failure fixes (2026-12-02)
+
+Fixed the remaining targeted CI causes without changing production SSRF behavior: preflight test settings now include `APP_DOMAIN=staging.example.com`, matching `ALLOWED_ORIGINS`, and an explicit staging proxy requirement/configuration; the SSRF implementation already resolved all DNS answers and rejected private answers before domain allowlisting; the stale redirect test now patches the centralized `safe_http` client and uses HTTPS/public-to-private redirect data. Removed the now-unused direct `httpx` import from `url_reader.py`. Ruff, Python compilation and `git diff --check` passed. PostgreSQL-backed pytest collection stalled because the local test database was unavailable; the full 2,194-test CI result remains unverified. Existing CSRF working-tree changes were preserved.
+
+## Browser security-header audit (2026-12-02)
+
+Audited `frontend/Caddyfile`, `frontend/vite.config.ts`, FastAPI browser-header middleware, cache-control paths and existing header regressions. No code changes were necessary: Caddy supplies frontend CSP/frame protection, nosniff, Referrer-Policy, Permissions-Policy, public-host HSTS and asset/page cache policies; FastAPI supplies the same browser headers for API/health responses, production HSTS, data-only CSP and `no-store`/`no-cache` controls. The build CSP retains same-origin scripts/connectivity plus required fonts/styles and `form-action 'self'`; the Caddy header and build meta policy are complementary. Frontend lint completed with existing warnings, API tests passed (22/22), production build passed and `git diff --check` passed. No production service or data was changed.
+
+## Incident response and DR runbook (2026-12-02)
+
+Added `docs/INCIDENT_RESPONSE_AND_RECOVERY.md` and linked it from `DEPLOYMENT.md`. The runbook consolidates severity/roles, containment and evidence handling, credential rotation, encrypted database/document/generated-file backups, Redis/application recovery, rollback, post-incident closure, and proposed RPO 24 hours / RTO 4 hours targets pending owner approval. It explicitly does not claim production cron, off-server backup, isolated full restore, or end-to-end rollback rehearsal; no production data or recovery command was executed.
+
+## Third-party integration audit (2026-12-03)
+
+Audited provider clients, Tavily/SAP web retrieval, GitHub ingestion, outbound SSRF-safe HTTP and webhook surface. LLM clients already disable SDK retries and use provider/model cooldowns; prompts are redacted and provider allowlists are enforced. SAP/GitHub fetches use the centralized HTTPS-safe client, GitHub ingestion is feature-disabled by default and commit-pinned, and no webhook endpoint is implemented. Added a minimal Tavily circuit breaker after three failures, bounded result counts, generic failure errors, and defensive response/URL/score normalization with focused tests. Ruff, compilation and diff checks pass; full pytest remains dependent on the unavailable PostgreSQL test service.
+
+## Data privacy audit (2026-12-02)
+
+Confirmed existing account/chat/attachment cascades, document chunk and staged-ingestion foreign-key cascades, retrieval-cache invalidation, generated-file owner checks, encrypted backup retention and redacted LLM egress. Fixed two confirmed deletion gaps: owner-generated files are removed before account deletion, and document deletion now fails closed before the database commit if its source file cannot be removed. Added focused regressions and data-retention/backup-boundary guidance to `DEPLOYMENT.md`. Targeted pytest and full database-backed regression remain unverified until the configured PostgreSQL test service is available; no production data or volumes were touched.
+
+## HTTPS/TLS audit (2026-12-02)

@@ -117,7 +117,7 @@ class GroundedGeneratorService:
 
                 # 2. OpenRouter Client
                 elif openrouter_key:
-                    import requests
+                    from backend.app.security.safe_http import safe_http
                     headers = {
                         "Authorization": f"Bearer {openrouter_key.strip()}",
                         "Content-Type": "application/json"
@@ -132,16 +132,21 @@ class GroundedGeneratorService:
                         "response_format": {"type": "json_object"},
                         "max_tokens": 4096
                     }
-                    r = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload, timeout=30.0)
-                    if r.status_code == 200:
-                        data = r.json()
+                    status_code, _, raw = safe_http("llm").post_json(
+                        "https://openrouter.ai/api/v1/chat/completions",
+                        payload,
+                        headers=headers,
+                        max_bytes=2 * 1024 * 1024,
+                    )
+                    if status_code == 200:
+                        data = json.loads(raw.decode("utf-8"))
                         choices = data.get("choices", [])
                         if choices and choices[0].get("message", {}).get("content"):
                             return choices[0]["message"]["content"].strip(), None
-                    elif r.status_code == 429:
-                        raise Exception(f"HTTP 429 Rate Limit: {r.text}")
+                    elif status_code == 429:
+                        raise Exception("HTTP 429 Rate Limit")
                     else:
-                        raise Exception(f"OpenRouter error {r.status_code}: {r.text}")
+                        raise Exception(f"OpenRouter error {status_code}")
 
                 else:
                     # Mock / Local deterministic generation when external keys absent

@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from backend.app.config import settings
-from backend.app.security.uploads import UploadLimitError, spool_limited_upload
+from backend.app.security.uploads import UploadLimitError, UploadScanError, scan_upload, spool_limited_upload
 from backend.app.services.document_extractor import PDFPageLimitError, extract_from_pdf
 from backend.app.services.document_processing_service import allowed_upload_extensions, validate_upload_signature
 
@@ -70,3 +70,39 @@ def test_pdf_extraction_rejects_page_count_over_configured_cap(monkeypatch):
     monkeypatch.setattr(fitz, "open", lambda **_kwargs: FakeDocument())
     with pytest.raises(PDFPageLimitError, match="2-page limit"):
         extract_from_pdf("many.pdf", b"%PDF-1.7")
+
+
+def test_malware_scan_accepts_clean_stream(monkeypatch):
+    class CleanConnection:
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def sendall(self, _data): pass
+        def recv(self, _size): return b"stream: OK\n"
+
+    monkeypatch.setattr(settings, "MALWARE_SCAN_ENABLED", True)
+    monkeypatch.setattr("backend.app.security.uploads.socket.create_connection", lambda *_a, **_k: CleanConnection())
+    scan_upload(__import__("io").BytesIO(b"clean"), "clean.txt")
+
+
+def test_malware_scan_quarantines_detection(monkeypatch, tmp_path):
+    class InfectedConnection:
+        def __enter__(self): return self
+        def __exit__(self, *_args): return False
+        def sendall(self, _data): pass
+        def recv(self, _size): return b"stream: Eicar-Test-Signature FOUND\n"
+
+    monkeypatch.setattr(settings, "MALWARE_SCAN_ENABLED", True)
+    monkeypatch.setattr(settings, "MALWARE_QUARANTINE_DIR", tmp_path)
+    monkeypatch.setattr("backend.app.security.uploads.socket.create_connection", lambda *_a, **_k: InfectedConnection())
+    with pytest.raises(UploadScanError, match="malware scanning"):
+        scan_upload(__import__("io").BytesIO(b"dummy"), "bad.txt")
+    assert list(tmp_path.glob("*.quarantine"))
+
+
+def test_malware_scan_is_fail_closed_when_unavailable(monkeypatch, tmp_path):
+    monkeypatch.setattr(settings, "MALWARE_SCAN_ENABLED", True)
+    monkeypatch.setattr(settings, "MALWARE_QUARANTINE_DIR", tmp_path)
+    monkeypatch.setattr("backend.app.security.uploads.socket.create_connection", lambda *_a, **_k: (_ for _ in ()).throw(ConnectionError()))
+    with pytest.raises(UploadScanError, match="unavailable"):
+        scan_upload(__import__("io").BytesIO(b"unknown"), "unknown.txt")
+    assert list(tmp_path.glob("*.quarantine"))

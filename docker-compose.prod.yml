@@ -109,15 +109,18 @@ services:
       TRUSTED_PROXIES: "${WEB_IP:-172.29.250.10}"
       # Shared rate-limit and failed-login counters. Password uses hex-only characters from openssl.
       REDIS_URL: "redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379/0"
+      DATABASE_URL: "postgresql://sap_brim_ai:${SAP_BRIM_DB_PASSWORD:?Set SAP_BRIM_DB_PASSWORD in .env}@postgres:5432/sap_brim_ai"
       # Secrets the backend does not need (it connects with DATABASE_URL); keep them out of its environment.
       POSTGRES_PASSWORD: ""
       SAP_BRIM_DB_PASSWORD: ""
       STAGING_BASIC_AUTH_HASH: ""
       # The ingest-worker service consumes the document queue; the API only enqueues and reports progress.
       INGESTION_WORKER_MODE: "external"
+      GENERATED_FILES_DIR: /app/generated_files
     volumes:
       # Source documents: ingestion reads them and admin uploads are saved here. Must be writable by APP_UID.
       - ./knowledge_base:/app/knowledge_base
+      - generated_files:/app/generated_files
     depends_on:
       postgres:
         condition: service_healthy
@@ -148,6 +151,7 @@ services:
       AUTO_MIGRATE: "False"
       ENVIRONMENT: "${ENVIRONMENT:-production}"
       INGESTION_WORKER_MODE: "external"
+      DATABASE_URL: "postgresql://sap_brim_ai:${SAP_BRIM_DB_PASSWORD:?Set SAP_BRIM_DB_PASSWORD in .env}@postgres:5432/sap_brim_ai"
       POSTGRES_PASSWORD: ""
       SAP_BRIM_DB_PASSWORD: ""
       STAGING_BASIC_AUTH_HASH: ""
@@ -239,5 +243,6 @@ networks:
 
 volumes:
   pgdata:
+  generated_files:
   caddy_data:
   caddy_config:

@@ -18,6 +18,9 @@ from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.document_processing_service import document_processing_service
 from backend.app.services.document_processing_service import validate_upload_signature, allowed_upload_extensions
 from backend.app.security.uploads import UploadLimitError, spool_limited_upload
+from backend.app.security.uploads import UploadScanError
+from backend.app.security.ratelimit import client_ip, rate_limiter
+from backend.app.services.capacity import Bulkhead, CapacityExceeded
 from backend.app.ingestion.paths import folder_of
 from backend.app.services import audit_log
 from backend.app.services.organisations import iso  # UTC with an explicit offset (audit API-09)
@@ -25,6 +28,11 @@ from backend.app.services.organisations import iso  # UTC with an explicit offse
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/documents", tags=["Document Management"])
+
+upload_bulkhead = Bulkhead(
+    "document-uploads", settings.MAX_CONCURRENT_UPLOADS, settings.UPLOAD_QUEUE_MAX,
+    settings.UPLOAD_QUEUE_WAIT_SECONDS, per_owner=1,
+)
 
 
 def authenticate_document_operator(
@@ -169,56 +177,70 @@ async def upload_documents(
     if len(files) > settings.UPLOAD_MAX_FILES_PER_REQUEST:
         raise HTTPException(status_code=413, detail="UPLOAD_TOO_MANY_FILES")
 
+    identity = str(getattr(auth, "id", "") or f"ip:{client_ip(request)}")
+    if not await asyncio.to_thread(
+        rate_limiter.allow, "document-upload-admin", identity, settings.UPLOAD_RATE_LIMIT_PER_MINUTE, 60
+    ):
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many upload requests.")
+    try:
+        ticket = await asyncio.to_thread(upload_bulkhead.acquire, identity)
+    except CapacityExceeded as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail,
+                            headers={"Retry-After": str(exc.retry_after)}) from None
+
     registered = []
     duplicates = []
     errors = []
     total_uploaded_bytes = 0
 
-    for index, file in enumerate(files):
-        spool = None
-        relative_path = None
-        if relative_paths and index < len(relative_paths):
-            relative_path = relative_paths[index] or None
-        try:
-            spool, file_size, signature_prefix = await spool_limited_upload(
-                file,
-                max_file_bytes=settings.MAX_UPLOAD_BYTES,
-                remaining_total_bytes=max(0, settings.MAX_TOTAL_UPLOAD_BYTES - total_uploaded_bytes),
-            )
-            total_uploaded_bytes += file_size
-            validate_upload_signature(file.filename or "", signature_prefix)
+    try:
+        for index, file in enumerate(files):
+            spool = None
+            relative_path = None
+            if relative_paths and index < len(relative_paths):
+                relative_path = relative_paths[index] or None
+            try:
+                spool, file_size, signature_prefix = await spool_limited_upload(
+                    file,
+                    max_file_bytes=settings.MAX_UPLOAD_BYTES,
+                    remaining_total_bytes=max(0, settings.MAX_TOTAL_UPLOAD_BYTES - total_uploaded_bytes),
+                )
+                total_uploaded_bytes += file_size
+                validate_upload_signature(file.filename or "", signature_prefix)
 
-            doc_info = document_processing_service.register_uploaded_file(
-                filename=file.filename,
-                file_bytes=spool,
-                db=db,
-                relative_path=relative_path,
-            )
-            if doc_info.get("result") in ("duplicate", "requeued"):
-                duplicates.append({"filename": file.filename, "relative_path": relative_path,
-                                   "existing_id": doc_info.get("id"), "existing_filename": doc_info.get("filename"),
-                                   "requeued": doc_info.get("result") == "requeued"})
-                audit_log.record("document_upload", "duplicate", request=request, principal=auth,
-                                 target=doc_info.get("id"), details={"size_bytes": file_size})
-                continue
-            registered.append(doc_info)
-            audit_log.record("document_upload", request=request, principal=auth, target=doc_info.get("id"),
-                             details={"filename": doc_info.get("filename"), "folder": doc_info.get("folder"),
-                                      "size_bytes": file_size})
-        except (UploadLimitError, ValueError) as e:
-            logger.warning("Document upload rejected (%s)", type(e).__name__)
-            errors.append({"filename": file.filename, "error": "UPLOAD_REJECTED"})
-            audit_log.record("document_upload", "failure", request=request, principal=auth,
-                             details={"reason": type(e).__name__})
-        except Exception as e:
-            logger.error("Document upload failed (%s)", type(e).__name__, exc_info=True)
-            errors.append({"filename": file.filename, "error": "UPLOAD_FAILED"})
-            audit_log.record("document_upload", "failure", request=request, principal=auth,
-                             details={"reason": type(e).__name__})
-        finally:
-            if spool is not None:
-                spool.close()
-            await file.close()
+                doc_info = document_processing_service.register_uploaded_file(
+                    filename=file.filename,
+                    file_bytes=spool,
+                    db=db,
+                    relative_path=relative_path,
+                )
+                if doc_info.get("result") in ("duplicate", "requeued"):
+                    duplicates.append({"filename": file.filename, "relative_path": relative_path,
+                                       "existing_id": doc_info.get("id"), "existing_filename": doc_info.get("filename"),
+                                       "requeued": doc_info.get("result") == "requeued"})
+                    audit_log.record("document_upload", "duplicate", request=request, principal=auth,
+                                     target=doc_info.get("id"), details={"size_bytes": file_size})
+                    continue
+                registered.append(doc_info)
+                audit_log.record("document_upload", request=request, principal=auth, target=doc_info.get("id"),
+                                 details={"filename": doc_info.get("filename"), "folder": doc_info.get("folder"),
+                                          "size_bytes": file_size})
+            except (UploadLimitError, UploadScanError, ValueError) as e:
+                logger.warning("Document upload rejected (%s)", type(e).__name__)
+                errors.append({"filename": file.filename, "error": "UPLOAD_REJECTED"})
+                audit_log.record("document_upload", "failure", request=request, principal=auth,
+                                 details={"reason": type(e).__name__})
+            except Exception as e:
+                logger.error("Document upload failed (%s)", type(e).__name__, exc_info=True)
+                errors.append({"filename": file.filename, "error": "UPLOAD_FAILED"})
+                audit_log.record("document_upload", "failure", request=request, principal=auth,
+                                 details={"reason": type(e).__name__})
+            finally:
+                if spool is not None:
+                    spool.close()
+                await file.close()
+    finally:
+        ticket.release()
 
     return {
         "status": "success" if registered or duplicates else "error",

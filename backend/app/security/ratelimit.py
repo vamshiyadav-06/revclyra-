@@ -161,8 +161,23 @@ class RateLimiter:
                 self._redis_retry_at = now + self.REDIS_RETRY_SECONDS
                 if now - self._last_logged >= self.LOG_EVERY_SECONDS or not self._last_logged:
                     self._last_logged = now
-                    logger.error("Shared rate-limit storage failed (%s); using per-process limits until it recovers",
+                    logger.error("Shared rate-limit storage failed (%s); production requests are fail-closed until it recovers",
                                  type(exc).__name__)
+                if settings.ENVIRONMENT.lower() == "production":
+                    # A local fallback is not a distributed control: every worker would receive a fresh
+                    # budget while Redis is down.  Fail closed for requests and lockout checks instead.
+                    if operation == "hit":
+                        return False
+                    if operation == "count":
+                        return settings.LOGIN_MAX_FAILURES
+                    return None
+        if settings.ENVIRONMENT.lower() == "production":
+            # Keep the fail-closed decision for the entire retry backoff, not only the first failed call.
+            if operation == "hit":
+                return False
+            if operation == "count":
+                return settings.LOGIN_MAX_FAILURES
+            return None
         return getattr(self._fallback, operation)(*args)
 
     @property

@@ -23,6 +23,14 @@ describe('<br> in answers', () => {
     expect(html).not.toContain('<b>');
   });
 
+  it('keeps approved links and removes dangerous link schemes', () => {
+    const html = renderToStaticMarkup(
+      <AnswerMarkdown content={'[SAP Help](https://help.sap.com) [unsafe](javascript:alert(1))'} />,
+    );
+    expect(html).toContain('href="https://help.sap.com"');
+    expect(html).not.toContain('javascript:');
+  });
+
   it('removes stray <t>-style tags from table rows instead of showing them', () => {
     const table = [
       '| Step | Action |',

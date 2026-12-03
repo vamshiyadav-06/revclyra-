@@ -88,6 +88,11 @@ def test_production_template_targets_the_compose_database_and_https_origin():
     assert values["LOGIN_UNLOCK_KEY_TTL_MINUTES"] == "15"
 
 
+def test_redis_has_no_host_port_published():
+    compose = yaml.safe_load(PROD_COMPOSE.read_text(encoding="utf-8"))
+    assert "ports" not in compose["services"]["redis"]
+
+
 def test_untouched_production_template_is_refused_at_startup():
     values = _values(PROD_TEMPLATE)
     errors = " ".join(security_settings_errors(_settings_from(values)))
@@ -215,6 +220,7 @@ def test_web_image_builds_the_app_and_proxies_the_api_with_streaming():
     assert "reverse_proxy backend:8000" in api_block and "flush_interval -1" in api_block
     assert "try_files {path} /index.html" in caddyfile
     assert "frame-ancestors 'none'" in caddyfile
+    assert "protocols tls1.2 tls1.3" in caddyfile
     assert "VITE_REGISTRATION_ENABLED" in dockerfile
     assert _compose()["services"]["web"]["build"]["args"]["VITE_REGISTRATION_ENABLED"] == "${REGISTRATION_ENABLED:-False}"
 
@@ -395,12 +401,21 @@ def _load_yaml_rejecting_duplicate_keys(path):
         return yaml.SafeLoader.construct_mapping(loader, node, deep)
 
     StrictLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, construct)
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=StrictLoader)
+    # StrictLoader is a SafeLoader subclass; the custom constructor only detects duplicate keys and
+    # delegates mapping construction to SafeLoader, which rejects Python object/apply tags.
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=StrictLoader)  # nosec B506
 
 
 def test_compose_files_have_no_duplicate_keys():
     for name in ("docker-compose.prod.yml", "docker-compose.yml", "docker-compose.e2e.yml"):
         _load_yaml_rejecting_duplicate_keys(ROOT_DIR / name)
+
+
+def test_strict_yaml_loader_rejects_python_object_tags(tmp_path):
+    malicious = tmp_path / "unsafe.yml"
+    malicious.write_text("value: !!python/object/apply:os.system ['echo unsafe']\n", encoding="utf-8")
+    with pytest.raises(yaml.constructor.ConstructorError):
+        _load_yaml_rejecting_duplicate_keys(malicious)
 
 
 def test_backend_grace_period_outlasts_the_shutdown_drain():

@@ -294,4 +294,3 @@ def record_pdf_open(init_seconds: float) -> None:
 
 def make_doc_ref(filename: str) -> str:
     return privacy_fingerprint(filename)
-

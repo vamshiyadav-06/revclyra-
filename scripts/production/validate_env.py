@@ -41,6 +41,8 @@ def check(values: dict):
 
     if values.get("ENVIRONMENT", "").lower() != "production":
         errors.append("ENVIRONMENT must be set to production")
+    if values.get("DEBUG", "False").lower() in ("true", "1", "yes", "on"):
+        errors.append("DEBUG must be False in production")
     domain = values.get("APP_DOMAIN", "")
     if domain and values.get("ALLOWED_ORIGINS") != f"https://{domain}":
         errors.append("ALLOWED_ORIGINS must be exactly https://<APP_DOMAIN>")
@@ -74,7 +76,8 @@ def check(values: dict):
 
     if values.get("ACCESS_MODE", "open") != "open":
         warnings.append("ACCESS_MODE is not 'open': visitors need the staging password")
-    if values.get("WEB_BIND", "0.0.0.0") != "0.0.0.0":
+    # This is a validation comparison only; Docker/Caddy performs the actual bind in Compose.
+    if values.get("WEB_BIND", "0.0.0.0") != "0.0.0.0":  # nosec B104 - required public Docker web bind
         warnings.append("WEB_BIND is not 0.0.0.0: the site is not reachable from the internet")
     if values.get("REGISTRATION_ENABLED", "False").lower() in ("true", "1"):
         warnings.append("REGISTRATION_ENABLED is True: anyone can create an account (no e-mail verification)")

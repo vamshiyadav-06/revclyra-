@@ -126,7 +126,7 @@ def test_individual_users_can_change_password_too(fx):
 def test_logout_is_allowed_during_a_pending_password_change(fx):
     member = fx.user(org=fx.organisation(), role="member", must_change_password=True)
     headers = headers_for(member.id)
-    assert client.post("/api/auth/logout", headers=headers).status_code == 204
+    assert client.post("/api/auth/logout", headers={**headers, "X-Refresh-Request": "1"}).status_code == 204
     assert client.get("/api/auth/me", headers=headers).status_code == 401
 
 

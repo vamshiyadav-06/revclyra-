@@ -55,7 +55,10 @@ def test_login_success_failure_and_logout_are_recorded(people):
         ok = client.post("/api/auth/login", json={"email": member.email, "password": PASSWORD},
                          headers={"User-Agent": "audit-test-agent"})
         assert ok.status_code == 200
-        client.post("/api/auth/logout", headers={"Authorization": f"Bearer {ok.json()['access_token']}"})
+        client.post("/api/auth/logout", headers={
+            "Authorization": f"Bearer {ok.json()['access_token']}",
+            "X-Refresh-Request": "1",
+        })
     assert not events(db, action="login", outcome="failure", target=member.email)
     failure = events(db, action="login", outcome="failure", target=privacy_fingerprint(member.email))[0]
     success = events(db, action="login", outcome="success", actor_id=member.id)[0]
@@ -123,6 +126,24 @@ def test_audit_events_endpoint_is_admin_only_and_filterable(people):
     for event in body["events"]:
         assert not {"password", "password_hash", "unlock_key", "token"} & set(event)
         assert not {"password", "password_hash", "unlock_key", "token"} & set(event.get("details") or {})
+
+
+def test_denied_admin_access_is_recorded_without_credentials(people):
+    db, _, member = people
+    with TestClient(app) as client:
+        response = client.get("/api/admin/system-health", headers=bearer(member))
+    assert response.status_code == 403
+    denied = events(db, action="admin_access", outcome="denied", actor_id=member.id)
+    assert denied and denied[0].details == '{"reason": "not_admin"}'
+
+
+def test_anonymous_admin_access_is_recorded_without_credentials(people):
+    db, _, _ = people
+    with TestClient(app) as client:
+        response = client.get("/api/admin/system-health")
+    assert response.status_code == 401
+    denied = events(db, action="admin_access", outcome="denied", actor_type="anonymous")
+    assert denied and denied[0].details == '{"reason": "authentication_required"}'
 
 
 def test_audit_write_failure_never_breaks_the_request():

@@ -16,7 +16,7 @@ ARG VITE_REGISTRATION_ENABLED=false
 ENV VITE_REGISTRATION_ENABLED=${VITE_REGISTRATION_ENABLED}
 RUN npm run build
 
-FROM caddy:2.11.7-alpine
+FROM caddy:2.11.8-alpine
 COPY Caddyfile /etc/caddy/Caddyfile
 # Access snippets selected by ACCESS_MODE (open | basic_auth); see caddy/access/.
 COPY caddy/access /etc/caddy/access

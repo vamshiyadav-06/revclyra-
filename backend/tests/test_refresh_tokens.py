@@ -325,7 +325,8 @@ def test_logout_revokes_refresh_tokens_and_clears_the_cookie(fx):
     signed_in, raw = _sign_in(client, user)
     _, other_device = _sign_in(TestClient(app), user)
 
-    response = client.post("/api/auth/logout", headers={"Authorization": f"Bearer {signed_in.json()['access_token']}"})
+    response = client.post("/api/auth/logout", headers={**CSRF,
+                                                          "Authorization": f"Bearer {signed_in.json()['access_token']}"})
 
     assert response.status_code == 204
     assert _is_cleared(response)
@@ -340,7 +341,8 @@ def test_logout_with_an_expired_access_token_still_ends_the_cookie_session(fx):
     user = fx.user()
     _, raw = _sign_in(TestClient(app), user)
 
-    response = TestClient(app).post("/api/auth/logout", headers={"Cookie": f"{COOKIE}={raw}",
+    response = TestClient(app).post("/api/auth/logout", headers={**CSRF,
+                                                                 "Cookie": f"{COOKIE}={raw}",
                                                                  "Authorization": "Bearer expired.or.invalid"})
 
     assert response.status_code == 204
@@ -350,6 +352,22 @@ def test_logout_with_an_expired_access_token_still_ends_the_cookie_session(fx):
 
 def test_logout_without_any_credential_is_401():
     assert TestClient(app).post("/api/auth/logout").status_code == 401
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-Refresh-Request": "0"}])
+def test_cookie_backed_logout_requires_the_csrf_header(fx, headers):
+    user = fx.user()
+    client = TestClient(app)
+    signed_in, raw = _sign_in(client, user)
+
+    response = TestClient(app).post(
+        "/api/auth/logout",
+        headers={**headers, "Cookie": f"{COOKIE}={raw}",
+                 "Authorization": f"Bearer {signed_in.json()['access_token']}"},
+    )
+
+    assert response.status_code == 403
+    assert _row(raw).revoked_at is None
 
 
 def test_inactive_user_cannot_refresh(fx):

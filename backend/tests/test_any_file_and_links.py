@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.schemas.message import MAX_ATTACHMENTS, MessageCreate
 from backend.app.security.auth import get_current_user
+from backend.app.security import safe_http as safe_http_module
 from backend.app.services import url_reader
 from backend.app.services.document_extractor import extract_document
 
@@ -105,6 +106,14 @@ def test_zip_bomb_is_refused_before_unpacking():
         extract_document("bomb.pptx", bomb)
 
 
+def test_docx_zip_bomb_and_fake_docx_are_refused_before_parser_open():
+    bomb = _zip({"word/document.xml": "A" * (61 * 1024 * 1024)})
+    with pytest.raises(ValueError, match="too large"):
+        extract_document("bomb.docx", bomb)
+    with pytest.raises(ValueError, match="valid DOCX"):
+        extract_document("fake.docx", _zip({"not-document.txt": "text"}))
+
+
 # ---- endpoints ----------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -152,6 +161,7 @@ def test_private_loopback_and_metadata_addresses_are_blocked(monkeypatch, addres
 
 
 def test_a_host_with_any_private_address_is_blocked_and_public_ones_are_pinned(monkeypatch):
+    monkeypatch.setattr(url_reader.settings, "ALLOWED_LINK_HOSTS", "example.com")
     _resolves_to(monkeypatch, "93.184.216.34", "10.0.0.1")
     with pytest.raises(url_reader.UrlReadError):
         url_reader.validate_url("https://mixed.example.com/")
@@ -162,11 +172,12 @@ def test_a_host_with_any_private_address_is_blocked_and_public_ones_are_pinned(m
 def test_redirect_to_an_internal_address_is_blocked(monkeypatch):
     addresses = {"public.example.com": "93.184.216.34", "internal.example.com": "10.1.2.3"}
     monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, **k: [(2, 1, 6, "", (addresses[host], port))])
+    monkeypatch.setattr(url_reader.settings, "ALLOWED_LINK_HOSTS", ",".join(addresses))
     calls = []
 
     class FakeResponse:
         status_code = 302
-        headers = {"location": "http://internal.example.com/admin"}
+        headers = {"location": "https://internal.example.com/admin"}
 
         def __enter__(self): return self
         def __exit__(self, *a): return False
@@ -175,14 +186,15 @@ def test_redirect_to_an_internal_address_is_blocked(monkeypatch):
         def __init__(self, **k): pass
         def __enter__(self): return self
         def __exit__(self, *a): return False
+        def close(self): pass
         def stream(self, method, url, **k):
             calls.append(url)
             return FakeResponse()
 
-    monkeypatch.setattr(url_reader.httpx, "Client", FakeClient)
+    monkeypatch.setattr(safe_http_module.httpx, "Client", FakeClient)
     with pytest.raises(url_reader.UrlReadError, match="private or internal"):
-        url_reader.read_url("http://public.example.com/start")
-    assert calls == ["http://93.184.216.34/start"]  # connected to the checked IP; the internal host was never contacted
+        url_reader.read_url("https://public.example.com/start")
+    assert calls == ["https://93.184.216.34/start"]  # connected to the checked IP; the internal host was never contacted
 
 
 def test_urls_are_found_in_a_message_without_trailing_punctuation():

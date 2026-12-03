@@ -147,7 +147,10 @@ const authFetch = async (input: string, init?: RequestInit): Promise<Response> =
 };
 
 export const apiLogout = async (): Promise<void> => {
-  await authFetch(`${API_BASE_URL}/auth/logout`, { method: 'POST', headers: authHeaders() });
+  await authFetch(`${API_BASE_URL}/auth/logout`, {
+    method: 'POST',
+    headers: { ...authHeaders(), [REFRESH_REQUEST_HEADER]: '1' },
+  });
 };
 
 // fetch() rejects with a bare "Failed to fetch" when the backend is down; surface the real cause.

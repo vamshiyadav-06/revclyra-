@@ -129,4 +129,3 @@ def test_legacy_run_ingestion_pipeline_with_phase2_flags(tmp_path, monkeypatch):
                 db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).delete(synchronize_session=False)
                 db.delete(doc)
                 db.commit()
-

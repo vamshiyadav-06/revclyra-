@@ -10,6 +10,7 @@ from backend.app.main import app
 from backend.app.database import SessionLocal
 from backend.app.models.document import Document
 from backend.app.models.chunk import DocumentChunk
+from backend.app.ingestion.paths import document_file_path
 from backend.app.services.document_processing_service import document_processing_service
 from backend.app.services.retrieval_service import retrieval_service
 
@@ -260,6 +261,25 @@ def test_document_deletion_and_vector_database_synchronization(client, db_sessio
     results = retrieval_service.hybrid_search(db_session, "XY789QZ", top_k=5)
     matching_deleted_doc = [r for r in results if r.get("document_id") == doc_id]
     assert len(matching_deleted_doc) == 0
+
+
+def test_document_deletion_keeps_records_when_source_file_cannot_be_removed(client, db_session):
+    upload_resp = client.post(
+        "/api/documents/upload",
+        files=[("files", ("undeletable.txt", b"private deletion test", "text/plain"))],
+    )
+    assert upload_resp.status_code == 201
+    doc_id = upload_resp.json()["documents"][0]["id"]
+    doc = db_session.get(Document, doc_id)
+    source_path = document_file_path(doc)
+
+    with patch.object(type(source_path), "unlink", side_effect=OSError("permission denied")):
+        response = client.delete(f"/api/documents/{doc_id}")
+
+    assert response.status_code == 500
+    assert db_session.get(Document, doc_id) is not None
+
+    client.delete(f"/api/documents/{doc_id}")
 
 
 def test_error_handling_and_retry_flow(client, db_session):

@@ -41,6 +41,7 @@ from backend.app.security.auth import (
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.security.ratelimit import client_ip, rate_limiter
 from backend.app.services import audit_log, languages, token_wallet
+from backend.app.services.document_generator import delete_owner_files
 from backend.app.services.security_controls import registration_enabled
 from backend.app.services.evidence_markers import strip_markers
 
@@ -530,6 +531,7 @@ def delete_my_account(
     account_id = current_user.id
     email = current_user.email
     actor_type = "admin" if current_user.is_admin else "user"
+    delete_owner_files(account_id)
     db.delete(current_user)
     db.commit()
     rate_limiter.clear_login_failures(email)
@@ -546,7 +548,15 @@ def logout(request: Request, response: Response, token: Optional[str] = Depends(
     the cookie. The access token may already have expired (it lives 15 minutes), so a valid refresh cookie
     identifies the account too; a stale cookie still has its own family revoked. 401 with neither."""
     user = user_for_access_token(token, db) if token else None
-    row = find_refresh_token(db, request.cookies.get(settings.REFRESH_COOKIE_NAME))
+    refresh_cookie = request.cookies.get(settings.REFRESH_COOKIE_NAME)
+    # If a refresh cookie is present, require the CSRF proof even when the
+    # request also carries a bearer token. Otherwise an attacker could cause a
+    # cookie-backed session to be revoked through a cross-site logout request.
+    # Bearer-only logout (no refresh cookie) does not rely on ambient cookies.
+    if refresh_cookie and request.headers.get(REFRESH_REQUEST_HEADER) != "1":
+        logger.warning("security_event logout_rejected reason=missing_csrf_header")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=REFRESH_REJECTED)
+    row = find_refresh_token(db, refresh_cookie)
     if user is None and row is not None and row.revoked_at is None:
         owner = db.query(User).filter(User.id == row.user_id).first()
         if owner is not None and owner.token_version == row.token_version:

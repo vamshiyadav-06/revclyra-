@@ -47,7 +47,7 @@ def test_web_doc_fetcher_rejects_non_http_schemes_without_opening_them():
 
     service = SAPWebDocIngestService.__new__(SAPWebDocIngestService)  # no DB/snapshot setup is needed
     for url in ("file:///etc/passwd", "ftp://example.com/x", "gopher://example.com"):
-        assert service.fetch_url_content(url) == (None, None, "Only http and https URLs can be fetched.")
+        assert service.fetch_url_content(url) == (None, None, "Only HTTPS destinations are allowed.")
 
 
 def test_failed_login_log_lines_do_not_contain_the_typed_email():
