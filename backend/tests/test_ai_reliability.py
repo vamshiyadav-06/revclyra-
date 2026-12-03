@@ -418,7 +418,8 @@ def test_sprint_sse_mid_stream_failure_sends_an_error_event_and_saves_nothing(mo
 
     events, session = _sprint_events(monkeypatch)
 
-    assert _tokens(events) == "## Partial SAP answer\n\n"
+    # Public text is held until the final privacy check; an interrupted draft is never published.
+    assert _tokens(events) == ""
     assert events[-1] == {"type": "error", "message": INTERRUPTED}
     assert not any(event["type"] == "done" for event in events)
     assert "SECOND FULL ANSWER" not in str(events)
@@ -455,7 +456,7 @@ def test_scholar_memory_recall_stream_failure_sends_an_error_event(monkeypatch):
     )
     events = _sse_events(response)
 
-    assert _tokens(events) == "You asked about dunning"
+    assert _tokens(events) == ""
     assert events[-1] == {"type": "error", "message": INTERRUPTED}
     assert _saved_answers(session) == []
     assert "or-b" not in _requested()

@@ -22,16 +22,17 @@ def test_other_questions_are_not_company_questions(text):
     assert not is_company_question(text)
 
 
-def test_answer_is_taken_from_the_about_page_and_makes_no_invented_claims():
-    assert "Clyptus Technologies" in COMPANY_ANSWER and "Clyptus.AI" in COMPANY_ANSWER and "SAP BRIM" in COMPANY_ANSWER
-    for invented in ("founded in", "headquarter", "employees", "$"):
+def test_answer_uses_approved_profile_and_makes_no_invented_claims():
+    assert "Clyptus Software Solutions" in COMPANY_ANSWER and "SAP BRIM" in COMPANY_ANSWER
+    assert "Hyderabad, India" in COMPANY_ANSWER and "https://clyptus.com" in COMPANY_ANSWER
+    for invented in ("founded in", "employees", "$", "Clyptus Technologies"):
         assert invented not in COMPANY_ANSWER
 
 
 def test_sprint_answers_company_question_instead_of_refusing():
     result = messages._sprint_result("What is Clyptus?", [], None)
     assert result["answer"] == COMPANY_ANSWER
-    assert result["source_type"] == "conversational"
+    assert result["source_type"] == "product_profile"
 
 
 def test_sprint_still_refuses_unrelated_questions():
@@ -51,7 +52,7 @@ def test_scholar_answers_company_question_without_retrieval_or_model_calls():
     db = MagicMock()
     result = rag_service.process_query(db, "What is Clyptus?")
     assert result["answer"] == COMPANY_ANSWER
-    assert result["source_type"] == "conversational"
+    assert result["source_type"] == "product_profile"
     assert result["citations"] == [] and result["external_search_used"] is False
     db.execute.assert_not_called()
 

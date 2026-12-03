@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.app.config import settings
+from backend.app.core.product_identity import identity_system_prompt
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.services.document_extractor import (
     MAX_CHARACTERS_PER_DOCUMENT,
@@ -122,7 +123,7 @@ def _call_vision_models(data_uri: str) -> Tuple[Optional[str], Optional[str]]:
         ),
     ]
     messages = [
-        {"role": "system", "content": VISION_SYSTEM_PROMPT},
+        {"role": "system", "content": identity_system_prompt(VISION_SYSTEM_PROMPT)},
         {
             "role": "user",
             "content": [

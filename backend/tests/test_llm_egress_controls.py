@@ -71,7 +71,8 @@ def test_external_prompt_is_redacted_and_audited(monkeypatch):
     )
     assert "jane@example.com" not in safe_prompt
     assert "1234567890" not in safe_prompt
-    assert safe_system == "System"
+    assert safe_system.startswith("AUTHORITATIVE PRODUCT IDENTITY")
+    assert "RevClyra" in safe_system and safe_system.endswith("System")
     assert events[0][0][0] == "llm_egress"
     details = events[0][1]["details"]
     assert details["provider"] == "groq"

@@ -73,6 +73,14 @@ def test_rfp_docx_numbers_lists_and_uses_word_table_breaks():
     ]
 
 
+@pytest.mark.parametrize("rfp", [False, True])
+def test_generated_word_metadata_uses_authoritative_product_name(rfp):
+    from docx import Document
+    from backend.app.core.product_identity import PRODUCT
+    word = Document(io.BytesIO(dg.render_docx("# SAP BRIM\n\nOverview.", "SAP BRIM", rfp=rfp)))
+    assert word.core_properties.author == PRODUCT["name"]
+
+
 @pytest.fixture(autouse=True)
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "GENERATED_FILES_DIR", tmp_path / "generated")

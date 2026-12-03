@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from backend.app.config import settings
+from backend.app.core.product_identity import PRODUCT
 from backend.app.services.evidence_markers import strip_markers
 
 logger = logging.getLogger(__name__)
@@ -329,7 +330,7 @@ def render_pdf(markdown: str, title: str) -> bytes:
             break
     writer.close()
     document = fitz.open("pdf", buffer.getvalue())
-    document.set_metadata({"title": title, "author": "Clyptus.AI", "creator": "Clyptus.AI"})
+    document.set_metadata({"title": title, "author": PRODUCT["name"], "creator": PRODUCT["name"]})
     for index, page in enumerate(document, 1):
         page.insert_text((page.rect.width / 2 - 14, page.rect.height - 30), f"{index} / {len(document)}", fontsize=8, color=(0.45, 0.45, 0.45))
     return document.tobytes(garbage=3, deflate=True)
@@ -401,7 +402,7 @@ def render_xlsx(markdown: str, title: str) -> bytes:
     blocks = parse_markdown(_clean_markdown(markdown))
     buffer = io.BytesIO()
     workbook = xlsxwriter.Workbook(buffer, {"in_memory": True, "strings_to_formulas": False, "strings_to_urls": False})
-    workbook.set_properties({"title": title, "author": "Clyptus.AI"})
+    workbook.set_properties({"title": title, "author": PRODUCT["name"]})
     head = workbook.add_format({"bold": True, "bg_color": "#FDEADB", "border": 1, "text_wrap": True, "valign": "top"})
     cell = workbook.add_format({"border": 1, "text_wrap": True, "valign": "top"})
     bold = workbook.add_format({"bold": True})
@@ -514,7 +515,7 @@ def render_docx(markdown: str, title: str, *, rfp: bool = False) -> bytes:
 
     document = Document()
     document.core_properties.title = title
-    document.core_properties.author = "RevClyra" if rfp else "Clyptus.AI"
+    document.core_properties.author = PRODUCT["name"]
     normal = document.styles["Normal"]
     normal.font.name, normal.font.size = "Calibri", Pt(11)
     for section in document.sections:
@@ -610,7 +611,7 @@ def render_pptx(markdown: str, title: str) -> bytes:
     presentation = Presentation()
     presentation.slide_width, presentation.slide_height = Inches(13.333), Inches(7.5)
     presentation.core_properties.title = title
-    presentation.core_properties.author = "Clyptus.AI"
+    presentation.core_properties.author = PRODUCT["name"]
     accent = RGBColor(0xC2, 0x41, 0x0C)
 
     def style_runs(paragraph, runs: List[Run], size: int):
