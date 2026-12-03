@@ -495,11 +495,18 @@ class RetrievalService:
 
     @staticmethod
     def _embedding_identity(profile_key: str) -> Tuple[str, str]:
+        """Return the model identity and version for the selected embedding profile."""
         if profile_key == "minilm":
-            return (str(embedding_service.embedding_model), str(embedding_service.embedding_version))
-        from backend.app.services.embedding_profiles import get_profile
-        prof = get_profile(profile_key)
-        return (f"{prof.model_name}@{prof.model_revision}", str(embedding_service.embedding_version))
+            return (
+                str(embedding_service.embedding_model),
+                str(embedding_service.embedding_version),
+            )
+
+        profile = get_profile(profile_key)
+        return (
+            f"{profile.model}@{profile.revision}",
+            str(profile.version),
+        )
 
     def _get_query_vectors(self, profile_key: str, processed_queries: List[str]) -> Tuple[List[np.ndarray], int]:
         """Return normalized query vectors, reusing _query_embedding_cache and batching misses."""
