@@ -1,5 +1,10 @@
 # Next session handover
 
+## Corrected cookie-backed logout CSRF regression (2026-12-03)
+
+* Restored the required `X-Refresh-Request: 1` proof for every logout request carrying a refresh cookie, including requests that also carry an Authorization bearer token. This keeps the refresh-token session active when the header is missing or has value `0`.
+* Updated the audit and pending-password logout fixtures to send the required header when their shared `TestClient` carries the refresh cookie. The logout route continues to audit successful logout and permits it while a password change is pending.
+
 ## CI run 47066121795 / PR #13 targeted fixes (2026-12-03)
 
 * Preserved the production SSRF policy. The public-address URL regression now explicitly allowlists `example.com` within the test, and the redirect fake implements the `httpx.Client.close()` method used by the safe client; both URL tests pass.

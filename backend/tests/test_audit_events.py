@@ -55,7 +55,10 @@ def test_login_success_failure_and_logout_are_recorded(people):
         ok = client.post("/api/auth/login", json={"email": member.email, "password": PASSWORD},
                          headers={"User-Agent": "audit-test-agent"})
         assert ok.status_code == 200
-        client.post("/api/auth/logout", headers={"Authorization": f"Bearer {ok.json()['access_token']}"})
+        client.post("/api/auth/logout", headers={
+            "Authorization": f"Bearer {ok.json()['access_token']}",
+            "X-Refresh-Request": "1",
+        })
     assert not events(db, action="login", outcome="failure", target=member.email)
     failure = events(db, action="login", outcome="failure", target=privacy_fingerprint(member.email))[0]
     success = events(db, action="login", outcome="success", actor_id=member.id)[0]
