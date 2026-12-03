@@ -60,11 +60,39 @@ def clean_knowledge_text(text: str) -> str:
     return _normalize_whitespace(strip_sap_help_boilerplate(_PRIVATE_USE_GLYPHS.sub(" ", text)))
 
 
+def extract_pdf_metadata(doc_or_reader: Any, backend: str = "fitz") -> Dict[str, str]:
+    """Safely extract embedded PDF metadata (title, author, subject, creator, producer, xmp)."""
+    out: Dict[str, str] = {}
+    try:
+        raw_meta = getattr(doc_or_reader, "metadata", None) or {}
+        if isinstance(raw_meta, dict):
+            for k in ("title", "author", "subject", "creator", "producer"):
+                val = raw_meta.get(k) or raw_meta.get(f"/{k.capitalize()}") or raw_meta.get(k.capitalize())
+                if val is not None and str(val).strip():
+                    out[k] = str(val).strip()[:500]
+        if backend == "fitz":
+            get_xml = getattr(doc_or_reader, "get_xml_metadata", None)
+            if callable(get_xml):
+                xmp = get_xml()
+                if xmp and str(xmp).strip():
+                    out["xmp"] = str(xmp).strip()[:2000]
+        elif backend == "pypdf":
+            xmp_meta = getattr(doc_or_reader, "xmp_metadata", None)
+            if xmp_meta is not None:
+                title = getattr(xmp_meta, "dc_title", None)
+                if title:
+                    out["xmp_title"] = str(title)[:500]
+    except Exception:
+        return out
+    return out
+
+
 def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
     """Extracts text, pages, and metadata from PDF bytes using PyMuPDF with PyPDF fallback."""
     pages_list: List[Dict[str, Any]] = []
     full_text_chunks: List[str] = []
     page_count = 0
+    pdf_metadata: Dict[str, str] = {}
 
     # 1. Primary extractor: PyMuPDF (fitz)
     try:
@@ -74,6 +102,7 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
         if page_count > settings.MAX_PDF_PAGES:
             doc.close()
             raise PDFPageLimitError(f"PDF exceeds the configured {settings.MAX_PDF_PAGES}-page limit.")
+        pdf_metadata = extract_pdf_metadata(doc, "fitz")
 
         for page_idx in range(page_count):
             page = doc[page_idx]
@@ -100,6 +129,7 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
             page_count = len(reader.pages)
             if page_count > settings.MAX_PDF_PAGES:
                 raise PDFPageLimitError(f"PDF exceeds the configured {settings.MAX_PDF_PAGES}-page limit.")
+            pdf_metadata = extract_pdf_metadata(reader, "pypdf")
             for page_idx, page in enumerate(reader.pages):
                 page_num = page_idx + 1
                 raw_text = page.extract_text() or ""
@@ -132,6 +162,7 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
         "preview": preview,
         "text": full_text,
         "pages": pages_list,
+        "pdf_metadata": pdf_metadata,
     }
 
 
@@ -151,6 +182,7 @@ class PDFPageReader:
         self._backend: Optional[str] = None
         self._doc: Any = None
         self.page_count: int = 0
+        self.pdf_metadata: Dict[str, str] = {}
         self._open()
 
     def _open(self) -> None:
@@ -169,6 +201,7 @@ class PDFPageReader:
             self._backend = "fitz"
             self._doc = doc
             self.page_count = count
+            self.pdf_metadata = extract_pdf_metadata(doc, "fitz")
             return
         except PDFPageLimitError:
             raise
@@ -187,6 +220,7 @@ class PDFPageReader:
             self._backend = "pypdf"
             self._doc = reader
             self.page_count = count
+            self.pdf_metadata = extract_pdf_metadata(reader, "pypdf")
         except PDFPageLimitError:
             raise
         except Exception as e_pypdf:
@@ -222,28 +256,37 @@ class PDFPageReader:
                 logger.warning("PyMuPDF page-range extraction failed for document_ref=%s (%s); falling back to pypdf.",
                                privacy_fingerprint(self.path.name), type(e_fitz).__name__)
                 self.close()
-                import pypdf
-                from backend.app.ingestion.perf import record_pdf_open
-                t_open = time.perf_counter() if tracker else 0.0
-                self._doc = pypdf.PdfReader(str(self.path))
-                if tracker:
-                    record_pdf_open(time.perf_counter() - t_open)
-                self._backend = "pypdf"
-                self.page_count = len(self._doc.pages)
-                last = min(last_page, self.page_count)
+                try:
+                    import pypdf
+                    from backend.app.ingestion.perf import record_pdf_open
+                    t_open = time.perf_counter() if tracker else 0.0
+                    self._doc = pypdf.PdfReader(str(self.path))
+                    if tracker:
+                        record_pdf_open(time.perf_counter() - t_open)
+                    self._backend = "pypdf"
+                    self.page_count = len(self._doc.pages)
+                    self.pdf_metadata = extract_pdf_metadata(self._doc, "pypdf")
+                    last = min(last_page, self.page_count)
+                except PDFPageLimitError:
+                    raise
+                except Exception as e_pypdf:
+                    raise ValueError(f"Failed to extract text from PDF ({type(e_pypdf).__name__})") from e_pypdf
 
         pages = []
-        for page_num in range(first_page, last + 1):
-            if tracker:
-                t_ext = time.perf_counter()
-                raw_text = self._doc.pages[page_num - 1].extract_text() or ""
-                tracker.add_stage("page_extraction_s", time.perf_counter() - t_ext)
-                t_clean = time.perf_counter()
-                cleaned = clean(raw_text)
-                tracker.add_stage("text_preprocessing_s", time.perf_counter() - t_clean)
-            else:
-                cleaned = clean(self._doc.pages[page_num - 1].extract_text() or "")
-            pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
+        try:
+            for page_num in range(first_page, last + 1):
+                if tracker:
+                    t_ext = time.perf_counter()
+                    raw_text = self._doc.pages[page_num - 1].extract_text() or ""
+                    tracker.add_stage("page_extraction_s", time.perf_counter() - t_ext)
+                    t_clean = time.perf_counter()
+                    cleaned = clean(raw_text)
+                    tracker.add_stage("text_preprocessing_s", time.perf_counter() - t_clean)
+                else:
+                    cleaned = clean(self._doc.pages[page_num - 1].extract_text() or "")
+                pages.append({"page": page_num, "text": cleaned, "char_count": len(cleaned)})
+        except Exception as e_pypdf:
+            raise ValueError(f"Failed to extract text from PDF ({type(e_pypdf).__name__})") from e_pypdf
         return pages
 
     def close(self) -> None:

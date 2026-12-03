@@ -120,9 +120,13 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
         try:
             with bind_tracker(tracker), bind_document_metadata_cache(filename, "", ""):
                 file_hash = document_service.compute_file_hash(doc_path)
+                file_ext = doc_path.suffix.lstrip(".").lower() or "pdf"
+                file_size_bytes = int(doc_path.stat().st_size)
 
-                # Idempotency & incremental check
+                # Idempotency & incremental check (filename primary, file_hash fallback)
                 existing_doc = db.query(Document).filter(Document.filename == filename).first()
+                if existing_doc is None:
+                    existing_doc = db.query(Document).filter(Document.file_hash == file_hash).first()
                 if existing_doc is not None:
                     if getattr(settings, "INGESTION_PHASE3_INCREMENTAL_ENABLED", True):
                         needs, reason, _ = evaluate_document_ingestion(db, existing_doc, disk_path=doc_path, force=force)
@@ -159,9 +163,17 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
                         if chunk_count:
                             logger.info("Re-embedding document_ref=%s: stored embeddings do not match configured provenance.", file_ref)
 
-                logger.info("Processing document_ref=%s size_mb=%.2f.", file_ref, doc_path.stat().st_size / (1024 * 1024))
+                if file_ext == "pdf":
+                    from backend.app.services.document_extractor import PDFPageLimitError, pdf_page_count
+                    actual_pages = pdf_page_count(doc_path)
+                    if actual_pages > settings.MAX_PDF_PAGES:
+                        raise PDFPageLimitError(f"PDF exceeds the configured {settings.MAX_PDF_PAGES}-page limit.")
+                logger.info("Processing document_ref=%s size_mb=%.2f.", file_ref, file_size_bytes / (1024 * 1024))
                 pages = document_service.extract_document_pages(doc_path)
                 page_count = len(pages)
+                if page_count > settings.MAX_PDF_PAGES:
+                    from backend.app.services.document_extractor import PDFPageLimitError
+                    raise PDFPageLimitError(f"Document exceeds the configured {settings.MAX_PDF_PAGES}-page limit.")
                 if tracker:
                     tracker.pages_processed += page_count
 
@@ -189,6 +201,8 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
 
                 if existing_doc:
                     doc_record = existing_doc
+                    doc_record.file_type = file_ext
+                    doc_record.file_size_bytes = file_size_bytes
                     is_existing = True
                 else:
                     with measure_active("metadata_calc_s"):
@@ -196,6 +210,8 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
                     doc_record = Document(
                         filename=filename,
                         title=doc_info["title"],
+                        file_type=file_ext,
+                        file_size_bytes=file_size_bytes,
                         file_hash=file_hash,
                         version="1.0",
                         page_count=page_count,
@@ -316,15 +332,16 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
                         for j, chunk_data in enumerate(batch):
                             meta = dict(chunk_data["metadata"])
                             meta["document_id"] = doc_record.id
+                            meta["file_type"] = file_ext
 
                             chunk_record = DocumentChunk(
                                 document_id=doc_record.id,
-                                document_name=filename,
+                                document_name=_clean_nul(filename),
                                 chunk_index=i + j,
                                 page_number=chunk_data["page_number"],
-                                section=chunk_data["section"],
-                                chunk_text=chunk_data["chunk_text"],
-                                metadata_json=json.dumps(meta),
+                                section=_clean_nul(chunk_data["section"]),
+                                chunk_text=_clean_nul(chunk_data["chunk_text"]),
+                                metadata_json=_clean_nul(json.dumps(meta)),
                                 embedding=batch_embs[j],
                                 embedding_model=embedding_service.embedding_model,
                                 embedding_version=embedding_service.embedding_version,
@@ -362,6 +379,18 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
                     "chunks": inserted_chunks
                 })
                 doc_status = "ingested"
+        except Exception as doc_err:
+            doc_status = "failed"
+            logger.error("Failed ingesting document_ref=%s (%s): %s", file_ref, type(doc_err).__name__, doc_err)
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            results.append({
+                "filename": filename,
+                "status": "failed",
+                "error": str(doc_err),
+            })
         finally:
             if tracker is not None:
                 tracker.finalize(doc_status)

@@ -210,7 +210,6 @@ def _embed_with_cache(
         if tracker:
             tracker.add_stage("cache_lookup_s", time.perf_counter() - t_lu)
             tracker.cache_hits += len(hits)
-            tracker.cache_misses += len(misses)
     except Exception as err:
         logger.warning("Embedding cache lookup fallback triggered (%s)", type(err).__name__)
         return _embed(texts)
@@ -235,6 +234,9 @@ def _embed_with_cache(
                 hits[orig_idx] = post_hits[pos]
             else:
                 still_missing_indices.append(orig_idx)
+        if tracker:
+            tracker.cache_hits += len(post_hits)
+            tracker.cache_misses += len(still_missing_indices)
 
         unique_keys: List[str] = []
         unique_texts: List[str] = []
@@ -321,10 +323,12 @@ def _stage_chunks(
                 meta["filename"] = document.filename
                 meta["file_type"] = document.file_type
                 db.add(IngestionStagedChunk(
-                    id=str(uuid.uuid4()), task_id=task.id, document_id=document.id, document_name=document.filename,
+                    id=str(uuid.uuid4()), task_id=task.id, document_id=document.id,
+                    document_name=_sanitize_nul(document.filename),
                     chunk_index=start_index + offset + j, page_number=chunk.get("page_number", 1),
-                    section=chunk.get("section", "Section"), chunk_text=chunk["chunk_text"],
-                    metadata_json=json.dumps(meta), embedding=vectors[j],
+                    section=_sanitize_nul(chunk.get("section", "Section")),
+                    chunk_text=_sanitize_nul(chunk["chunk_text"]),
+                    metadata_json=_sanitize_nul(json.dumps(meta)), embedding=vectors[j],
                     embedding_model=embedding_service.embedding_model,
                     embedding_version=embedding_service.embedding_version,
                 ))

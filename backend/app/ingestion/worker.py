@@ -122,8 +122,10 @@ class IngestionWorker:
         while not self._stop.is_set():
             try:
                 with self.session_factory() as db:
+                    with getattr(self, "_throttle_lock", threading.Lock()):
+                        throttle_val = self._throttle
                     q.heartbeat_worker(db, self.worker_id, self.mode, self.concurrency, self._active,
-                                       self._throttle, socket.gethostname(), os.getpid())
+                                       throttle_val, socket.gethostname(), os.getpid())
             except Exception as err:
                 logger.warning("Ingestion heartbeat failed (%s)", type(err).__name__)
             self._stop.wait(HEARTBEAT_SECONDS)
@@ -131,9 +133,14 @@ class IngestionWorker:
     def _resource_block(self, slot: int) -> Optional[str]:
         """A reason this slot must not start more work now. Slot 0 is never blocked by memory or CPU."""
         reason = resources.throttle_reason(embedded=self.mode == "embedded")
-        self._throttle = reason
-        if reason in (resources.LOW_MEMORY, resources.HIGH_CPU) and slot > 0:
-            return reason
+        if not hasattr(self, "_throttle_lock"):
+            self._throttle_lock = threading.Lock()
+        with self._throttle_lock:
+            if reason in (resources.LOW_MEMORY, resources.HIGH_CPU) and slot > 0:
+                self._throttle = reason
+                return reason
+            if reason is None or slot > 0:
+                self._throttle = reason
         return None
 
     def _yield_to_chat(self) -> bool:
