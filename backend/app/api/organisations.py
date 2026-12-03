@@ -247,6 +247,12 @@ def organisation_login(login_data: UserLogin, request: Request, response: Respon
         if locked_user is not None
         else authenticate_user(db, login_data.email, login_data.password)
     )
+    if locked_user is not None and user is None:
+        # Match the individual/admin flows and the unknown-account unlock failure.
+        # Returning 423 here would reveal that a persistently locked account exists.
+        audit_log.record("org_login", "failure", request=request, principal=locked_user,
+                         details={"reason": "invalid_unlock_key_or_password"})
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_LOGIN)
     if not user:
         locked = _record_login_failure(db, login_data.email)
         logger.warning("security_event login_failed flow=organisation")

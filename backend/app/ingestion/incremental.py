@@ -117,10 +117,12 @@ def evaluate_document_ingestion(
             .join(DocumentChunk, DocumentChunk.id == ChunkEmbedding.chunk_id)
             .filter(
                 DocumentChunk.document_id == doc.id,
-                ChunkEmbedding.embedding_profile == profile.key,
+                ChunkEmbedding.embedding_key == profile.key,
                 ChunkEmbedding.model_name == profile.model,
                 ChunkEmbedding.model_revision == profile.revision,
                 ChunkEmbedding.embedding_version == profile.version,
+                ChunkEmbedding.dimensions == profile.dimensions,
+                ChunkEmbedding.preprocessing == profile.preprocessing,
             )
             .scalar()
             or 0

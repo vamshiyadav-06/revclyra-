@@ -1,5 +1,8 @@
 import uuid
+import pytest
 from unittest.mock import MagicMock
+
+pytestmark = pytest.mark.usefixtures("baseline_dense_profile")
 
 
 from backend.app.ingestion.task_queue import _fail_task_rows, TASK_FAILED

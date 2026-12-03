@@ -1,5 +1,4 @@
 import uuid
-import pytest
 from unittest.mock import patch
 
 from backend.app.database import SessionLocal, init_db
@@ -233,21 +232,33 @@ def test_rate_limit_backoff_handling():
 # INTEGRATION TEST: REAL RETRIEVER & REAL CHUNK UUIDs
 # ==============================================================================
 
-def test_integration_real_retriever_and_chunk_uuids():
+def test_integration_real_retriever_and_chunk_uuids(monkeypatch, baseline_dense_profile):
     """
-    Integration test using real retriever and real chunk UUIDs from the live database.
-    Verifies that real UUIDs are retrieved, formatted into packed headers, and preserved.
+    Real PostgreSQL retrieval/packing with an authorized, fixture-owned passage.
+    Does not assume an arbitrary local/private corpus meets the calibrated threshold.
     """
     init_db()
     db = SessionLocal()
     try:
-        # Needs the indexed knowledge base, i.e. a clone of the live database (conftest.py). CI's fresh
-        # database has no documents, so there is nothing real to retrieve.
         from backend.app.models.chunk import DocumentChunk
-        if db.query(DocumentChunk.id).first() is None:
-            pytest.skip("no indexed knowledge base in the test database (CI's database starts empty)")
+        from backend.app.models.document import Document
+        from backend.app.services.embedding_service import embedding_service
+        group = f"packing-test-{uuid.uuid4().hex}"
+        document = Document(filename=f"{group}.pdf", title="Synthetic CI packing fixture",
+                            file_hash=uuid.uuid4().hex * 2, allowed_groups=[group], source_tier="official_sap")
+        db.add(document)
+        db.flush()
+        vector = [1.0] + [0.0] * 383
+        db.add(DocumentChunk(document_id=document.id, document_name=document.filename,
+                             chunk_index=0, page_number=1, section="Billable item classes",
+                             chunk_text="Billable item classes in Convergent Invoicing define the structure of billable items used for billing.",
+                             embedding=vector, embedding_model=embedding_service.embedding_model,
+                             embedding_version=embedding_service.embedding_version))
+        db.commit()
+        monkeypatch.setattr(embedding_service, "embed_text", lambda text: vector)
+        retrieval_service.invalidate_cache()
         query = "Explain billable item classes in Convergent Invoicing"
-        retrieved = retrieval_service.hybrid_search(db, query, top_k=5)
+        retrieved = retrieval_service.hybrid_search(db, query, top_k=5, allowed_groups=frozenset({group}))
         assert len(retrieved) > 0
 
         # Verify real chunk UUID structure
@@ -270,4 +281,9 @@ def test_integration_real_retriever_and_chunk_uuids():
         from backend.app.services.context_packing_service import TIER_RANK_PREFERENCE
         assert first_packed.tier in TIER_RANK_PREFERENCE
     finally:
+        if 'document' in locals():
+            db.rollback()
+            db.delete(document)
+            db.commit()
+        retrieval_service.invalidate_cache()
         db.close()

@@ -24,6 +24,7 @@ from backend.app.services.rag_service import rag_service
 from backend.app.services.retrieval_service import lexical_fallback_on_embedding_error, retrieval_service
 
 DIM = settings.EMBEDDING_DIM
+pytestmark = pytest.mark.usefixtures("baseline_dense_profile")
 UNIT = [1.0] + [0.0] * (DIM - 1)
 SECRET_TOKEN = f"zqxsecret{uuid.uuid4().hex[:8]}"
 OPEN_TOKEN = f"zqxopen{uuid.uuid4().hex[:8]}"

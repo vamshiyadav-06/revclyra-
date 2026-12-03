@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("baseline_dense_profile")
+
 from backend.app.config import settings
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.document import Document

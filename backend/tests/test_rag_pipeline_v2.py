@@ -265,7 +265,7 @@ def test_10_sse_streaming_stages(db_session):
 # ==============================================================================
 # TEST 11: DATABASE RETRIEVAL STABILITY
 # ==============================================================================
-def test_11_database_retrieval_stability(db_session):
+def test_11_database_retrieval_stability(db_session, baseline_dense_profile):
     """
     Ensures hybrid search returns chunk records from the indexed database
     without errors or empty responses for standard queries.
