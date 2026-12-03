@@ -46,6 +46,7 @@ from backend.app.api.chats import verify_chat_ownership
 from backend.app.services import audit_log, languages, token_meter, token_wallet, user_memory
 from backend.app.services.detached_stream import detached, stream_cancellations
 from backend.app.services.capacity import answer_capacity
+from backend.app.services.chat_titles import name_chat_from_first_question
 from backend.app.config import settings
 
 # "[Attached: a.pdf (2 pages)]\n\n" header that prefixes prompts sent with files.
@@ -752,12 +753,8 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
         embedding=None if msg_in.mode == "sprint" else conversation_memory_service.embed_message_content(user_content)
     )
     persist_uploaded_attachments(user_msg, attachments_data)
+    name_chat_from_first_question(db, chat, msg_in.content, has_attachments=bool(attachments_data))
     db.add(user_msg)
-
-    # Auto-generate chat title from first question if default
-    if chat.title == "New SAP Chat" or not chat.title:
-        words = msg_in.content.strip().split()
-        chat.title = " ".join(words[:6]) + ("..." if len(words) > 6 else "")
 
     chat.updated_at = datetime.now(timezone.utc)
     db.commit()

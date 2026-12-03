@@ -71,6 +71,10 @@ class IngestionWorker:
     def start(self) -> None:
         if self.running:
             return
+        from backend.app.services.embedding_service import embedding_service
+        applied_threads = embedding_service.configure_worker_torch_threads(self.mode)
+        if applied_threads is not None:
+            logger.info("Configured ingestion PyTorch threads=%d (mode=%s)", applied_threads, self.mode)
         self._stop.clear()
         self._threads = [
             threading.Thread(target=self._slot_loop, args=(slot,), daemon=True, name=f"IngestionSlot-{slot}")
@@ -195,14 +199,20 @@ class IngestionWorker:
 
         def wait_for_resources() -> bool:
             waited = self._yield_to_chat()
-            deadline = time.monotonic() + RESOURCE_WAIT_MAX_SECONDS
+            max_wait = float(getattr(settings, "INGESTION_RESOURCE_WAIT_MAX_SECONDS", RESOURCE_WAIT_MAX_SECONDS))
+            deadline = time.monotonic() + max_wait
             while (not self._stop.is_set() and time.monotonic() < deadline and self._resource_block(slot)):
                 waited = True
                 self._stop.wait(settings.INGESTION_POLL_SECONDS)
             return waited
 
+        def get_active_slots() -> int:
+            with self._active_lock:
+                return self._active
+
         return TaskContext(self.worker_id, check_control=check_control, wait_for_resources=wait_for_resources,
-                           on_index_changed=self._on_index_changed)
+                           on_index_changed=self._on_index_changed,
+                           worker_concurrency=self.concurrency, worker_active_slots=get_active_slots)
 
 
 def drain_job_inline(job_id: str, session_factory: Callable = SessionLocal,

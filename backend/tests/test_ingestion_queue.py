@@ -697,3 +697,30 @@ def test_results_computed_across_an_invalidation_are_not_cached(monkeypatch):
     monkeypatch.setattr(service, "extract_query_tokens", tokens_then_invalidate)
     service.hybrid_search(session, "billing text", top_k=3)
     assert service._query_result_cache == {}
+
+
+def test_permanent_replacement_failure_preserves_previous_chunks(kb):
+    doc_id = kb.add("replace_fail.pdf", pdf_pages=3)
+    job_id, _, _ = _enqueue([doc_id])
+    drain_job_inline(job_id)
+    old_ids = {c.id for c in _chunks(doc_id)}
+    assert old_ids
+    assert _doc(doc_id).status == "completed"
+
+    # Remove the file on disk so replacement hits a permanent FILE_MISSING failure.
+    (kb.dir / "replace_fail.pdf").unlink()
+    job_id2, _, _ = _enqueue([doc_id])
+    task_id = _claim(job_id2)
+    ctx, holder = _ctx()
+    holder["id"] = task_id
+    outcome = run_task(task_id, SessionLocal, ctx)
+    assert outcome == "failed"
+
+    assert _task(doc_id).status == "failed"
+    assert _task(doc_id).error_code == "FILE_MISSING"
+    assert _doc(doc_id).status == "completed"
+    assert _doc(doc_id).vector_indexed is True
+    assert _doc(doc_id).error_message is None
+    assert {c.id for c in _chunks(doc_id)} == old_ids
+    with SessionLocal() as db:
+        assert db.query(IngestionStagedChunk).filter(IngestionStagedChunk.task_id == task_id).count() == 0

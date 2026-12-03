@@ -1,4 +1,9 @@
-from backend.app.services.sap_technical_patterns import TCODE_PATTERN, TABLE_PATTERN
+from backend.app.services.sap_technical_patterns import (
+    TCODE_PATTERN,
+    TABLE_PATTERN,
+    extract_sap_identifiers,
+    detect_corrupted_sap_identifiers,
+)
 import re
 import logging
 from functools import lru_cache
@@ -149,7 +154,11 @@ class GroundingService:
             if tok not in EXCLUDED_TECH_TOKENS:
                 tables.add(tok)
 
-        return list(tcodes | tables)
+        unified = {
+            tok for tok in extract_sap_identifiers(text, include_table_field=False)
+            if tok not in EXCLUDED_TECH_TOKENS and len(tok) >= 3
+        }
+        return list(tcodes | tables | unified)
 
     @staticmethod
     def _contains_term(text: str, term: str) -> bool:
@@ -226,6 +235,8 @@ class GroundingService:
             assign_evidence_ids(passages)
         passage_by_id = {p["evidence_id"]: p for p in passages if p.get("evidence_id")}
         citable = [p for p in passages if not is_gap(p)]
+        evidence_conflicts = sap_identifier_validator.detect_evidence_conflicts(citable) if technical_checks_enabled else []
+        conflict_ids = {str(c.get("identifier") or "").lower() for c in evidence_conflicts if c.get("identifier")}
 
         # Build concatenated evidence text & index passages (lowercased once, not per claim and term)
         passage_texts = [(p.get("chunk_text") or p.get("snippet") or "").lower() for p in passages]
@@ -272,11 +283,12 @@ class GroundingService:
             # technical instruction is publishable only when the exact identifier
             # also appears in the selected evidence for this answer.
             unsupported_stmt_tech = [] if is_limitation else [tid for tid in stmt_tech_ids if tid not in evidence_tech_ids]
+            corrupted_stmt_tech = [] if is_limitation else detect_corrupted_sap_identifiers(stmt)
             fabricated_stmt_tech = [
                 tid for tid in unsupported_stmt_tech
                 if tid not in VERIFIED_STANDARD_SAP_OBJECTS
                 and not sap_entity_service.is_known_sap_identifier(tid)
-            ]
+            ] + corrupted_stmt_tech
             uncited_stmt_tech = [tid for tid in unsupported_stmt_tech if tid not in fabricated_stmt_tech]
 
             # Calculate overlap with evidence (combined, and per single passage). Each passage is
@@ -318,9 +330,18 @@ class GroundingService:
                 citation_checks["invalid_ids"].extend(i for i in invalid if i not in citation_checks["invalid_ids"])
                 citation_checks["cited_claims"] += 1
                 cited_support = max((passage_overlaps.get(c, 0.0) for c in valid), default=0.0)
+                cited_tech_ids = set()
+                for eid in valid:
+                    cited_tech_ids.update(extract_sap_identifiers(passage_text(passage_by_id[eid])))
+                all_stmt_ids_in_cited = (not stmt_tech_ids) or all(tid in cited_tech_ids for tid in stmt_tech_ids)
                 # A passage cannot "support" a claim whose technical content it contradicts or
                 # does not establish, however much vocabulary they share.
-                if valid and not critical_checks and (cited_support >= 0.25 or verified_check_ids.intersection(valid)):
+                if (
+                    valid
+                    and not critical_checks
+                    and all_stmt_ids_in_cited
+                    and (cited_support >= 0.25 or verified_check_ids.intersection(valid))
+                ):
                     citation_status = "correct"
                     citation_checks["correct"] += 1
                 else:
@@ -411,6 +432,12 @@ class GroundingService:
             elif other_failed_checks:
                 status = "needs_qualification" if any(c.status == "conflicting_evidence" for c in other_failed_checks) else "unsupported"
                 reason = other_failed_checks[0].reason
+                unsupported_claims.append(stmt)
+            elif technical_checks_enabled and conflict_ids and any(tid in conflict_ids for tid in stmt_tech_ids) and not (
+                release_context(stmt)["s4hana"] or release_context(stmt)["ecc"] or re.search(r"\b(?:19|20)\d{2}\b", stmt)
+            ):
+                status = "needs_qualification"
+                reason = "The supporting passages show release-dependent or conflicting behavior for this identifier; the claim must be qualified by release."
                 unsupported_claims.append(stmt)
             elif release_applicability == "mismatch" and technical_checks_enabled and not (
                 release_context(stmt)["s4hana"] or release_context(stmt)["ecc"]

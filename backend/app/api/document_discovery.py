@@ -19,6 +19,7 @@ from backend.app.security.auth import get_current_user
 from backend.app.api.chats import verify_chat_ownership
 from backend.app.services import document_discovery as discovery
 from backend.app.services.capacity import answer_capacity
+from backend.app.services.chat_titles import name_chat_from_first_question
 from backend.app.services import rfp_generation_service
 
 router = APIRouter(prefix="/document-discovery", tags=["Document discovery"])
@@ -158,7 +159,7 @@ def _run_analysis(row, db, requirements, values, metadata, asked):
 @router.post("", response_model=DiscoverySessionView, status_code=status.HTTP_201_CREATED)
 def start_discovery(body: DiscoveryStart, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _require_enabled()
-    verify_chat_ownership(body.chat_id, current_user.id, db)
+    chat = verify_chat_ownership(body.chat_id, current_user.id, db)
     from backend.app.models.chat import Chat
     db.query(Chat).filter(Chat.id == body.chat_id, Chat.user_id == current_user.id).with_for_update().first()
     if not discovery.is_rfp_request(body.initial_request):
@@ -169,6 +170,7 @@ def start_discovery(body: DiscoveryStart, current_user: User = Depends(get_curre
     ).order_by(DocumentDiscoverySession.created_at.desc()).first()
     if existing:
         return _view(existing)
+    name_chat_from_first_question(db, chat, body.initial_request)
     row = DocumentDiscoverySession(user_id=current_user.id, chat_id=body.chat_id,
         initial_request=body.initial_request, status="analyzing")
     db.add(row)

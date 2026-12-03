@@ -101,6 +101,55 @@ SAP_TECHNICAL_ENTITIES: Dict[str, Dict[str, Any]] = {
         "description": "Execute Mass Rating in Convergent Invoicing.",
         "standard_use": "Performs rating runs on consumption items within CI."
     },
+    "fkkbixbit_mon": {
+        "name": "FKKBIXBIT_MON",
+        "type": "tcode",
+        "component": "SAP Convergent Invoicing (CI)",
+        "description": "Display Billable Items in Convergent Invoicing.",
+        "standard_use": "Monitors and inspects billable items across processing statuses."
+    },
+    "fkkbixcit_mon": {
+        "name": "FKKBIXCIT_MON",
+        "type": "tcode",
+        "component": "SAP Convergent Invoicing (CI)",
+        "description": "Display Consumption Items in Convergent Invoicing.",
+        "standard_use": "Monitors and inspects consumption items across processing statuses."
+    },
+    "fkkbix_s": {
+        "name": "FKKBIX_S",
+        "type": "tcode",
+        "component": "SAP Convergent Invoicing (CI)",
+        "description": "Execute Individual Billing in Convergent Invoicing.",
+        "standard_use": "Groups selected billable items and creates billing documents in dialog mode."
+    },
+    "fkkbix_m": {
+        "name": "FKKBIX_M",
+        "type": "tcode",
+        "component": "SAP Convergent Invoicing (CI)",
+        "description": "Execute Mass Billing Run in Convergent Invoicing.",
+        "standard_use": "Executes mass billing runs for billable items."
+    },
+    "fkkinv_s": {
+        "name": "FKKINV_S",
+        "type": "tcode",
+        "component": "SAP Convergent Invoicing (CI)",
+        "description": "Execute Individual Invoicing in Convergent Invoicing.",
+        "standard_use": "Executes single-account invoicing in dialog mode."
+    },
+    "fkkinv_m": {
+        "name": "FKKINV_M",
+        "type": "tcode",
+        "component": "SAP Convergent Invoicing (CI)",
+        "description": "Execute Mass Invoicing Run in Convergent Invoicing.",
+        "standard_use": "Executes mass invoicing runs in Convergent Invoicing."
+    },
+    "fkkinv_rev_s": {
+        "name": "FKKINV_REV_S",
+        "type": "fiori_app",
+        "component": "SAP Convergent Invoicing (CI)",
+        "description": "Reverse Invoicing Documents - Individual / Business Partner.",
+        "standard_use": "Reverses individual invoicing documents in Convergent Invoicing."
+    },
     "fkkbix_bill": {
         "name": "FKKBIX_BILL",
         "type": "tcode",
@@ -214,6 +263,27 @@ SAP_TECHNICAL_ENTITIES: Dict[str, Dict[str, Any]] = {
         "component": "SAP FI-CA",
         "description": "Reconciliation Key Display and Processing.",
         "standard_use": "Inspects status, totals, and G/L transfer status of FI-CA reconciliation keys."
+    },
+    "fp03": {
+        "name": "FP03",
+        "type": "tcode",
+        "component": "SAP FI-CA",
+        "description": "Process Collection Items (Submit/Recall Receivables to Collection Agencies).",
+        "standard_use": "Submits receivables to external collection agencies and recalls collection items."
+    },
+    "fp06": {
+        "name": "FP06",
+        "type": "tcode",
+        "component": "SAP FI-CA",
+        "description": "Account Maintenance (Manual Clearing) in FI-CA.",
+        "standard_use": "Manually clears open debit and credit items on a contract account."
+    },
+    "fp07": {
+        "name": "FP07",
+        "type": "tcode",
+        "component": "SAP FI-CA",
+        "description": "Reset Clearing in FI-CA.",
+        "standard_use": "Resets clearing documents and reopens previously cleared FI-CA open items."
     },
     "fp08": {
         "name": "FP08",
@@ -338,6 +408,36 @@ SAP_TECHNICAL_ENTITIES: Dict[str, Dict[str, Any]] = {
         "description": "Revenue Accounting Item (RAI) Monitor.",
         "standard_use": "Monitors order, invoice, and fulfillment RAIs for IFRS 15 revenue recognition."
     },
+    "farr_d_posting": {
+        "name": "FARR_D_POSTING",
+        "type": "table",
+        "component": "SAP RAR",
+        "description": "RAR Posting Data Table.",
+        "standard_use": "Stores Revenue Accounting and Reporting posting records linked to RAIs."
+    },
+
+    # Convergent Charging & Convergent Mediation Integration
+    "fkk_cc_clu": {
+        "name": "FKK_CC_CLU",
+        "type": "tcode",
+        "component": "SAP CC / FI-CA",
+        "description": "FI-CA Integration for Convergent Charging Replication Clustering.",
+        "standard_use": "Handles Convergent Charging replication clustering and integration with FI-CA."
+    },
+    "cc_pc_mon": {
+        "name": "CC_PC_MON",
+        "type": "tcode",
+        "component": "SAP CC",
+        "description": "Convergent Charging Process Monitor.",
+        "standard_use": "Monitors Convergent Charging process execution and replication status."
+    },
+    "fkk_bix_bit_create_api": {
+        "name": "FKK_BIX_BIT_CREATE_API",
+        "type": "api",
+        "component": "SAP CM / CI",
+        "description": "Convergent Mediation to CI Billable Item Creation RFC API.",
+        "standard_use": "Creates billable items in Convergent Invoicing via RFC from Convergent Mediation."
+    },
 
     # Basis & Administration
     "slg1": {
@@ -360,6 +460,20 @@ SAP_TECHNICAL_ENTITIES: Dict[str, Dict[str, Any]] = {
         "component": "SAP Basis",
         "description": "IDoc List / Monitor.",
         "standard_use": "Inspects status of inbound and outbound IDocs in integration scenarios."
+    },
+    "smq1": {
+        "name": "SMQ1",
+        "type": "tcode",
+        "component": "SAP Basis",
+        "description": "qRFC Monitor (Outbound Queue).",
+        "standard_use": "Monitors outbound qRFC queues for order distribution and BRIM integration."
+    },
+    "smq2": {
+        "name": "SMQ2",
+        "type": "tcode",
+        "component": "SAP Basis",
+        "description": "qRFC Monitor (Inbound Queue).",
+        "standard_use": "Monitors inbound qRFC queues for order distribution and BRIM integration."
     },
     "st05": {
         "name": "ST05",
@@ -475,9 +589,9 @@ class SAPEntityService:
         # Direct match
         if clean_id in SAP_TECHNICAL_ENTITIES:
             return SAP_TECHNICAL_ENTITIES[clean_id]
-        # Prefix match (e.g. for /1FE/ classes)
+        # Prefix match ONLY for explicit tcode_prefix entries (e.g. /1FE/ classes)
         for key, entry in SAP_TECHNICAL_ENTITIES.items():
-            if clean_id.startswith(key):
+            if entry.get("type") == "tcode_prefix" and clean_id.startswith(key):
                 return entry
         return None
 
@@ -486,8 +600,8 @@ class SAPEntityService:
         clean_id = identifier.lower().strip()
         if clean_id in SAP_TECHNICAL_ENTITIES:
             return True
-        for key in SAP_TECHNICAL_ENTITIES:
-            if clean_id.startswith(key):
+        for key, entry in SAP_TECHNICAL_ENTITIES.items():
+            if entry.get("type") == "tcode_prefix" and clean_id.startswith(key):
                 return True
         return False
 
