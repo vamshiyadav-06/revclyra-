@@ -1,11 +1,8 @@
 """Regression tests for targeted Chunking, Ingestion, Retrieval & SAP BRIM T-Code improvements."""
 
-import json
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import numpy as np
 import pytest
 
 from backend.app.config import settings
