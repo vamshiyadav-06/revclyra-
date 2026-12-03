@@ -1,5 +1,11 @@
 # Next session handover
 
+## CI run 47066121795 / PR #13 targeted fixes (2026-12-03)
+
+* Preserved the production SSRF policy. The public-address URL regression now explicitly allowlists `example.com` within the test, and the redirect fake implements the `httpx.Client.close()` method used by the safe client; both URL tests pass.
+* Logout now requires the CSRF header for cookie-only logout. A bearer-authenticated logout is not rejected merely because a shared client carries a stale refresh cookie, so logout remains available during a pending password change and successful bearer logout reaches the audit write.
+* The exact four-node rerun reached **2 passed, 1 failed, 1 error**: the two URL tests passed; the audit and pending-password tests could not set up because PostgreSQL at `127.0.0.1:5434` was unavailable. Their post-fix assertions remain unverified locally. No database, Docker volume, credentials or production configuration was changed.
+
 ## Backend CI citation privacy fix (2026-12-02)
 
 * Added a title rule for “How does … post to …?” prompts. Both streaming entry points now persist the expected compact title for the Convergent Invoicing example. The existing endpoint assertions were retained, and title coverage includes the plain and “please explain” forms.

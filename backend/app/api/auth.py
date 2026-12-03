@@ -549,7 +549,10 @@ def logout(request: Request, response: Response, token: Optional[str] = Depends(
     identifies the account too; a stale cookie still has its own family revoked. 401 with neither."""
     user = user_for_access_token(token, db) if token else None
     refresh_cookie = request.cookies.get(settings.REFRESH_COOKIE_NAME)
-    if refresh_cookie and request.headers.get(REFRESH_REQUEST_HEADER) != "1":
+    # A bearer-authenticated request does not rely on the ambient cookie, so a
+    # stale cookie in a shared client must not turn bearer logout into a CSRF
+    # failure. Cookie-only logout still requires the custom-header proof.
+    if refresh_cookie and not token and request.headers.get(REFRESH_REQUEST_HEADER) != "1":
         logger.warning("security_event logout_rejected reason=missing_csrf_header")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=REFRESH_REJECTED)
     row = find_refresh_token(db, refresh_cookie)

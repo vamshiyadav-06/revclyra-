@@ -161,6 +161,7 @@ def test_private_loopback_and_metadata_addresses_are_blocked(monkeypatch, addres
 
 
 def test_a_host_with_any_private_address_is_blocked_and_public_ones_are_pinned(monkeypatch):
+    monkeypatch.setattr(url_reader.settings, "ALLOWED_LINK_HOSTS", "example.com")
     _resolves_to(monkeypatch, "93.184.216.34", "10.0.0.1")
     with pytest.raises(url_reader.UrlReadError):
         url_reader.validate_url("https://mixed.example.com/")
@@ -185,6 +186,7 @@ def test_redirect_to_an_internal_address_is_blocked(monkeypatch):
         def __init__(self, **k): pass
         def __enter__(self): return self
         def __exit__(self, *a): return False
+        def close(self): pass
         def stream(self, method, url, **k):
             calls.append(url)
             return FakeResponse()
