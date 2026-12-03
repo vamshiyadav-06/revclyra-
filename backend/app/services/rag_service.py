@@ -426,10 +426,10 @@ class RAGService:
         aspects = self.split_question_aspects(query)
         # Apply the handoff window consistently to both single- and multi-aspect retrieval.
         cross_component = is_cross_component_handoff(query)
+        from backend.app.services.sap_technical_patterns import extract_query_sap_identifiers
         if len(aspects) == 1:
             retrieve = self.retrieval.hybrid_search if hybrid else self.retrieval.retrieve
             lookup_intent = identifier_lookup.parse_lookup_intent(query)
-            from backend.app.services.sap_technical_patterns import extract_query_sap_identifiers
             query_id_count = len(extract_query_sap_identifiers(query))
             retrieval_top_k = max(
                 top_k,
@@ -494,9 +494,11 @@ class RAGService:
                     IDENTIFIER_LOOKUP_RETRIEVAL_TOP_K if lookup_intent else 0,
                 )
                 candidates = retrieve(db, aspect, top_k=retrieval_top_k, allowed_groups=allowed_groups)
+            aspect_id_count = len(extract_query_sap_identifiers(aspect))
             rerank_top_n = max(
                 settings.RERANK_TOP_K,
                 CROSS_COMPONENT_RERANK_TOP_K if cross_component else 0,
+                min(16, aspect_id_count * 2 + 2) if aspect_id_count > 1 else 0,
             )
             ranked, score, _ = reranking_service.rerank_kb(aspect, candidates, top_n=rerank_top_n)
             aspect_results.append({"aspect": aspect, "score": round(float(score), 4), "evidence_count": len(ranked)})

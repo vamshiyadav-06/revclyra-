@@ -168,6 +168,7 @@ class RetrievalService:
             self._query_result_cache.clear()
             self._query_embedding_cache.clear()
             self._profile_caches.clear()
+        embedding_service.clear_query_cache()
         if settings.RETRIEVAL_CACHE_WARMUP:
             self.schedule_warm_up(delay=rewarm_delay)
 
@@ -240,6 +241,9 @@ class RetrievalService:
         try:
             with session_factory() as db:
                 self._get_cache(db)
+                profile_key = settings.RAG_DENSE_EMBEDDING_PROFILE
+                if profile_key != "minilm":
+                    self._get_profile_cache(db, profile_key)
         except Exception as exc:
             logger.warning("Retrieval cache warm-up failed (%s); the next query builds it instead.", type(exc).__name__)
 
@@ -361,6 +365,7 @@ class RetrievalService:
                 "allowed_groups": doc_groups.get(c.document_id, frozenset()),
                 "provenance_tier": doc_tiers.get(c.document_id, "self_authored"),
                 "sap_release": doc_releases.get(c.document_id),
+                "is_off_domain": self._is_off_domain_doc(c.document_name),
                 "embedding_compatible": (
                     c.embedding_model == embedding_service.embedding_model
                     and c.embedding_version == embedding_service.embedding_version
@@ -480,15 +485,32 @@ class RetrievalService:
         norm = float(np.linalg.norm(vec))
         return (vec / norm) if norm > 0 else vec
 
+    @staticmethod
+    def _is_off_domain_doc(document_name: Optional[str]) -> bool:
+        try:
+            from backend.app.corpus.tier_definitions import DOCUMENT_TIER_MAPPING
+            return bool(DOCUMENT_TIER_MAPPING.get(document_name or "", {}).get("is_off_domain", False))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _embedding_identity(profile_key: str) -> Tuple[str, str]:
+        if profile_key == "minilm":
+            return (str(embedding_service.embedding_model), str(embedding_service.embedding_version))
+        from backend.app.services.embedding_profiles import get_profile
+        prof = get_profile(profile_key)
+        return (f"{prof.model_name}@{prof.model_revision}", str(embedding_service.embedding_version))
+
     def _get_query_vectors(self, profile_key: str, processed_queries: List[str]) -> Tuple[List[np.ndarray], int]:
         """Return normalized query vectors, reusing _query_embedding_cache and batching misses."""
         vectors: Dict[str, np.ndarray] = {}
         misses: List[str] = []
+        emb_id = self._embedding_identity(profile_key)
         with self._cache_lock:
             for q in processed_queries:
                 if q in vectors:
                     continue
-                cached = self._query_embedding_cache.get((profile_key, q))
+                cached = self._query_embedding_cache.get((profile_key, emb_id, q))
                 if cached is not None:
                     vectors[q] = cached
                 elif q not in misses:
@@ -509,7 +531,7 @@ class RetrievalService:
                     vec = self._normalize_vector(raw)
                     if len(self._query_embedding_cache) >= 512:
                         self._query_embedding_cache.pop(next(iter(self._query_embedding_cache)))
-                    self._query_embedding_cache[(profile_key, q)] = vec
+                    self._query_embedding_cache[(profile_key, emb_id, q)] = vec
                     vectors[q] = vec
 
         return [vectors[q] for q in processed_queries], hits
@@ -550,7 +572,11 @@ class RetrievalService:
             cached_entry = self._query_result_cache.get(cache_key)
             if cached_entry is not None:
                 stored_k, cached_results = cached_entry
-                if stored_k >= k or len(cached_results) < stored_k:
+                if (
+                    stored_k == k
+                    or (stored_k >= k and max(60, stored_k * 4) == max(60, k * 4))
+                    or len(cached_results) < stored_k
+                ):
                     out = [dict(item) for item in cached_results[:k]]
                     self._set_last_metrics({
                         "cache_hit": True,
@@ -594,12 +620,12 @@ class RetrievalService:
         ) = (
             self._get_cache(db) if profile_key == "minilm" or query_vector is None else self._get_profile_cache(db, profile_key)
         )
-        sorted_tokens = self._cache_sorted_tokens
         cache_load_ms = (time.perf_counter() - t_cache) * 1000.0
         with self._cache_lock:
             # _get_cache() can install the first index and increment _index_version.
-            # Capture the installed version only after the metadata/matrix are loaded.
+            # Capture the installed version and sorted_tokens atomically after loading.
             index_version = self._index_version
+            sorted_tokens = self._cache_sorted_tokens
 
         if not cached_meta or cached_matrix.shape[0] == 0:
             self._set_last_metrics({
@@ -616,10 +642,12 @@ class RetrievalService:
             })
             return []
 
+        exclude_off_domain = getattr(settings, "EXCLUDE_OFF_DOMAIN_DOCS", False)
         eligible = np.fromiter(
             (
                 document_visible(meta["allowed_groups"], allowed_groups)
                 and (settings.INCLUDE_SELF_AUTHORED_DOCS or meta["provenance_tier"] != "self_authored")
+                and (not exclude_off_domain or not meta.get("is_off_domain", False))
                 and (not document_filter or meta["document_name"] == document_filter)
                 for meta in cached_meta
             ),
@@ -733,7 +761,11 @@ class RetrievalService:
                 cached_entry = self._query_result_cache.get(ckey)
                 if cached_entry is not None:
                     stored_k, cached_results = cached_entry
-                    if stored_k >= k or len(cached_results) < stored_k:
+                    if (
+                        stored_k == k
+                        or (stored_k >= k and max(60, stored_k * 4) == max(60, k * 4))
+                        or len(cached_results) < stored_k
+                    ):
                         outputs[idx] = [dict(item) for item in cached_results[:k]]
                         continue
                 miss_positions[pq].append(idx)
@@ -743,13 +775,27 @@ class RetrievalService:
                 "batch_size": len(queries),
                 "cache_hits": len(queries),
                 "cache_hit": True,
+                "dense_ms": 0.0,
+                "bm25_ms": 0.0,
+                "tech_id_ms": 0.0,
+                "rrf_dedup_ms": 0.0,
                 "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
             })
             return [out or [] for out in outputs]
 
         unique_misses = list(miss_positions.keys())
         t_embed = time.perf_counter()
-        vectors, emb_hits = self._get_query_vectors(profile_key, unique_misses)
+        emb_hits = 0
+        try:
+            vectors, emb_hits = self._get_query_vectors(profile_key, unique_misses)
+        except Exception as exc:
+            if not _LEXICAL_FALLBACK.get():
+                raise
+            vectors = None
+            logger.info(
+                "Using lexical retrieval in batch_hybrid_search after query-embedding failure (%s).",
+                type(exc).__name__,
+            )
         embed_ms = (time.perf_counter() - t_embed) * 1000.0
 
         t_cache = time.perf_counter()
@@ -762,13 +808,13 @@ class RetrievalService:
             avg_doc_len,
             idf_dict
         ) = (
-            self._get_cache(db) if profile_key == "minilm" else self._get_profile_cache(db, profile_key)
+            self._get_cache(db) if profile_key == "minilm" or vectors is None else self._get_profile_cache(db, profile_key)
         )
-        sorted_tokens = self._cache_sorted_tokens
         cache_load_ms = (time.perf_counter() - t_cache) * 1000.0
         with self._cache_lock:
-            # As in hybrid_search(), index construction may advance the version.
+            # As in hybrid_search(), capture index_version and sorted_tokens atomically.
             index_version = self._index_version
+            sorted_tokens = self._cache_sorted_tokens
 
         if not cached_meta or cached_matrix.shape[0] == 0:
             return [out or [] for out in outputs]
@@ -777,6 +823,7 @@ class RetrievalService:
             (
                 document_visible(meta["allowed_groups"], allowed_groups)
                 and (settings.INCLUDE_SELF_AUTHORED_DOCS or meta["provenance_tier"] != "self_authored")
+                and (not exclude_off_domain or not meta.get("is_off_domain", False))
                 and (not document_filter or meta["document_name"] == document_filter)
                 for meta in cached_meta
             ),
@@ -786,17 +833,25 @@ class RetrievalService:
         if not eligible.any():
             return [out or [] for out in outputs]
 
-        dense_eligible = eligible & np.fromiter(
-            (meta["embedding_compatible"] for meta in cached_meta), dtype=bool, count=len(cached_meta)
-        )
+        if vectors is not None:
+            dense_eligible = eligible & np.fromiter(
+                (meta["embedding_compatible"] for meta in cached_meta), dtype=bool, count=len(cached_meta)
+            )
+            t_dense = time.perf_counter()
+            q_matrix = np.vstack(vectors)
+            sims_matrix = cached_matrix @ q_matrix.T
+            dense_ms = (time.perf_counter() - t_dense) * 1000.0
+        else:
+            dense_eligible = np.zeros(len(cached_meta), dtype=bool)
+            sims_matrix = np.zeros((len(cached_meta), len(unique_misses)), dtype=np.float32)
+            dense_ms = 0.0
 
-        t_dense = time.perf_counter()
-        q_matrix = np.vstack(vectors)
-        sims_matrix = cached_matrix @ q_matrix.T
-        dense_ms = (time.perf_counter() - t_dense) * 1000.0
-
+        bm25_total_ms = 0.0
+        tech_total_ms = 0.0
+        rrf_total_ms = 0.0
+        dense_select_total_ms = 0.0
         for col_idx, pq in enumerate(unique_misses):
-            results, _stage_ms = self._rank_and_fuse_single(
+            results, stage_ms = self._rank_and_fuse_single(
                 processed_query=pq,
                 k=k,
                 sims=sims_matrix[:, col_idx],
@@ -810,25 +865,30 @@ class RetrievalService:
                 avg_doc_len=avg_doc_len,
                 idf_dict=idf_dict,
             )
-            canon_q = self._canonical_cache_query(pq)
-            ckey = (canon_q, document_filter, groups_key, settings.INCLUDE_SELF_AUTHORED_DOCS, profile_key, exclude_off_domain)
-            with self._cache_lock:
-                if profile_key != "minilm":
-                    active_profile_cache = self._profile_caches.get(profile_key)
-                    cache_is_current = (
-                        active_profile_cache is not None
-                        and active_profile_cache[0] is cached_meta
-                    )
-                else:
-                    cache_is_current = self._cache_chunks is cached_meta
-                if (
-                    self._cache_generation == generation
-                    and self._index_version == index_version
-                    and cache_is_current
-                ):
-                    if len(self._query_result_cache) >= 512:
-                        self._query_result_cache.pop(next(iter(self._query_result_cache)))
-                    self._query_result_cache[ckey] = (k, results)
+            bm25_total_ms += stage_ms.get("bm25_ms", 0.0)
+            tech_total_ms += stage_ms.get("tech_id_ms", 0.0)
+            rrf_total_ms += stage_ms.get("rrf_dedup_ms", 0.0)
+            dense_select_total_ms += stage_ms.get("dense_select_ms", 0.0)
+            if vectors is not None:
+                canon_q = self._canonical_cache_query(pq)
+                ckey = (canon_q, document_filter, groups_key, settings.INCLUDE_SELF_AUTHORED_DOCS, profile_key, exclude_off_domain)
+                with self._cache_lock:
+                    if profile_key != "minilm":
+                        active_profile_cache = self._profile_caches.get(profile_key)
+                        cache_is_current = (
+                            active_profile_cache is not None
+                            and active_profile_cache[0] is cached_meta
+                        )
+                    else:
+                        cache_is_current = self._cache_chunks is cached_meta
+                    if (
+                        self._cache_generation == generation
+                        and self._index_version == index_version
+                        and cache_is_current
+                    ):
+                        if len(self._query_result_cache) >= 512:
+                            self._query_result_cache.pop(next(iter(self._query_result_cache)))
+                        self._query_result_cache[ckey] = (k, results)
             for pos in miss_positions[pq]:
                 outputs[pos] = [dict(item) for item in results]
 
@@ -838,7 +898,10 @@ class RetrievalService:
             "embedding_cache_hits": emb_hits,
             "embed_ms": round(embed_ms, 3),
             "cache_load_ms": round(cache_load_ms, 3),
-            "dense_ms": round(dense_ms, 3),
+            "dense_ms": round(dense_ms + dense_select_total_ms, 3),
+            "bm25_ms": round(bm25_total_ms, 3),
+            "tech_id_ms": round(tech_total_ms, 3),
+            "rrf_dedup_ms": round(rrf_total_ms, 3),
             "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
         })
         return [out or [] for out in outputs]

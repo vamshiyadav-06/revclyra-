@@ -54,20 +54,24 @@ def _rank_score(passage: Dict[str, Any]) -> float:
 def _dedupe(passages: List[Dict[str, Any]], packer: ContextPackingService) -> List[Dict[str, Any]]:
     """Drop near-duplicates, keeping the higher-scored one, and return the survivors in their INPUT order.
 
-    A passage is dropped only when it nearly repeats a higher-scored kept passage of the SAME question aspect.
-    Cross-aspect near-duplicates stay: an aspect must keep its own passage or the pipeline would mark it as a gap.
-    Passages without a question_aspect tag share one group.
+    A passage is dropped only when it nearly repeats a higher-scored kept passage of the SAME question aspect
+    and does not carry a distinct SAP release.
     """
-    kept_texts: Dict[Any, List[str]] = {}
+    kept_entries: Dict[Any, List[tuple]] = {}
     dropped: Set[int] = set()
     for index in sorted(range(len(passages)), key=lambda i: _rank_score(passages[i]), reverse=True):
         passage = passages[index]
         text = passage_text(passage)
-        group = kept_texts.setdefault(passage.get("question_aspect"), [])
-        if text and any(packer._is_near_duplicate(text, other) for other in group):
+        rel = passage.get("sap_release")
+        group = kept_entries.setdefault(passage.get("question_aspect"), [])
+        if text and any(
+            packer._is_near_duplicate(text, other_text)
+            and not (rel and other_rel and rel != other_rel)
+            for other_text, other_rel in group
+        ):
             dropped.add(index)
             continue
-        group.append(text)
+        group.append((text, rel))
     return [p for i, p in enumerate(passages) if i not in dropped]
 
 

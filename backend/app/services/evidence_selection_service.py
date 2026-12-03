@@ -358,10 +358,37 @@ class EvidenceSelectionService:
         normalized_internal = [self.normalize_internal_chunk(c) for c in internal_candidates]
         normalized_external = [self.normalize_web_result(w, idx+1) for idx, w in enumerate(external_candidates)]
 
-        internal_eval = self.evaluate_evidence_set(query, normalized_internal[:6], "internal")
+        has_multiple_aspects = len(internal_confidence_data.get("aspects", [])) > 1
+        query_tech_ids = extract_query_sap_identifiers(query)
+        query_id_count = len(query_tech_ids)
+        id_scaled_top_k = min(16, max(settings.RERANK_TOP_K, query_id_count * 2 + 2)) if query_id_count > 1 else 0
+        internal_top_k = (
+            min(16, max(settings.RERANK_TOP_K, len(internal_confidence_data.get("aspects", [])) * 2, id_scaled_top_k, 8))
+            if has_multiple_aspects
+            else max(settings.RERANK_TOP_K, max_internal_passages or settings.RERANK_TOP_K, id_scaled_top_k)
+        )
+
+        # Ensure multi-T-code candidates are ordered with per-ID coverage before slicing internal_top_k
+        if query_id_count > 1 and normalized_internal:
+            ordered_internal: List[Dict[str, Any]] = []
+            seen_idx = set()
+            for tid in query_tech_ids:
+                for idx, p in enumerate(normalized_internal):
+                    if idx in seen_idx:
+                        continue
+                    if contains_exact_word((p.get("chunk_text") or "").lower(), tid):
+                        ordered_internal.append(p)
+                        seen_idx.add(idx)
+                        break
+            for idx, p in enumerate(normalized_internal):
+                if idx not in seen_idx:
+                    ordered_internal.append(p)
+            normalized_internal = ordered_internal
+
+        internal_eval = self.evaluate_evidence_set(query, normalized_internal[:max(6, internal_top_k)], "internal")
         external_eval = self.evaluate_evidence_set(query, normalized_external[:5], "external")
 
-        # Create combined set (merging top 4 internal with top 3 external, deduplicated without dropping distinct chunks)
+        # Create combined set (merging internal up to internal_top_k with top 3 external, deduplicated without dropping distinct chunks)
         combined_passages: List[Dict[str, Any]] = []
         seen_keys = set()
 
@@ -370,7 +397,7 @@ class EvidenceSelectionService:
             techs = tuple(sorted(self._extract_technical_identifiers(norm_text)))
             return (norm_text, techs, p.get("sap_release"))
 
-        for p in normalized_internal[:4]:
+        for p in normalized_internal[:max(4, internal_top_k)]:
             sid = p.get("source_id")
             pkey = _passage_dedup_key(p)
             if sid not in seen_keys and pkey not in seen_keys:
@@ -390,17 +417,6 @@ class EvidenceSelectionService:
 
         internal_conf = internal_confidence_data.get("confidence", 0.0)
         ext_triggered = internal_confidence_data.get("should_trigger_tavily", False)
-
-        # For multi-aspect or complex questions with diverse candidate chunks, scale the
-        # internal chunk budget to preserve coverage across all aspects without context overflow.
-        has_multiple_aspects = len(internal_confidence_data.get("aspects", [])) > 1
-        query_id_count = len(extract_query_sap_identifiers(query))
-        id_scaled_top_k = min(16, max(settings.RERANK_TOP_K, query_id_count * 2 + 2)) if query_id_count > 1 else 0
-        internal_top_k = (
-            min(16, max(settings.RERANK_TOP_K, len(internal_confidence_data.get("aspects", [])) * 2, 8))
-            if has_multiple_aspects
-            else max(settings.RERANK_TOP_K, max_internal_passages or settings.RERANK_TOP_K, id_scaled_top_k)
-        )
 
         # Decision Logic:
         # 1. If internal confidence was >= 70% and external was not needed or not triggered:
