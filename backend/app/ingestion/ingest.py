@@ -248,13 +248,22 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
                     batch = all_chunk_dicts[i : i + embed_bs]
                     texts_to_embed = [c["chunk_text"] for c in batch]
                     if use_cache:
+                        cache_ok = False
+                        hits: Dict[int, List[float]] = {}
+                        misses: List[int] = []
+                        keys: List[str] = []
                         try:
                             t_lu = time.perf_counter()
                             hits, misses, keys = embedding_cache.lookup_batch(texts_to_embed, cache_ctx)
+                            cache_ok = True
                             if tracker:
                                 tracker.add_stage("cache_lookup_s", time.perf_counter() - t_lu)
                                 tracker.cache_hits += len(hits)
                                 tracker.cache_misses += len(misses)
+                        except Exception as err:
+                            logger.warning("Legacy ingest cache fallback (%s)", type(err).__name__)
+
+                        if cache_ok:
                             if misses:
                                 miss_texts = [texts_to_embed[idx] for idx in misses]
                                 t_emb = time.perf_counter() if tracker else 0.0
@@ -262,12 +271,14 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
                                 if tracker:
                                     tracker.add_stage("embedding_s", time.perf_counter() - t_emb)
                                     tracker.embeddings_generated += len(computed)
-                                embedding_cache.store_batch([keys[idx] for idx in misses], computed, cache_ctx.embedding_dim)
+                                try:
+                                    embedding_cache.store_batch([keys[idx] for idx in misses], computed, cache_ctx.embedding_dim)
+                                except Exception as store_err:
+                                    logger.warning("Legacy ingest cache store skipped (%s)", type(store_err).__name__)
                                 for pos, idx in enumerate(misses):
                                     hits[idx] = computed[pos]
                             embs = [hits[idx] for idx in range(len(texts_to_embed))]
-                        except Exception as err:
-                            logger.warning("Legacy ingest cache fallback (%s)", type(err).__name__)
+                        else:
                             t_emb = time.perf_counter() if tracker else 0.0
                             embs = embedding_service.embed_batch(texts_to_embed)
                             if tracker:
@@ -379,7 +390,7 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
                     "chunks": inserted_chunks
                 })
                 doc_status = "ingested"
-        except Exception as doc_err:
+        except (ValueError, OSError) as doc_err:
             doc_status = "failed"
             logger.error("Failed ingesting document_ref=%s (%s): %s", file_ref, type(doc_err).__name__, doc_err)
             try:
@@ -391,6 +402,13 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
                 "status": "failed",
                 "error": str(doc_err),
             })
+        except Exception:
+            doc_status = "failed"
+            try:
+                db.rollback()
+            except Exception:
+                pass
+            raise
         finally:
             if tracker is not None:
                 tracker.finalize(doc_status)

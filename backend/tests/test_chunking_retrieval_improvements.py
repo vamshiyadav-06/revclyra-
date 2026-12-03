@@ -111,6 +111,205 @@ def test_legacy_ingest_enforces_max_pdf_pages_and_nul_sanitization(monkeypatch, 
     assert "\x00" not in ing_executor._sanitize_nul("abc\x00def")
 
 
+def _make_stateful_fake_db(initial_docs=None, initial_chunks=None):
+    import copy
+    Document = legacy_ingest.Document
+    DocumentChunk = legacy_ingest.DocumentChunk
+
+    class _StatefulQuery:
+        def __init__(self, db, model):
+            self.db = db
+            self.model = model
+
+        def filter(self, *_args):
+            return self
+
+        def first(self):
+            if self.model is Document:
+                return self.db.docs[0] if self.db.docs else None
+            if self.model is DocumentChunk:
+                return self.db.chunks[0] if self.db.chunks else None
+            return None
+
+        def count(self):
+            if self.model is DocumentChunk:
+                return len(self.db.chunks)
+            if self.model is Document:
+                return len(self.db.docs)
+            return 0
+
+        def scalar(self):
+            return self.count()
+
+        def all(self):
+            if self.model is DocumentChunk:
+                return list(self.db.chunks)
+            if self.model is Document:
+                return list(self.db.docs)
+            return []
+
+        def delete(self, **_kwargs):
+            self.db.deleted_models.append(self.model)
+            if self.model is DocumentChunk:
+                deleted = len(self.db.chunks)
+                self.db.chunks.clear()
+                return deleted
+            return 0
+
+    class _StatefulFakeDB:
+        def __init__(self, docs, chunks):
+            self.docs = list(docs)
+            self.chunks = list(chunks)
+            self._committed_docs = copy.deepcopy(self.docs)
+            self._committed_chunks = copy.deepcopy(self.chunks)
+            self.rollbacks = 0
+            self.commits = 0
+            self.deleted_models = []
+            self.executed_inserts = []
+            self.added_objects = []
+
+        def query(self, model):
+            return _StatefulQuery(self, model)
+
+        def add(self, obj):
+            self.added_objects.append(obj)
+            if isinstance(obj, DocumentChunk):
+                self.chunks.append(obj)
+            elif isinstance(obj, Document):
+                if getattr(obj, "id", None) is None:
+                    obj.id = f"doc-{len(self.docs) + 1}"
+                self.docs.append(obj)
+
+        def execute(self, stmt, params=None):
+            if getattr(stmt, "is_insert", False) or isinstance(params, list):
+                self.executed_inserts.append((stmt, params))
+                if isinstance(params, list):
+                    for row in params:
+                        self.chunks.append(SimpleNamespace(**row))
+            return SimpleNamespace(
+                fetchall=lambda: [],
+                scalars=lambda: SimpleNamespace(all=lambda: []),
+                scalar=lambda: None,
+                first=lambda: None,
+            )
+
+        def flush(self):
+            pass
+
+        def refresh(self, _obj):
+            pass
+
+        def commit(self):
+            self.commits += 1
+            self._committed_docs = copy.deepcopy(self.docs)
+            self._committed_chunks = copy.deepcopy(self.chunks)
+
+        def rollback(self):
+            self.rollbacks += 1
+            restored_docs = copy.deepcopy(self._committed_docs)
+            for idx, doc in enumerate(self.docs):
+                if idx < len(restored_docs):
+                    doc.__dict__.clear()
+                    doc.__dict__.update(restored_docs[idx].__dict__)
+            self.docs[:] = self.docs[:len(restored_docs)]
+            self.chunks[:] = copy.deepcopy(self._committed_chunks)
+
+    return _StatefulFakeDB(initial_docs or [], initial_chunks or [])
+
+
+def test_run_ingestion_propagates_embedding_error_and_preserves_chunks(monkeypatch, tmp_path):
+    md_path = tmp_path / "doc.md"
+    md_path.write_text("# SAP BRIM\n\nFKKBIX_S executes individual billing in Convergent Invoicing.\n" * 3, encoding="utf-8")
+    monkeypatch.setattr(settings, "DOCUMENTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "INGESTION_EMBED_CACHE_ENABLED", True)
+
+    existing_doc = SimpleNamespace(
+        id="doc-1",
+        filename="doc.md",
+        title="Existing Doc",
+        file_type="md",
+        file_size_bytes=123,
+        file_hash="old_hash",
+        version="1.0",
+        page_count=1,
+        status="completed",
+        vector_indexed=True,
+        allowed_groups=["public"],
+        sap_release="S4HANA_2023",
+        sap_release_checked_at="2026-01-01T00:00:00Z",
+    )
+    chunk_1 = SimpleNamespace(
+        id="chunk-1",
+        document_id="doc-1",
+        chunk_index=0,
+        text="Original chunk 1",
+        chunk_hash="h1",
+        embedding=[0.1, 0.2],
+    )
+    chunk_2 = SimpleNamespace(
+        id="chunk-2",
+        document_id="doc-1",
+        chunk_index=1,
+        text="Original chunk 2",
+        chunk_hash="h2",
+        embedding=[0.3, 0.4],
+    )
+    db = _make_stateful_fake_db(initial_docs=[existing_doc], initial_chunks=[chunk_1, chunk_2])
+
+    assert db.query(legacy_ingest.DocumentChunk).count() == 2
+    initial_doc_meta = dict(existing_doc.__dict__)
+    initial_chunks = [(c.id, c.document_id, c.chunk_index, c.text, c.chunk_hash) for c in db.chunks]
+
+    embed_calls = {"n": 0}
+    def _fail_embed(_texts):
+        embed_calls["n"] += 1
+        raise RuntimeError("embed fail")
+    monkeypatch.setattr(embedding_service, "embed_batch", _fail_embed)
+
+    with pytest.raises(RuntimeError, match="embed fail"):
+        legacy_ingest.run_ingestion(db=db, force=False)
+
+    # 1-3: 2 chunks were present before ingestion, RuntimeError propagated, embedding attempted once
+    assert embed_calls["n"] == 1
+    # 4: Database rollback occurred (and no commit happened)
+    assert db.rollbacks >= 1
+    assert db.commits == 0
+    # 5: Existing chunks remain unchanged
+    assert db.deleted_models == []
+    assert [(c.id, c.document_id, c.chunk_index, c.text, c.chunk_hash) for c in db.chunks] == initial_chunks
+    # 6: No replacement chunks were inserted
+    assert db.executed_inserts == []
+    assert db.added_objects == []
+    # 7: Existing document metadata remains unchanged
+    assert existing_doc.__dict__ == initial_doc_meta
+
+
+def test_run_ingestion_isolates_per_document_extraction_errors(monkeypatch, tmp_path):
+    bad_pdf = tmp_path / "01_bad.pdf"
+    bad_pdf.write_bytes(b"%PDF-1.4\nbad")
+    good_md = tmp_path / "02_good.md"
+    good_md.write_text("# SAP BRIM\n\nFKKBIX_S executes individual billing in Convergent Invoicing.\n" * 3, encoding="utf-8")
+
+    monkeypatch.setattr(settings, "DOCUMENTS_DIR", tmp_path)
+    monkeypatch.setattr(settings, "INGESTION_EMBED_CACHE_ENABLED", False)
+    monkeypatch.setattr(settings, "INGESTION_PHASE4_BULK_INSERT_ENABLED", False)
+    monkeypatch.setattr(settings, "MAX_PDF_PAGES", 5)
+    monkeypatch.setattr(document_extractor, "pdf_page_count", lambda _p: 99)
+    monkeypatch.setattr(embedding_service, "embed_batch", lambda texts: [[0.1, 0.2] for _ in texts])
+
+    db = _make_stateful_fake_db()
+    results = legacy_ingest.run_ingestion(db=db, force=True)
+
+    by_name = {r["filename"]: r for r in results}
+    assert by_name["01_bad.pdf"]["status"] == "failed"
+    assert "5-page limit" in by_name["01_bad.pdf"]["error"]
+    assert by_name["02_good.md"]["status"] == "ingested"
+    assert by_name["02_good.md"]["chunks"] >= 1
+    assert db.rollbacks >= 1
+    assert db.commits >= 1
+    assert len(db.chunks) >= 1
+
+
 # 7. Legacy incremental ingestion version="1.0"
 def test_incremental_legacy_version_1_0_config_change(monkeypatch, tmp_path):
     f = tmp_path / "doc.pdf"
