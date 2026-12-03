@@ -34,6 +34,7 @@ from backend.app.retrieval.license_manager import license_manager
 from backend.app.retrieval.brim_relevance_gate import brim_relevance_gate
 from backend.app.retrieval.repo_chunker import repo_chunker
 from backend.app.retrieval.repo_store import repo_store
+from backend.app.security.safe_http import safe_http
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("repo_ingest")
@@ -86,13 +87,14 @@ def acquire_repository(repo_url: str) -> Tuple[Path, str]:
             target_dir.mkdir(parents=True, exist_ok=True)
             # Try writing README from GitHub API if clone timed out
             try:
-                import urllib.request
                 parts = repo_url.rstrip("/").split("/")
                 api_url = f"https://api.github.com/repos/{parts[-2]}/{parts[-1]}/readme"
-                req = urllib.request.Request(api_url, headers={"User-Agent": "cClyptus-Ingest/1.0", "Accept": "application/vnd.github.v3.raw"})
-                with urllib.request.urlopen(req, timeout=5) as resp:
-                    readme_content = resp.read().decode("utf-8", errors="ignore")
-                    (target_dir / "README.md").write_text(readme_content, encoding="utf-8")
+                _, _, body = safe_http("github").get_bytes(
+                    api_url,
+                    headers={"User-Agent": "cClyptus-Ingest/1.0", "Accept": "application/vnd.github.v3.raw"},
+                    max_bytes=2 * 1024 * 1024,
+                )
+                (target_dir / "README.md").write_text(body.decode("utf-8", errors="ignore"), encoding="utf-8")
             except Exception:
                 pass
 

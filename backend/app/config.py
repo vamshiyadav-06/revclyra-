@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
     REFRESH_TOKEN_REUSE_GRACE_SECONDS: int = int(os.getenv("REFRESH_TOKEN_REUSE_GRACE_SECONDS", "30"))
     REFRESH_COOKIE_NAME: str = os.getenv("REFRESH_COOKIE_NAME", "sap_brim_refresh")
+    APP_DOMAIN: str = os.getenv("APP_DOMAIN", "")
     ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
 
@@ -82,6 +83,10 @@ class Settings(BaseSettings):
     LOGIN_UNLOCK_KEY_TTL_MINUTES: int = int(os.getenv("LOGIN_UNLOCK_KEY_TTL_MINUTES", "15"))
     ANSWER_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("ANSWER_RATE_LIMIT_PER_MINUTE", "12"))
     EXTRACT_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("EXTRACT_RATE_LIMIT_PER_MINUTE", "10"))
+    UPLOAD_RATE_LIMIT_PER_MINUTE: int = int(os.getenv("UPLOAD_RATE_LIMIT_PER_MINUTE", "10"))
+    MAX_CONCURRENT_UPLOADS: int = int(os.getenv("MAX_CONCURRENT_UPLOADS", "2"))
+    UPLOAD_QUEUE_MAX: int = int(os.getenv("UPLOAD_QUEUE_MAX", "2"))
+    UPLOAD_QUEUE_WAIT_SECONDS: float = float(os.getenv("UPLOAD_QUEUE_WAIT_SECONDS", "15"))
     MAX_UPLOAD_BYTES: int = int(os.getenv("MAX_UPLOAD_BYTES", str(50 * 1024 * 1024)))
     MAX_TOTAL_UPLOAD_BYTES: int = int(os.getenv("MAX_TOTAL_UPLOAD_BYTES", str(100 * 1024 * 1024)))
     ALLOW_EXTENDED_UPLOAD_TYPES: bool = os.getenv("ALLOW_EXTENDED_UPLOAD_TYPES", "False").lower() in ("true", "1")
@@ -150,6 +155,12 @@ class Settings(BaseSettings):
     INGESTION_DB_BULK_BATCH_SIZE: int = int(os.getenv("INGESTION_DB_BULK_BATCH_SIZE", "500"))
     MAX_REQUEST_BODY_BYTES: int = int(os.getenv("MAX_REQUEST_BODY_BYTES", str(12 * 1024 * 1024)))
     ATTACHMENT_RETENTION_DAYS: int = int(os.getenv("ATTACHMENT_RETENTION_DAYS", "365"))
+    # Optional ClamAV integration. When enabled, scanner failure is fail-closed and uploads are quarantined.
+    MALWARE_SCAN_ENABLED: bool = os.getenv("MALWARE_SCAN_ENABLED", "False").lower() in ("true", "1")
+    CLAMAV_HOST: str = os.getenv("CLAMAV_HOST", "127.0.0.1")
+    CLAMAV_PORT: int = int(os.getenv("CLAMAV_PORT", "3310"))
+    CLAMAV_TIMEOUT_SECONDS: float = float(os.getenv("CLAMAV_TIMEOUT_SECONDS", "10"))
+    MALWARE_QUARANTINE_DIR: Path = Path(os.getenv("MALWARE_QUARANTINE_DIR", "") or (ROOT_DIR / "quarantine"))
 
     # Organisation Portal (docs/ORGANISATION_PORTAL.md). Activation codes are single-use and expire after
     # this many hours. Public organisation endpoints have their own per-IP budgets on top of the auth limit.
@@ -209,6 +220,15 @@ class Settings(BaseSettings):
     MAX_ATTACHMENT_PROMPT_CHARS: int = int(os.getenv("MAX_ATTACHMENT_PROMPT_CHARS", "24000"))
     MAX_PROMPT_CHARS: int = int(os.getenv("MAX_PROMPT_CHARS", "60000"))
     ALLOWED_LINK_HOSTS: str = os.getenv("ALLOWED_LINK_HOSTS", "help.sap.com,learning.sap.com,community.sap.com,support.sap.com")
+    # Central outbound SSRF policy. Applications must not expand this from request data.
+    SSRF_ALLOWED_DOMAINS: str = os.getenv(
+        "SSRF_ALLOWED_DOMAINS",
+        "help.sap.com,learning.sap.com,community.sap.com,developers.sap.com,support.sap.com,github.com,api.github.com,raw.githubusercontent.com,api.groq.com,openrouter.ai,api.tavily.com",
+    )
+    SSRF_MAX_RESPONSE_BYTES: int = int(os.getenv("SSRF_MAX_RESPONSE_BYTES", str(10 * 1024 * 1024)))
+    SSRF_TIMEOUT_SECONDS: float = float(os.getenv("SSRF_TIMEOUT_SECONDS", "15"))
+    SSRF_REQUIRE_PROXY: bool = os.getenv("SSRF_REQUIRE_PROXY", "False").lower() in ("true", "1")
+    OUTBOUND_HTTP_PROXY_URL: str = os.getenv("OUTBOUND_HTTP_PROXY_URL", "")
 
     # Vision models that read chat image attachments (comma-separated, tried in order).
     # OCR-only reading is used when vision is disabled or every model fails.
@@ -435,10 +455,11 @@ def _is_template_placeholder(value: str) -> bool:
 def production_origin_errors(s: Settings = settings) -> list:
     """Production serves browsers from explicit public HTTPS origins only."""
     origins = [origin.strip() for origin in s.ALLOWED_ORIGINS.split(",") if origin.strip()]
+    expected = f"https://{s.APP_DOMAIN.strip()}" if s.APP_DOMAIN.strip() else ""
     if not origins or "*" in s.ALLOWED_ORIGINS or any(
         "localhost" in origin or "127.0.0.1" in origin for origin in origins
-    ):
-        return ["Production requires explicit public ALLOWED_ORIGINS without wildcards or localhost entries."]
+    ) or origins != [expected]:
+        return ["Production requires ALLOWED_ORIGINS to be exactly https://<APP_DOMAIN> with no wildcard or localhost."]
     return []
 
 
@@ -460,7 +481,11 @@ def security_settings_errors(s: Settings = settings) -> list:
     ):
         errors.append(f"SUPER_ADMIN_PASSWORD must be a private password of at least {MIN_ADMIN_PASSWORD_LENGTH} characters.")
     if s.ENVIRONMENT.lower() == "production":
+        if s.DEBUG:
+            errors.append("DEBUG must be False in production.")
         errors.extend(production_origin_errors(s))
+        if not s.SSRF_REQUIRE_PROXY:
+            errors.append("SSRF_REQUIRE_PROXY must be True in production; configure the approved outbound egress proxy.")
         if _is_template_placeholder(urlparse(s.DATABASE_URL).password or ""):
             errors.append("DATABASE_URL still uses the template database password; set a private one (production).")
         if _is_template_placeholder(s.SUPER_ADMIN_PASSWORD):

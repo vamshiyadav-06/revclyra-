@@ -1,6 +1,9 @@
 """Tavily search provider adapter."""
 
 import logging
+import math
+import time
+from urllib.parse import urlsplit
 from typing import List, Optional, Dict, Any
 
 from backend.app.config import settings
@@ -17,9 +20,14 @@ logger = logging.getLogger(__name__)
 class TavilySearchProvider:
     """Adapter wrapping TavilyClient into SearchProviderInterface."""
 
+    _FAILURE_THRESHOLD = 3
+    _OPEN_SECONDS = 60.0
+
     def __init__(self, api_key: Optional[str] = None):
         self.api_key = api_key if api_key is not None else settings.WEB_SEARCH_API_KEY
         self._client = None
+        self._consecutive_failures = 0
+        self._open_until = 0.0
         # An explicit sentinel makes offline test/staging environments fail closed even when .env
         # values would otherwise be inherited. Empty env values can be ignored by BaseSettings.
         if self.api_key and self.api_key.strip().lower() not in {"disabled", "none", "off"}:
@@ -32,7 +40,22 @@ class TavilySearchProvider:
 
     @property
     def is_available(self) -> bool:
-        return self._client is not None
+        return self._client is not None and time.monotonic() >= self._open_until
+
+    def _check_circuit(self) -> None:
+        if self._client is None:
+            raise SearchProviderUnavailableError("Tavily API key is not configured or client unavailable")
+        if time.monotonic() < self._open_until:
+            raise SearchProviderUnavailableError("Tavily provider is temporarily unavailable")
+
+    def _record_success(self) -> None:
+        self._consecutive_failures = 0
+
+    def _record_failure(self) -> None:
+        self._consecutive_failures += 1
+        if self._consecutive_failures >= self._FAILURE_THRESHOLD:
+            self._open_until = time.monotonic() + self._OPEN_SECONDS
+            logger.warning("[Tavily] Circuit opened after repeated provider failures")
 
     def search(
         self,
@@ -47,10 +70,10 @@ class TavilySearchProvider:
         include_raw_content: bool = True,
         include_images: bool = False,
     ) -> List[SearchHit]:
-        if not self._client:
-            raise SearchProviderUnavailableError("Tavily API key is not configured or client unavailable")
+        self._check_circuit()
 
         try:
+            max_results = max(1, min(int(max_results), 20))
             kwargs: Dict[str, Any] = {
                 "query": query,
                 "search_depth": search_depth,
@@ -67,25 +90,43 @@ class TavilySearchProvider:
             # An explicit, short timeout: the SDK default is 60 s, which would hold a user request that long.
             kwargs["timeout"] = int(settings.WEB_SEARCH_TIMEOUT_SECONDS)
             response = self._client.search(**kwargs)
-            results = response.get("results", []) if isinstance(response, dict) else []
+            if not isinstance(response, dict):
+                raise ValueError("invalid response shape")
+            results = response.get("results", [])
+            if not isinstance(results, list):
+                raise ValueError("invalid results shape")
 
             hits: List[SearchHit] = []
             for item in results:
-                url = item.get("url", "").strip()
-                if not url:
+                if not isinstance(item, dict):
                     continue
+                url = item.get("url", "")
+                if not isinstance(url, str) or not url.strip():
+                    continue
+                url = url.strip()
+                parsed = urlsplit(url)
+                if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+                    continue
+                try:
+                    score = float(item.get("score") or 0.0)
+                except (TypeError, ValueError):
+                    score = 0.0
+                if not math.isfinite(score):
+                    score = 0.0
                 hits.append(SearchHit(
                     title=item.get("title") or "Tavily Result",
                     url=url,
                     snippet=item.get("content") or "",
                     raw_content=item.get("raw_content"),
-                    score=float(item.get("score") or 1.0),
+                    score=score,
                     published_date=item.get("published_date"),
                     engine="tavily",
                 ))
+            self._record_success()
             return hits
         except Exception as exc:
-            raise SearchProviderError(f"Tavily search failed: {exc}")
+            self._record_failure()
+            raise SearchProviderError("Tavily search failed") from exc
 
     def search_images(
         self,
@@ -94,10 +135,13 @@ class TavilySearchProvider:
         max_images: int = 4,
         include_domains: Optional[List[str]] = None,
     ) -> List[ImageHit]:
-        if not self._client:
+        try:
+            self._check_circuit()
+        except SearchProviderUnavailableError:
             return []
 
         try:
+            max_images = max(1, min(int(max_images), 8))
             search_kwargs = dict(
                 query=query,
                 search_depth="basic",
@@ -111,6 +155,8 @@ class TavilySearchProvider:
                 search_kwargs["include_domains"] = include_domains
             search_kwargs["timeout"] = int(settings.WEB_SEARCH_TIMEOUT_SECONDS)
             response = self._client.search(**search_kwargs)
+            if not isinstance(response, dict):
+                raise ValueError("invalid response shape")
             candidates = [(image, {}) for image in response.get("images") or response.get("image_results") or []]
             for result in response.get("results") or []:
                 if isinstance(result, dict):
@@ -134,7 +180,9 @@ class TavilySearchProvider:
                 ))
                 if len(hits) >= max_images:
                     break
+            self._record_success()
             return hits
         except Exception as exc:
-            logger.warning("[Tavily] Image search failed: %s", exc)
+            self._record_failure()
+            logger.warning("[Tavily] Image search failed: %s", type(exc).__name__)
             return []

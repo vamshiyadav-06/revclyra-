@@ -7,18 +7,39 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 BACKUP_DIR="${BACKUP_DIR:-/opt/clyptus/backups}"
-dump="${1:-$(ls -1t "$BACKUP_DIR"/sap_brim_ai-*.dump 2>/dev/null | head -n 1)}"
-[[ -n "$dump" && -s "$dump" ]] || { echo "No backup found (looked in $BACKUP_DIR)." >&2; exit 1; }
+KEY_FILE="${BACKUP_ENCRYPTION_KEY_FILE:-}"
+[[ -n "$KEY_FILE" && -r "$KEY_FILE" ]] || { echo "Restore failed: BACKUP_ENCRYPTION_KEY_FILE must point to a readable key outside BACKUP_DIR." >&2; exit 1; }
+dump="${1:-$(ls -1t "$BACKUP_DIR"/sap_brim_ai-*.dump.enc 2>/dev/null | head -n 1)}"
+[[ -n "$dump" && -s "$dump" ]] || { echo "No encrypted backup found (looked in $BACKUP_DIR)." >&2; exit 1; }
 COMPOSE=(docker compose -f docker-compose.prod.yml)
 scratch="restore_check_$(date +%s)"   # the drop below only ever targets a name with this prefix
+tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/clyptus-restore.XXXXXX")"
+plain_dump="$tmpdir/sap_brim_ai.dump"
+stamp="${dump##*sap_brim_ai-}"
+stamp="${stamp%.dump.enc}"
+docs="$BACKUP_DIR/documents-$stamp.tgz.enc"
+generated="$BACKUP_DIR/generated-files-$stamp.tgz.enc"
+plain_docs="$tmpdir/documents.tgz"
+plain_generated="$tmpdir/generated-files.tgz"
 
 pg() { "${COMPOSE[@]}" exec -T postgres sh -c "$1"; }
-cleanup() { pg "dropdb -U \"\$POSTGRES_USER\" --if-exists $scratch" > /dev/null 2>&1 || true; }
+cleanup() { pg "dropdb -U \"\$POSTGRES_USER\" --if-exists $scratch" > /dev/null 2>&1 || true; rm -rf "$tmpdir"; }
 trap cleanup EXIT
 
+openssl enc -d -aes-256-cbc -pbkdf2 -in "$dump" -out "$plain_dump" -pass "file:$KEY_FILE" \
+  || { echo "Restore failed: backup decryption failed." >&2; exit 1; }
+for pair in "$docs:$plain_docs" "$generated:$plain_generated"; do
+  encrypted="${pair%%:*}"
+  plain="${pair#*:}"
+  [[ -s "$encrypted" ]] || { echo "Restore failed: matching archive is missing ($(basename "$encrypted"))." >&2; exit 1; }
+  openssl enc -d -aes-256-cbc -pbkdf2 -in "$encrypted" -out "$plain" -pass "file:$KEY_FILE" \
+    || { echo "Restore failed: archive decryption failed ($(basename "$encrypted"))." >&2; exit 1; }
+  tar -tzf "$plain" > /dev/null || { echo "Restore failed: archive integrity check failed ($(basename "$encrypted"))." >&2; exit 1; }
+done
+
 pg "createdb -U \"\$POSTGRES_USER\" -O sap_brim_ai $scratch"
-"${COMPOSE[@]}" exec -T postgres sh -c "pg_restore -U \"\$POSTGRES_USER\" -d $scratch --no-owner --role=sap_brim_ai --no-comments --exit-on-error" < "$dump"
+"${COMPOSE[@]}" exec -T postgres sh -c "pg_restore -U \"\$POSTGRES_USER\" -d $scratch --no-owner --role=sap_brim_ai --no-comments --exit-on-error" < "$plain_dump"
 
 tables=$(pg "psql -U \"\$POSTGRES_USER\" -d $scratch -Atc \"select count(*) from information_schema.tables where table_schema='public'\"")
 users=$(pg "psql -U \"\$POSTGRES_USER\" -d $scratch -Atc \"select count(*) from users\"" 2>/dev/null || echo "n/a")
-echo "Restore rehearsal OK: $(basename "$dump") -> $tables tables, $users users in scratch database $scratch (now dropped)."
+echo "Restore rehearsal OK: $(basename "$dump") -> $tables tables, $users users, documents and generated files verified in scratch database $scratch (now dropped)."

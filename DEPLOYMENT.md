@@ -1,5 +1,7 @@
 # Deployment Guide
 
+Incident response and disaster recovery runbook: [docs/INCIDENT_RESPONSE_AND_RECOVERY.md](docs/INCIDENT_RESPONSE_AND_RECOVERY.md).
+
 How to run Clyptus.AI (SAP BRIM Knowledge Assistant) on a Linux server with Docker, with HTTPS on your own domain.
 
 - Local development (database in Docker, backend and frontend on your machine): **[SETUP.md](SETUP.md)**.
@@ -295,6 +297,16 @@ BACKUP_UPLOAD_CMD='rclone copy "$1" remote:clyptus-backups'   scripts/production
 Also back up `.env` (it holds the only copy of your secrets) and `knowledge_base/documents/` (admin uploads). The backups contain user data and chat history: store them encrypted and with restricted access.
 
 **Restore** a backup: follow [Option A](#option-a-recommended-restore-a-backup-of-an-existing-installation) on a fresh database. To restore over a running installation, restore into a new database next to it first and check it, as described in [docker.md §8](docker.md#8-backup-and-restore). Never delete the `pgdata` volume (`docker compose down -v`) without a verified backup.
+
+### Data privacy and deletion
+
+- Chats, messages, memories and account-owned attachments are private to the authenticated account and are removed by account deletion through their database cascades. Attachment cleanup is available through `ATTACHMENT_RETENTION_DAYS` (default 365 days); run the purge in dry-run mode first and use `--apply` only after the retention policy is approved.
+- Uploaded knowledge-base documents remain available until an authorized document deletion. That operation removes the document, staged ingestion rows, chunks and embeddings, invalidates the retrieval cache and removes the stored source file. Ingestion tasks reference the document with cascading foreign keys, so a deleted document cannot be promoted by a retry.
+- Generated exports are private to their owner, default to a 14-day TTL (`GENERATED_FILE_TTL_DAYS`), and are now removed during account deletion. The generated-file directory must be protected like the database volume.
+- Application logs and audit records must not contain document contents, credentials or tokens. Set log retention according to the organisation's approved legal/security policy; no automatic deletion period is assumed for audit evidence.
+- External LLM calls use the configured provider allowlist and bounded/redacted prompts. The data owner must approve provider retention and training terms before enabling a cloud provider or external vision processing (`VISION_EXTERNAL_ENABLED`).
+
+Encrypted backups are a separate retention boundary: deleting a live record does not erase copies already present in retained backups. Keep the documented backup retention (14 days by default), restrict restore access, and after a privacy deletion restore only into an isolated environment unless the data owner approves a live recovery. Reapply the deletion decision after a restore when legally required.
 
 ### Rotate secrets
 

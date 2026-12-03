@@ -17,9 +17,7 @@ Complies with non-negotiable architectural requirements:
 import json
 import hashlib
 import logging
-import urllib.parse
-import urllib.request
-import urllib.error
+from urllib.parse import urlsplit
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, Any, List, Set, Tuple, Optional
@@ -31,6 +29,7 @@ from backend.app.retrieval.source_registry import (
     RegisteredSourceEntry
 )
 from backend.app.models.web_doc_chunk import WebDocChunk
+from backend.app.security.safe_http import SafeHttpError, safe_http
 
 logger = logging.getLogger("sap_web_doc_ingest")
 
@@ -154,29 +153,20 @@ class SAPWebDocIngestService:
         Fetches web documentation page respecting access controls and HTTP policies.
         Returns: (html_text, status_code, error_message)
         """
-        # Only http(s): urlopen would also read file: and custom schemes (Bandit B310).
-        if urllib.parse.urlparse(url).scheme.lower() not in ("http", "https"):
-            return None, None, "Only http and https URLs can be fetched."
-        req = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "cClyptus-SAP-BRIM-Docs-Fetcher/1.0 (+https://clyptusap.ai)",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-            }
-        )
+        if urlsplit(url).scheme.lower() != "https":
+            return None, None, "Only HTTPS destinations are allowed."
         try:
-            with urllib.request.urlopen(req, timeout=12) as response:
-                status = response.getcode()
-                raw = response.read()
-                encoding = response.headers.get_content_charset() or "utf-8"
-                return raw.decode(encoding, errors="replace"), status, None
-        except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                logger.warning(f"Access restricted (HTTP {e.code}) for {url}. Respecting access boundaries without bypass.")
-            else:
-                logger.warning(f"HTTP {e.code} fetching {url}: {e.reason}")
-            return None, e.code, str(e)
-        except Exception as e:
+            _, headers, raw = safe_http("sap").get_bytes(
+                url,
+                headers={
+                    "User-Agent": "cClyptus-SAP-BRIM-Docs-Fetcher/1.0 (+https://clyptusap.ai)",
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                },
+                allowed_content_types={"text/html", "application/xhtml+xml", "application/xml", "text/xml", ""},
+            )
+            encoding = headers.get_content_charset() or "utf-8"
+            return raw.decode(encoding, errors="replace"), 200, None
+        except SafeHttpError as e:
             logger.warning(f"Network error fetching {url}: {e}")
             return None, None, str(e)
 

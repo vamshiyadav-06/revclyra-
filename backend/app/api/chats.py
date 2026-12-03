@@ -14,6 +14,7 @@ from backend.app.api.projects import own_project
 from backend.app.schemas.chat import ChatCreate, ChatUpdate, ChatResponse, ChatListItem
 from backend.app.schemas.message import DocumentExtractResponse, UrlExtractRequest
 from backend.app.services.document_extractor import extract_document
+from backend.app.security.uploads import scan_upload
 from backend.app.services.url_reader import UrlReadError, read_url
 from backend.app.services.image_vision_service import analyze_chat_image, is_chat_image
 from backend.app.security.auth import get_current_user
@@ -161,6 +162,7 @@ async def extract_chat_document(
     await file.close()
 
     try:
+        scan_upload(content, file.filename)
         extractor = analyze_chat_image if is_chat_image(file.filename) else extract_document
         extracted = await run_in_threadpool(extractor, file.filename, content)
         if not extracted.get("text", "").strip():

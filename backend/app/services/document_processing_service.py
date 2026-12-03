@@ -17,6 +17,7 @@ from sqlalchemy import or_, desc, func
 
 from backend.app.config import settings
 from backend.app.security.log_safety import privacy_fingerprint
+from backend.app.security.uploads import scan_upload
 from backend.app.database import SessionLocal
 from backend.app.models.document import Document
 from backend.app.models.chunk import DocumentChunk
@@ -486,6 +487,7 @@ class DocumentProcessingService:
         prefix = source.read(2048)
         source.seek(0)
         validate_upload_signature(filename, prefix)
+        scan_upload(source, filename)
 
         hasher = hashlib.sha256()
         file_size = 0
@@ -743,7 +745,19 @@ class DocumentProcessingService:
         except ValueError:
             file_path = None
 
-        # 1. Database transaction: delete chunks and document (queue tasks and staged chunks cascade)
+        # 1. Remove the source first. If this fails, keep the database rows so the caller can retry
+        # instead of reporting a successful privacy deletion with a confidential file still on disk.
+        file_deleted_from_disk = True
+        if file_path is not None and file_path.exists():
+            try:
+                file_path.unlink()
+            except OSError as exc:
+                db.rollback()
+                logger.error("Could not remove document_ref=%s (%s)", privacy_fingerprint(filename), type(exc).__name__)
+                raise RuntimeError("DOCUMENT_FILE_DELETE_FAILED") from exc
+            file_deleted_from_disk = True
+
+        # 2. Database transaction: delete chunks and document (queue tasks and staged chunks cascade)
         chunk_count = db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).count()
         db.query(DocumentChunk).filter(DocumentChunk.document_id == doc.id).delete()
         db.delete(doc)
@@ -754,16 +768,7 @@ class DocumentProcessingService:
         if remaining_chunks > 0:
             logger.error(f"Transaction warning: {remaining_chunks} chunks remained for deleted doc ID '{document_id}'")
 
-        # 3. Remove physical file from disk
-        file_deleted_from_disk = False
-        try:
-            if file_path is not None and file_path.exists() and file_path.is_file():
-                file_path.unlink()
-                file_deleted_from_disk = True
-        except Exception as e:
-            logger.warning("Could not remove physical document_ref=%s (%s)", privacy_fingerprint(filename), type(e).__name__)
-
-        # 4. Invalidate retrieval cache immediately so RAG chatbot never retrieves this document
+        # 3. Invalidate retrieval cache immediately so RAG chatbot never retrieves this document
         try:
             retrieval_service.invalidate_cache()
             logger.info("Retrieval cache invalidated following document deletion (document_ref=%s)", privacy_fingerprint(filename))

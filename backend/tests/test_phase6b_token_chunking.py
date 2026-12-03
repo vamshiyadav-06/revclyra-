@@ -88,4 +88,3 @@ def test_incremental_signature_changes_only_when_token_aware_enabled(monkeypatch
     assert ta_sig != base_sig
     monkeypatch.setattr(settings, "INGESTION_TOKEN_AWARE_CHUNKING_ENABLED", False)
     assert current_processing_signature() == base_sig
-

@@ -183,9 +183,11 @@ Inside the application, use the existing session instead: `from backend.app.data
 
 ## 8. Backup and restore
 
-Only run backups when Docker and PostgreSQL are healthy. Store backups **outside** the repository: they contain application data. A dump is a logical backup; it does not copy the Docker volume itself.
+Only run backups when Docker and PostgreSQL are healthy. Store encrypted backups **outside** the repository: they contain application data. A dump is a logical backup; it does not copy the Docker volume itself. Production backup jobs require `BACKUP_ENCRYPTION_KEY_FILE` to reference a separate, mode-0600 key file; they fail closed when it is missing.
 
 In Git Bash on Windows, run `export MSYS_NO_PATHCONV=1` first; otherwise it rewrites `/tmp/...` into a Windows path.
+
+For production, use `scripts/production/backup.sh` with `BACKUP_ENCRYPTION_KEY_FILE`; the ad hoc commands below are local troubleshooting examples only and must not be copied to unencrypted off-host storage.
 
 **Back up the application database** (PowerShell, custom format):
 

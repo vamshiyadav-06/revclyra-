@@ -798,6 +798,23 @@ def purge_expired(force: bool = False) -> int:
     return removed
 
 
+def delete_owner_files(owner_id: str) -> int:
+    """Delete generated files belonging to an account before that account is removed."""
+    removed = 0
+    folder = _directory()
+    for meta_path in folder.glob("*.json"):
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta.get("owner") != str(owner_id):
+                continue
+            meta_path.with_suffix(".bin").unlink(missing_ok=True)
+            meta_path.unlink(missing_ok=True)
+            removed += 1
+        except (OSError, ValueError) as exc:
+            logger.warning("Deleting generated files for an account failed (%s)", type(exc).__name__)
+    return removed
+
+
 def store_file(owner_id: Optional[str], data: bytes, filename: str, fmt: str) -> GeneratedFile:
     if len(data) > MAX_GENERATED_BYTES:
         raise DocumentGenerationError("The generated file is too large.")

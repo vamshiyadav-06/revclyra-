@@ -12,6 +12,7 @@ import { GeneratedFileLink, generatedFileId } from './GeneratedFileLink';
 export function AnswerMarkdown({ content }: { content: string }) {
   return (
     <ReactMarkdown
+      skipHtml
       remarkPlugins={[remarkGfm, remarkHtmlBreaks]}
       components={{
         img: () => null,
