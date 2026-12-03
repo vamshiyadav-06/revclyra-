@@ -2,10 +2,14 @@
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from backend.app.config import settings
 from backend.app.services.llm_service import LLMService
 from backend.app.services.rag_service import rag_service
 from backend.app.services.search.unified_service import UnifiedSearchService
+from backend.app.services.search.base import SearchProviderError, SearchProviderUnavailableError
+from backend.app.services.search.tavily_provider import TavilySearchProvider
 from backend.tests.offline_rag import RAG_QUESTION, offline_rag
 
 
@@ -151,3 +155,35 @@ def test_image_search_uses_tavily_and_preserves_sap_domain_filter():
     service.tavily.search_images.assert_called_once_with(
         query="SAP BRIM architecture", max_images=4, include_domains=["help.sap.com"]
     )
+
+
+def test_tavily_discards_malformed_results_and_unsafe_urls():
+    provider = TavilySearchProvider(api_key="test")
+    provider._client = MagicMock()
+    provider._client.search.return_value = {
+        "results": [
+            None,
+            {"url": "javascript:alert(1)"},
+            {"url": "https://help.sap.com/docs/brim", "score": "not-a-number"},
+        ]
+    }
+
+    hits = provider.search("SAP BRIM")
+
+    assert len(hits) == 1
+    assert hits[0].url == "https://help.sap.com/docs/brim"
+    assert hits[0].score == 0.0
+
+
+def test_tavily_circuit_breaker_stops_repeated_provider_failures():
+    provider = TavilySearchProvider(api_key="test")
+    provider._client = MagicMock()
+    provider._client.search.side_effect = TimeoutError("provider timeout")
+
+    for _ in range(provider._FAILURE_THRESHOLD):
+        with pytest.raises(SearchProviderError):
+            provider.search("SAP BRIM")
+
+    with pytest.raises(SearchProviderUnavailableError):
+        provider.search("SAP BRIM")
+    assert provider._client.search.call_count == provider._FAILURE_THRESHOLD

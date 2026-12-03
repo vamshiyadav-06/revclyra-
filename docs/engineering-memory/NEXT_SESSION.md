@@ -1,6 +1,18 @@
 # Next session handover
 
+<<<<<<< HEAD
 ## Backend CI citation privacy fix (2026-12-02)
+=======
+## Third-party integration audit (2026-12-03)
+
+Audited provider clients, Tavily/SAP web retrieval, GitHub ingestion, outbound SSRF-safe HTTP and webhook surface. LLM clients already disable SDK retries and use provider/model cooldowns; prompts are redacted and provider allowlists are enforced. SAP/GitHub fetches use the centralized HTTPS-safe client, GitHub ingestion is feature-disabled by default and commit-pinned, and no webhook endpoint is implemented. Added a minimal Tavily circuit breaker after three failures, bounded result counts, generic failure errors, and defensive response/URL/score normalization with focused tests. Ruff, compilation and diff checks pass; full pytest remains dependent on the unavailable PostgreSQL test service.
+
+## Data privacy audit (2026-12-02)
+
+Confirmed existing account/chat/attachment cascades, document chunk and staged-ingestion foreign-key cascades, retrieval-cache invalidation, generated-file owner checks, encrypted backup retention and redacted LLM egress. Fixed two confirmed deletion gaps: owner-generated files are removed before account deletion, and document deletion now fails closed before the database commit if its source file cannot be removed. Added focused regressions and data-retention/backup-boundary guidance to `DEPLOYMENT.md`. Targeted pytest and full database-backed regression remain unverified until the configured PostgreSQL test service is available; no production data or volumes were touched.
+
+## HTTPS/TLS audit (2026-12-02)
+>>>>>>> 0b0e46f (security: update production hardening)
 
 * Continued on `rfp-changes` at `e1c1938`. The merge check failed because the RFP change put stored `sap_release` in the shared knowledge-base citation formatter. The failing CI regression is `test_stored_release_never_reaches_a_public_citation`.
 * Public citation construction omits the release field. The synchronous RAG pipeline supplies a release map keyed by evidence ID only when the RFP service opts in. The claim verifier and owner-and-administrator evidence register consume that map. The report still reads release metadata from legacy persisted RFP sections on retry.
@@ -1273,3 +1285,9 @@ Audited `.github/workflows/ci.yml`, `scripts/production/deploy.sh`, and deployme
 # Backend CI failure fixes (2026-12-02)
 
 Fixed the remaining targeted CI causes without changing production SSRF behavior: preflight test settings now include `APP_DOMAIN=staging.example.com`, matching `ALLOWED_ORIGINS`, and an explicit staging proxy requirement/configuration; the SSRF implementation already resolved all DNS answers and rejected private answers before domain allowlisting; the stale redirect test now patches the centralized `safe_http` client and uses HTTPS/public-to-private redirect data. Removed the now-unused direct `httpx` import from `url_reader.py`. Ruff, Python compilation and `git diff --check` passed. PostgreSQL-backed pytest collection stalled because the local test database was unavailable; the full 2,194-test CI result remains unverified. Existing CSRF working-tree changes were preserved.
+# Browser security-header audit (2026-12-02)
+
+Audited `frontend/Caddyfile`, `frontend/vite.config.ts`, FastAPI browser-header middleware, cache-control paths and existing header regressions. No code changes were necessary: Caddy supplies frontend CSP/frame protection, nosniff, Referrer-Policy, Permissions-Policy, public-host HSTS and asset/page cache policies; FastAPI supplies the same browser headers for API/health responses, production HSTS, data-only CSP and `no-store`/`no-cache` controls. The build CSP retains same-origin scripts/connectivity plus required fonts/styles and `form-action 'self'`; the Caddy header and build meta policy are complementary. Frontend lint completed with existing warnings, API tests passed (22/22), production build passed and `git diff --check` passed. No production service or data was changed.
+# Incident response and DR runbook (2026-12-02)
+
+Added `docs/INCIDENT_RESPONSE_AND_RECOVERY.md` and linked it from `DEPLOYMENT.md`. The runbook consolidates severity/roles, containment and evidence handling, credential rotation, encrypted database/document/generated-file backups, Redis/application recovery, rollback, post-incident closure, and proposed RPO 24 hours / RTO 4 hours targets pending owner approval. It explicitly does not claim production cron, off-server backup, isolated full restore, or end-to-end rollback rehearsal; no production data or recovery command was executed.

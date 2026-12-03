@@ -41,6 +41,7 @@ from backend.app.security.auth import (
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.security.ratelimit import client_ip, rate_limiter
 from backend.app.services import audit_log, languages, token_wallet
+from backend.app.services.document_generator import delete_owner_files
 from backend.app.services.security_controls import registration_enabled
 from backend.app.services.evidence_markers import strip_markers
 
@@ -530,6 +531,7 @@ def delete_my_account(
     account_id = current_user.id
     email = current_user.email
     actor_type = "admin" if current_user.is_admin else "user"
+    delete_owner_files(account_id)
     db.delete(current_user)
     db.commit()
     rate_limiter.clear_login_failures(email)
