@@ -288,4 +288,3 @@ def test_task3_and_task5_incremental_10_cases_and_db_integrity(tmp_path, monkeyp
                 db.query(IngestionJob).delete(synchronize_session=False)
                 db.delete(doc)
                 db.commit()
-

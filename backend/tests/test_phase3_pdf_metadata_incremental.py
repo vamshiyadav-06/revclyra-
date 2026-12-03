@@ -198,4 +198,3 @@ def test_incremental_ingestion_decisions_and_both_pipelines(tmp_path, monkeypatc
                 db.query(IngestionTask).filter(IngestionTask.document_id == doc.id).delete(synchronize_session=False)
                 db.delete(doc)
                 db.commit()
-

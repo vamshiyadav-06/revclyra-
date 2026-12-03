@@ -209,6 +209,15 @@ def test_expired_files_are_unavailable_and_purged(monkeypatch):
     assert dg.purge_expired(force=True) == 2 and list(settings.GENERATED_FILES_DIR.iterdir()) == []
 
 
+def test_account_file_purge_removes_only_the_requested_owner_files():
+    _, owned = dg.create_documents("u1", MD, ["txt"])
+    _, other = dg.create_documents("u2", MD, ["txt"])
+
+    assert dg.delete_owner_files("u1") == 1
+    assert dg.load_file("u1", owned[0].id) is None
+    assert dg.load_file("u2", other[0].id) is not None
+
+
 def test_if_no_file_can_be_created_the_content_is_not_lost(monkeypatch):
     monkeypatch.setattr(dg, "render", _forbid)
     message, files = dg.create_documents("u1", "# Title\n\nBody text", ["pdf"])

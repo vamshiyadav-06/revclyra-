@@ -108,8 +108,12 @@ def test_scripts_never_delete_volumes(name):
 
 def test_backup_verifies_the_dump_and_restore_check_only_drops_its_scratch_database():
     backup = _text("backup.sh")
-    assert "pg_restore --list" in backup and ".partial" in backup
+    assert "pg_restore --list" in backup and "openssl enc -aes-256-cbc" in backup
+    assert "BACKUP_ENCRYPTION_KEY_FILE" in backup and "generated-files" in backup
+    assert "tar -tzf" in backup
     restore = _text("restore-check.sh")
+    assert "openssl enc -d -aes-256-cbc" in restore
+    assert "documents-$stamp.tgz.enc" in restore and "generated-files-$stamp.tgz.enc" in restore
     assert 'scratch="restore_check_' in restore
     assert [m for m in re.findall(r"dropdb[^\n]*", restore) if "$scratch" not in m] == []
 

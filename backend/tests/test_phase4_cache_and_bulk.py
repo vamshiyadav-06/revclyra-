@@ -186,4 +186,3 @@ def test_bulk_insert_nul_sanitization_rollback_and_partial_reuse(tmp_path, monke
                 db.query(IngestionTask).filter(IngestionTask.document_id == doc.id).delete(synchronize_session=False)
                 db.delete(doc)
                 db.commit()
-

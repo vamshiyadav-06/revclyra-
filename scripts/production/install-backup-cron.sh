@@ -7,6 +7,7 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tag="# clyptus-backup"
 env_part=""
 [[ -n "${BACKUP_DIR:-}" ]] && env_part+="BACKUP_DIR='$BACKUP_DIR' "
+[[ -n "${BACKUP_ENCRYPTION_KEY_FILE:-}" ]] && env_part+="BACKUP_ENCRYPTION_KEY_FILE='$BACKUP_ENCRYPTION_KEY_FILE' "
 [[ -n "${BACKUP_UPLOAD_CMD:-}" ]] && env_part+="BACKUP_UPLOAD_CMD='$BACKUP_UPLOAD_CMD' "
 line="0 2 * * * cd '$repo' && ${env_part}scripts/production/backup.sh >> '$repo/.deploy/backup.log' 2>&1 $tag"
 
@@ -14,3 +15,4 @@ mkdir -p "$repo/.deploy"
 ( crontab -l 2>/dev/null | grep -v -F "$tag" || true; echo "$line" ) | crontab -
 echo "Installed: daily backup at 02:00 (log: $repo/.deploy/backup.log)."
 [[ -n "${BACKUP_UPLOAD_CMD:-}" ]] || echo "WARN: no BACKUP_UPLOAD_CMD given, so backups stay on this server only." >&2
+[[ -n "${BACKUP_ENCRYPTION_KEY_FILE:-}" ]] || echo "WARN: no BACKUP_ENCRYPTION_KEY_FILE given; the installed job will fail closed until one is configured." >&2

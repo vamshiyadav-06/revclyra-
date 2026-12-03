@@ -129,4 +129,3 @@ def test_executor_pdf_instrumentation_counts_pdf_opens_per_segment(tmp_path, mon
     assert summary["chunks_generated"] >= 5
     assert summary["page_extraction_s"] > 0
     assert summary["chunking_s"] > 0
-
