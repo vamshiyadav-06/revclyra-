@@ -26,6 +26,9 @@ from backend.app.security.auth import get_current_user
 from backend.app.security.ratelimit import rate_limiter
 from backend.app.security.stream_tokens import STREAM_TOKEN_TTL_SECONDS, issue_stream_token, verify_stream_token
 from backend.app.services.rag_service import rag_service
+from backend.app.services.identity_service import analyzed_identity, classify_identity, identity_payload, is_local_identity
+from backend.app.services.answer_privacy import public_answer, public_sse
+from backend.app.services.product_intelligence import PRODUCT_SOURCE_TYPES
 from backend.app.services.llm_service import (
     SPRINT_CASUAL_SYSTEM_PROMPT, UNAVAILABLE_RESPONSE, filter_generated_links, generation_context, llm_service, with_generation_context,
 )
@@ -60,7 +63,7 @@ SPRINT_WEB_RESULT_TYPES = {"partial": "sprint_partial", "insufficient": "sprint_
 
 def visible_content(content: str, is_admin: bool) -> str:
     """Inline evidence markers point at sources; users who cannot see sources get clean text."""
-    return content if is_admin else strip_markers(content or "")
+    return content if is_admin else public_answer(content)
 
 def _fit(model, field: str, value):
     """Clip display metadata to its VARCHAR length; PostgreSQL rejects over-long values."""
@@ -204,7 +207,7 @@ def _answer_token_usage(meter: "token_meter.TokenMeter", source_type: Optional[s
                         conversation_chars: int) -> Optional[Dict[str, int]]:
     """The answer's token usage, or None when it is free: a declined (out-of-scope) question or an abstain (no
     usable evidence) costs nothing. Shared by every answer endpoint so they all charge by the same rule."""
-    if source_type in FREE_SOURCE_TYPES:
+    if source_type in FREE_SOURCE_TYPES and not (source_type == "product_profile" and meter.used_tokens > 0):
         return None
     return meter.summary(question=question, answer=answer, conversation_chars=conversation_chars)
 
@@ -277,7 +280,8 @@ def get_messages(
                 id=msg.id,
                 chat_id=msg.chat_id,
                 role=msg.role,
-                content=visible_content(msg.content, is_admin),
+                content=(msg.content if is_admin or msg.role == "user" else public_answer(msg.content,
+                    [{"document": c.document_name} for c in msg.citations])),
                 source_type=source_type if is_admin else None,
                 grounding_score=msg.grounding_score if is_admin else None,
                 verification_status=verification_status if is_admin or source_type == "unavailable" else None,
@@ -337,11 +341,11 @@ def _invoke_rag_stream(db: Session, query: str, chat_history, user, attachments,
 
 def _plain_chat_history(db: Session, chat_id: str, exclude_message_id: Optional[str] = None):
     """Read conversational text only; Sprint must not touch message embeddings or retrieval services."""
-    query = db.query(Message.id, Message.role, Message.content).filter(Message.chat_id == chat_id)
+    query = db.query(Message.id, Message.role, Message.content, Message.source_type).filter(Message.chat_id == chat_id)
     if exclude_message_id:
         query = query.filter(Message.id != exclude_message_id)
     rows = query.order_by(Message.created_at.desc(), Message.id.desc()).limit(20).all()
-    return [{"id": msg_id, "role": role, "content": content} for msg_id, role, content in reversed(rows)]
+    return [{"id": msg_id, "role": role, "content": content, "source_type": source_type} for msg_id, role, content, source_type in reversed(rows)]
 
 
 def _conversation_chars(db: Session, chat_id: str, exclude_message_id: Optional[str] = None) -> int:
@@ -418,6 +422,8 @@ def _log_prompt(action: str, chat_id: str, user: User, mode: str, prompt_chars: 
 def _answering_llm(result: Dict[str, Any], llm_info: Dict[str, Any]):
     """(provider, model) that wrote an answer: the pipeline's own record first, then the provider call that
     replied. None when no LLM answered (memory lookups, refusals, extractive fallbacks) - never a guess."""
+    if result.get("source_type") == "product_profile":
+        return None, None
     return (
         result.get("provider_used") or llm_info.get("provider"),
         result.get("model_used") or llm_info.get("model"),
@@ -436,6 +442,8 @@ def _sprint_memory(
     summary of turns older than the 20-message window, and keyword recall from this chat or the user's
     other chats. A set "answer" is final and is returned without calling the LLM.
     """
+    if is_local_identity(query, chat_history):
+        return {"intent": "PRODUCT_PROFILE", "answer": None, "summary": None, "recalled": []}
     saved = user_memory.handle_command(db, user_id, chat_id, query, chat_history or [])
     if saved is not None:  # "save it" / "remember that ...": stored, confirmed without calling the model
         return {"intent": "MEMORY_COMMAND", "answer": saved, "summary": None, "recalled": []}
@@ -618,9 +626,19 @@ def _sprint_route(query: str, chat_history, attachments, memory: Dict[str, Any],
     return "refusal"
 
 
-def _sprint_result(query: str, chat_history, attachments, memory: Optional[Dict[str, Any]] = None, owner_id=None) -> Dict[str, Any]:
+def _sprint_result(query: str, chat_history, attachments, memory: Optional[Dict[str, Any]] = None, owner_id=None, user=None) -> Dict[str, Any]:
+    identity = classify_identity(query, chat_history)
+    if identity:
+        profile = identity_payload(identity, user=user, history=chat_history, mode="sprint")
+        if not identity.remainder:
+            return profile
+        result = _sprint_result(identity.remainder, chat_history, attachments, memory=memory, owner_id=owner_id, user=user)
+        return {**result, "answer": profile["answer"] + "\n\n" + result["answer"]}
     memory = memory or {}
     analysis = _sprint_analysis(query, chat_history, attachments, memory)
+    semantic_identity = analyzed_identity(analysis)
+    if semantic_identity:
+        return identity_payload(semantic_identity, user=user, history=chat_history, mode="sprint")
     route = _sprint_route(query, chat_history, attachments, memory, analysis=analysis)
     formats = _sprint_formats(query, analysis, attachments, memory) if route in ("sprint", "general") else []
     original_query = query
@@ -745,12 +763,16 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
     _log_prompt("New question received", chat_id, current_user, msg_in.mode, len(user_content),
                 regeneration_index, previous_answer)
 
+    # Resolve the preceding subject before persisting/embedding a contextual product follow-up.
+    chat_history = (_plain_chat_history(db, chat_id) if msg_in.mode == "sprint" else
+        conversation_memory_service.get_recent_messages(db, chat_id, limit=20))
+
     # 1. Save user message
     user_msg = Message(
         chat_id=chat_id,
         role="user",
         content=user_content,
-        embedding=None if msg_in.mode == "sprint" else conversation_memory_service.embed_message_content(user_content)
+        embedding=None if msg_in.mode == "sprint" or is_local_identity(msg_in.content, chat_history) else conversation_memory_service.embed_message_content(user_content)
     )
     persist_uploaded_attachments(user_msg, attachments_data)
     name_chat_from_first_question(db, chat, msg_in.content, has_attachments=bool(attachments_data))
@@ -766,15 +788,11 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
     # Fetch recent conversation history (max 20 messages, excluding the new user_msg)
     sprint_memory = None
     if msg_in.mode == "sprint":
-        chat_history = _plain_chat_history(db, chat_id, exclude_message_id=user_msg.id)
         request_attachments = attachments_data
         sprint_memory = _sprint_memory(
             db, chat_id, current_user.id, msg_in.content.strip(), chat_history, user_message_id=user_msg.id
         )
     else:
-        chat_history = conversation_memory_service.get_recent_messages(
-            db, chat_id, limit=20, exclude_message_id=user_msg.id
-        )
         request_attachments = latest_chat_attachments(db, chat_id, user_msg.id, attachments_data)
 
     # 2. Check SSE streaming flow
@@ -804,7 +822,7 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
         if msg_in.mode == "sprint":
             rag_result = token_meter.metered_call(
                 meter, _sprint_result, msg_in.content.strip(), chat_history, request_attachments,
-                memory=sprint_memory, owner_id=current_user.id,
+                memory=sprint_memory, owner_id=current_user.id, user=current_user,
             )
             rag_result.update({"citations": [], "images": [], "follow_up_questions": []})
             rag_result.setdefault("web_sources", [])
@@ -842,7 +860,7 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
         regeneration_count=regeneration_index if is_regen else 0,
         tokens_used=token_usage["used"] if token_usage else None,
         tokens_baseline=token_usage["baseline"] if token_usage else None,
-        embedding=None if msg_in.mode == "sprint" else conversation_memory_service.embed_message_content(rag_result["answer"])
+        embedding=None if msg_in.mode == "sprint" or rag_result.get("source_type") in PRODUCT_SOURCE_TYPES else conversation_memory_service.embed_message_content(rag_result["answer"])
     )
     db.add(assistant_msg)
     db.commit()
@@ -863,9 +881,10 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
 
     # 6. Incrementally maintain conversation summary (both modes; it reads text only, no embeddings)
     try:
-        conversation_memory_service.update_rolling_summary(
-            db, chat_id, user_content, rag_result["answer"]
-        )
+        if rag_result.get("source_type") not in PRODUCT_SOURCE_TYPES:
+            conversation_memory_service.update_rolling_summary(
+                db, chat_id, user_content, rag_result["answer"]
+            )
     except Exception as sum_err:
         logger.warning(f"Failed to update rolling summary for chat {chat_id}: {sum_err}")
 
@@ -880,7 +899,7 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
         id=assistant_msg.id,
         chat_id=assistant_msg.chat_id,
         role=assistant_msg.role,
-        content=visible_content(assistant_msg.content, is_admin),
+        content=assistant_msg.content if is_admin else public_answer(assistant_msg.content, rag_result.get("citations", [])),
         source_type=assistant_msg.source_type if is_admin else None,
         grounding_score=assistant_msg.grounding_score if is_admin else None,
         is_in_rag_pipeline=rag_result.get("is_in_rag_pipeline") if is_admin else None,
@@ -927,7 +946,7 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
             }
             for image in assistant_msg.images
         ],
-        follow_up_questions=rag_result.get("follow_up_questions", [])
+        follow_up_questions=rag_result.get("follow_up_questions", []) if is_admin else public_done_event(rag_result)["follow_up_questions"]
     )
 
 
@@ -1001,12 +1020,12 @@ def edit_message_stream(
     else:
         user_msg.content = new_text
 
-    user_msg.embedding = None if msg_in.mode == "sprint" else conversation_memory_service.embed_message_content(user_msg.content)
+    chat_history = _plain_chat_history(db, chat_id, exclude_message_id=user_msg.id)
+    user_msg.embedding = None if msg_in.mode == "sprint" or is_local_identity(msg_in.content, chat_history) else conversation_memory_service.embed_message_content(user_msg.content)
     chat.updated_at = datetime.now(timezone.utc)
     db.commit()
 
     if msg_in.mode == "sprint":
-        chat_history = _plain_chat_history(db, chat_id, exclude_message_id=user_msg.id)
         return handle_sprint_streaming_response(
             chat_id, new_text, chat_history=chat_history,
             current_user=current_user, attachments=own_attachments, user_message_id=user_msg.id,
@@ -1063,7 +1082,7 @@ def share_prompt(
         if not question_msg:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found")
         # The public page has no sources, so evidence markers are always stripped.
-        answer = strip_markers(msg.content or "").strip()
+        answer = public_answer(msg.content, [{"document": c.document_name} for c in msg.citations]).strip()
 
     # Attachment names and extracted file text stay private.
     content = ATTACHED_PREFIX.sub("", question_msg.content, count=1).strip()
@@ -1189,6 +1208,12 @@ def handle_streaming_response(
                 conversation_chars=conversation_chars, is_regeneration=is_regeneration,
                 regeneration_index=regeneration_index,
             )
+    # Product replies share streaming persistence/accounting with request-scoped public formulation.
+    if is_local_identity(query, chat_history):
+        return handle_sprint_streaming_response(
+            chat_id, query, chat_history=chat_history, current_user=current_user, attachments=attachments,
+            user_message_id=user_message_id, memory={}, conversation_chars=conversation_chars,
+            is_regeneration=is_regeneration, regeneration_index=regeneration_index, response_mode="scholar")
     # Stream id: the only credential save-partial accepts for text shown in this stream (F-37); also how Stop
     # cancels the answer, which otherwise finishes and is saved even if the browser disconnects.
     stream_id = issue_stream_token(current_user.id, chat_id)
@@ -1377,7 +1402,7 @@ def handle_streaming_response(
             save_db.close()
 
     return StreamingResponse(
-        detached(event_stream(), stream_id),
+        detached(event_stream() if current_user.is_admin else public_sse(event_stream()), stream_id),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -1398,6 +1423,7 @@ def handle_sprint_streaming_response(
     conversation_chars: Optional[int] = None,
     is_regeneration: bool = False,
     regeneration_index: int = 0,
+    response_mode: str = "sprint",
 ):
     """Direct LLM stream and persistence path. It intentionally never calls RAG or embedding services.
     `memory` comes from _sprint_memory: a final memory answer, or summary/recalled context for the LLM."""
@@ -1423,14 +1449,30 @@ def handle_sprint_streaming_response(
         )
         try:
             yield f"data: {json.dumps({'type': 'status', 'stage': 'generating', 'message': 'Generating response...'})}\n\n"
-            memory_text = "" if memory.get("answer") else _saved_memory_text(save_db, current_user.id, query)
+            identity = classify_identity(query, hist)
+            identity_result = None
+            if identity:
+                with generation_context(regeneration, llm_info):
+                    identity_result = token_meter.metered_call(meter, identity_payload, identity, user=current_user, history=hist, mode=response_mode)
+            identity_prefix = identity_result["answer"] if identity_result else ""
+            if identity and identity.remainder:
+                query_to_answer = identity.remainder
+            else:
+                query_to_answer = query
+            memory_text = "" if identity or memory.get("answer") else _saved_memory_text(save_db, current_user.id, query)
             preferred = languages.normalize(getattr(current_user, "preferred_language", None))
             # The SAP-topic check works on English; the model still gets the question as the user wrote it.
-            scope_query = (languages.question_to_english(query, languages.question_language_of(current_user))
-                           if not memory.get("answer") else query)
+            scope_query = (languages.question_to_english(query_to_answer, languages.question_language_of(current_user))
+                           if not memory.get("answer") and not (identity and not identity.remainder) else query_to_answer)
             # The LLM reads the intent first (on the question as the user wrote it, in any language).
-            analysis = _sprint_analysis(query, hist, attachments, memory)
-            route = _sprint_route(scope_query, hist, attachments, memory, analysis=analysis)
+            analysis = None if identity and not identity.remainder else token_meter.metered_call(meter, _sprint_analysis, query_to_answer, hist, attachments, memory)
+            route = "product_profile" if identity and not identity.remainder else _sprint_route(scope_query, hist, attachments, memory, analysis=analysis)
+            semantic_identity = analyzed_identity(analysis)
+            if semantic_identity:
+                route = "product_profile"
+                with generation_context(regeneration, llm_info):
+                    identity_result = token_meter.metered_call(meter, identity_payload, semantic_identity, user=current_user, history=hist, mode=response_mode)
+                identity_prefix = identity_result["answer"]
             if route == "refusal" and user_memory.matches_query(memory_text, query):
                 route = "sprint"  # a question about what the user saved is not off-topic
             # This message decides the answer language (explicit request, then its script), then Settings.
@@ -1439,7 +1481,7 @@ def handle_sprint_streaming_response(
             language_notice = languages.unsupported_notice(unsupported_language) if unsupported_language else None
             if language_notice:
                 route = "refusal"  # asked for a language that is not supported: say so, point to Settings
-            answer_query = analysis.standalone_question if analysis is not None else query
+            answer_query = analysis.standalone_question if analysis is not None else query_to_answer
             doc_formats = _sprint_formats(query, analysis, attachments, memory) if route in ("sprint", "general") else []
             web_sources = []
             web_evidence = []
@@ -1481,6 +1523,9 @@ def handle_sprint_streaming_response(
                         regeneration_index=regeneration,
                     )
                 reported_tokens = 0
+                if identity_prefix:
+                    accumulated_text = identity_prefix + "\n\n"
+                    yield f"data: {json.dumps({'type': 'token', 'content': accumulated_text})}\n\n"
                 for chunk in token_meter.metered(
                         languages.scoped(
                             user_memory.scoped(with_generation_context(chunks, regeneration, llm_info), memory_text),
@@ -1519,13 +1564,15 @@ def handle_sprint_streaming_response(
                 # A memory lookup answered from the database, a clarifying question, or the SAP-scope refusal.
                 if route == "conversation_memory":
                     answer = memory["answer"]
+                elif route == "product_profile":
+                    answer = identity_prefix
                 elif route == "company":
                     answer = COMPANY_ANSWER
                 elif route == "clarification":
                     answer = analysis.clarification_question
                 else:
                     answer = language_notice or NON_SAP_REFUSAL_RESPONSE
-                source_type = "conversational" if route in ("company", "clarification") else route
+                source_type = identity_result["source_type"] if route == "product_profile" else "conversational" if route in ("company", "clarification") else route
                 verification_status = "unverified"
                 accumulated_text = answer
                 visible = marker_stripper.feed(answer) if marker_stripper is not None else answer
@@ -1565,7 +1612,8 @@ def handle_sprint_streaming_response(
             save_db.refresh(assistant_msg, attribute_names=["id", "created_at"])
 
             try:
-                conversation_memory_service.update_rolling_summary(save_db, chat_id, query, answer)
+                if source_type not in PRODUCT_SOURCE_TYPES:
+                    conversation_memory_service.update_rolling_summary(save_db, chat_id, query, answer)
             except Exception as sum_err:
                 logger.warning("Failed to update rolling summary for chat %s (%s)", chat_id, type(sum_err).__name__)
 
@@ -1610,7 +1658,7 @@ def handle_sprint_streaming_response(
             save_db.close()
 
     return StreamingResponse(
-        detached(event_stream(), stream_id),
+        detached(event_stream() if current_user.is_admin else public_sse(event_stream()), stream_id),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )

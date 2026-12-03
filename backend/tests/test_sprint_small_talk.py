@@ -11,6 +11,7 @@ from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.llm_service import EMOTIONAL_CASUAL_FALLBACKS, EMOTIONAL_CASUAL_SYSTEM_PROMPT, llm_service
 from backend.app.services.conversation_memory_service import conversation_memory_service
 from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE
+from backend.app.services.identity_service import classify_identity, identity_answer
 
 from backend.tests.test_chat_modes import FakeSession, _sse_events
 
@@ -66,7 +67,7 @@ def test_feelings_get_an_empathetic_reply(monkeypatch):
     assert result["answer"] == PRESETS["i had a bad day"]
 
 
-def test_identity_question_is_answered_as_clyptus_sprint(monkeypatch):
+def test_identity_question_uses_profile_without_provider_calls(monkeypatch):
     captured = {}
 
     def completion(prompt, system_prompt):
@@ -78,10 +79,9 @@ def test_identity_question_is_answered_as_clyptus_sprint(monkeypatch):
 
     result = messages_api._sprint_result("What is your name?", [], [])
 
-    assert result["source_type"] == "conversational"
-    assert result["answer"] == "I'm Clyptus.AI Sprint, here to help with SAP questions."
-    assert "Clyptus.AI Sprint" in captured["system"]
-    assert "What is your name?" in captured["prompt"]
+    assert result["source_type"] == "product_profile"
+    assert result["answer"] == identity_answer(classify_identity("What is your name?"))
+    assert not captured
 
 
 def test_small_talk_is_not_mistaken_for_a_memory_question(monkeypatch):
@@ -92,7 +92,8 @@ def test_small_talk_is_not_mistaken_for_a_memory_question(monkeypatch):
     for query in ("hello", "who are you?", "thanks!"):
         memory = messages_api._sprint_memory(None, "chat-1", "user-1", query, [], "current")
         result = messages_api._sprint_result(query, [], [], memory=memory)
-        assert (result["source_type"], result["answer"]) == ("conversational", PRESETS[query])
+        expected = ("product_profile", identity_answer(classify_identity(query))) if query == "who are you?" else ("conversational", PRESETS[query])
+        assert (result["source_type"], result["answer"]) == expected
 
 
 def test_stream_answers_who_are_you_without_the_sap_answer_path(monkeypatch):
@@ -101,15 +102,15 @@ def test_stream_answers_who_are_you_without_the_sap_answer_path(monkeypatch):
 
     events, done, session = _stream(monkeypatch, "Who are you?")
 
-    expected = PRESETS["who are you?"]
+    expected = identity_answer(classify_identity("who are you?"))
     assert "".join(event.get("content", "") for event in events if event["type"] == "token").strip() == expected
-    assert (done["source_type"], done["answer"]) == ("conversational", expected)
+    assert (done["source_type"], done["answer"]) == ("product_profile", expected)
     assert done["verification_status"] == "unverified" and done["is_in_rag_pipeline"] is False
     saved = session.added[0]
-    assert (saved.content, saved.source_type, saved.embedding) == (expected, "conversational", None)
+    assert (saved.content, saved.source_type, saved.embedding) == (expected, "product_profile", None)
 
 
-def test_stream_identity_question_uses_the_sprint_persona(monkeypatch):
+def test_stream_identity_question_uses_profile_without_provider_calls(monkeypatch):
     seen = {}
 
     def stream(prompt, system_prompt, regeneration_index=None):
@@ -121,8 +122,8 @@ def test_stream_identity_question_uses_the_sprint_persona(monkeypatch):
 
     _events, done, _session = _stream(monkeypatch, "Introduce yourself")
 
-    assert (done["source_type"], done["answer"]) == ("conversational", "I'm Clyptus.AI Sprint.")
-    assert "Clyptus.AI Sprint" in seen["system"]
+    assert (done["source_type"], done["answer"]) == ("product_profile", identity_answer(classify_identity("Introduce yourself")))
+    assert not seen
 
 
 # Regression guards: the small-talk path must not take over anything Sprint already answers or refuses.

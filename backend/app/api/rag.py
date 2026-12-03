@@ -10,12 +10,15 @@ from datetime import datetime, timezone
 from backend.app.database import get_db
 from backend.app.schemas.rag import RAGQueryRequest, RAGQueryResponse
 from backend.app.services.rag_service import rag_service
+from backend.app.services.identity_service import is_local_identity
+from backend.app.services.product_intelligence import PRODUCT_SOURCE_TYPES
+from backend.app.services.answer_privacy import public_answer, public_sse
 from backend.app.services.conversation_memory_service import conversation_memory_service
 from backend.app.models.user import User
 from backend.app.models.message import Message
 from backend.app.security.auth import get_current_user
 from backend.app.services import token_meter
-from backend.app.services.evidence_markers import StreamingMarkerStripper, strip_markers
+from backend.app.services.evidence_markers import StreamingMarkerStripper
 from backend.app.services.public_payload import public_done_event
 from backend.app.services.llm_service import (
     RequestDeadline, current_deadline, deadline_scope, generation_context, with_generation_context,
@@ -43,7 +46,7 @@ def _public_result(result: dict, is_admin: bool) -> dict:
                 "winning_score", "internal_evidence_confidence", "selected_evidence_quality",
                 "selected_source", "selection_summary"):
         safe.pop(key, None)
-    safe["answer"] = strip_markers(safe.get("answer", ""))
+    safe["answer"] = public_answer(safe.get("answer", ""), result.get("citations", []))
     return safe
 
 
@@ -52,23 +55,19 @@ def _start_turn(request: RAGQueryRequest, current_user: User, db: Session):
     chat = verify_chat_ownership(request.chat_id, current_user.id, db) if request.chat_id else None
     messages_api._require_tokens(db, current_user)
 
+    chat_history = conversation_memory_service.get_recent_messages(db, chat.id, limit=20) if chat else []
     user_message = None
     if chat:
         user_message = Message(
             chat_id=chat.id,
             role="user",
             content=request.query,
-            embedding=conversation_memory_service.embed_message_content(request.query)
+            embedding=None if is_local_identity(request.query, chat_history) else conversation_memory_service.embed_message_content(request.query)
         )
         db.add(user_message)
         db.commit()
         db.refresh(user_message)
 
-    chat_history = []
-    if chat and user_message:
-        chat_history = conversation_memory_service.get_recent_messages(
-            db, chat.id, limit=20, exclude_message_id=user_message.id
-        )
     return chat, chat_history
 
 
@@ -86,7 +85,7 @@ def _save_answer(db: Session, chat, query: str, answer: str, result: Dict[str, A
         llm_model=used_model,
         tokens_used=token_usage["used"] if token_usage else None,
         tokens_baseline=token_usage["baseline"] if token_usage else None,
-        embedding=conversation_memory_service.embed_message_content(answer)
+        embedding=None if result.get("source_type") in PRODUCT_SOURCE_TYPES else conversation_memory_service.embed_message_content(answer)
     )
     db.add(assistant_message)
     chat.updated_at = datetime.now(timezone.utc)
@@ -101,7 +100,8 @@ def _save_answer(db: Session, chat, query: str, answer: str, result: Dict[str, A
         db.commit()
 
     try:
-        conversation_memory_service.update_rolling_summary(db, chat.id, query, answer)
+        if result.get("source_type") not in PRODUCT_SOURCE_TYPES:
+            conversation_memory_service.update_rolling_summary(db, chat.id, query, answer)
     except Exception as exc:  # the answer is already saved; a lost summary step is logged, not raised
         logger.warning("Failed to update rolling summary for chat %s (%s)", chat.id, type(exc).__name__)
     return assistant_message.id
@@ -164,7 +164,7 @@ def query_rag(
             "grounding_score": result["grounding_score"],
             "verification_status": result.get("verification_status"),
             "external_search_used": result.get("external_search_used", False),
-            "follow_up_questions": result.get("follow_up_questions", []),
+            "follow_up_questions": public_done_event(result)["follow_up_questions"],
             "chat_id": chat.id if chat else None,
             "message_id": assistant_message_id,
         })
@@ -247,7 +247,7 @@ def query_rag_stream(
             yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(
-        event_stream(),
+        event_stream() if current_user.is_admin else public_sse(event_stream()),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

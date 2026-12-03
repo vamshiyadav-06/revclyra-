@@ -4,6 +4,7 @@ import logging
 from typing import List, Dict, Any, Tuple
 from backend.app.services import provider_clients
 from backend.app.config import settings
+from backend.app.core.product_identity import identity_system_prompt
 from backend.app.services.data_redaction import redact_external_text
 from backend.app.services import token_meter
 from backend.app.services.llm_service import model_cooldowns
@@ -294,6 +295,7 @@ class QueryRewriter:
                     "3. Output ONLY the standalone question without explanation or quotation marks."
                 )
 
+                system_prompt = identity_system_prompt(system_prompt)
                 hist_text = "\n".join([
                     f"{m.get('role', 'user').capitalize()}: {m.get('content', '')[:300]}"
                     for m in chat_history[-4:]

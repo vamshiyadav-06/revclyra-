@@ -70,7 +70,7 @@ from backend.app.security.org_access import (
 )
 from backend.app.security.ratelimit import client_ip, rate_limiter
 from backend.app.services import audit_log
-from backend.app.services.evidence_markers import strip_markers
+from backend.app.services.answer_privacy import citation_sources, public_answer
 from backend.app.services.org_categoriser import CATEGORIES, categorise, category_label
 from backend.app.services.org_credentials import (
     hash_activation_code,
@@ -247,6 +247,12 @@ def organisation_login(login_data: UserLogin, request: Request, response: Respon
         if locked_user is not None
         else authenticate_user(db, login_data.email, login_data.password)
     )
+    if locked_user is not None and user is None:
+        # Match the individual/admin flows and the unknown-account unlock failure.
+        # Returning 423 here would reveal that a persistently locked account exists.
+        audit_log.record("org_login", "failure", request=request, principal=locked_user,
+                         details={"reason": "invalid_unlock_key_or_password"})
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=INVALID_LOGIN)
     if not user:
         locked = _record_login_failure(db, login_data.email)
         logger.warning("security_event login_failed flow=organisation")
@@ -316,11 +322,11 @@ def _answer_stats(db: Session, answer_ids: List[str], user_id: str):
     return likes, comments, mine
 
 
-def _summary(answer: OrgSharedAnswer, likes: Dict[str, int], comments: Dict[str, int], mine: set) -> dict:
+def _summary(answer: OrgSharedAnswer, likes: Dict[str, int], comments: Dict[str, int], mine: set, sources=()) -> dict:
     return {
         "id": answer.id,
         "question": answer.question,
-        "answer_preview": answer.answer[:ANSWER_PREVIEW_CHARS],
+        "answer_preview": public_answer(answer.answer, sources)[:ANSWER_PREVIEW_CHARS],
         "category": answer.category,
         "category_label": category_label(answer.category),
         "shared_by_name": answer.shared_by_name,
@@ -347,7 +353,8 @@ def _comment_out(member: User, comment: OrgAnswerComment) -> dict:
 
 def _detail(db: Session, member: User, answer: OrgSharedAnswer) -> dict:
     likes, comments, mine = _answer_stats(db, [answer.id], member.id)
-    out = _summary(answer, likes, comments, mine)
+    sources = citation_sources(db, [answer.message_id]).get(answer.message_id, [])
+    out = _summary(answer, likes, comments, mine, sources)
     likers = (db.query(User.name, OrgAnswerLike.created_at)
               .join(User, User.id == OrgAnswerLike.user_id)
               .filter(OrgAnswerLike.shared_answer_id == answer.id)
@@ -355,7 +362,7 @@ def _detail(db: Session, member: User, answer: OrgSharedAnswer) -> dict:
     comment_rows = (db.query(OrgAnswerComment).filter(OrgAnswerComment.shared_answer_id == answer.id)
                     .order_by(OrgAnswerComment.created_at.asc()).all())
     out.update({
-        "answer": answer.answer,
+        "answer": public_answer(answer.answer, sources),
         "likers": [{"name": name, "liked_at": iso(liked_at)} for name, liked_at in likers],
         "comments": [_comment_out(member, comment) for comment in comment_rows],
         "can_edit": _can_edit(member, answer),
@@ -391,7 +398,8 @@ def list_knowledge(
     total = query.count()
     rows = query.order_by(OrgSharedAnswer.created_at.desc(), OrgSharedAnswer.id.desc()).offset(offset).limit(limit).all()
     likes, comments, mine = _answer_stats(db, [row.id for row in rows], member.id)
-    return {"total": total, "items": [_summary(row, likes, comments, mine) for row in rows]}
+    sources = citation_sources(db, [row.message_id for row in rows])
+    return {"total": total, "items": [_summary(row, likes, comments, mine, sources.get(row.message_id, [])) for row in rows]}
 
 
 @router.get("/knowledge/shared-message-ids")
@@ -428,7 +436,7 @@ def share_answer(body: ShareAnswerIn, request: Request, member: User = Depends(g
                                 Message.created_at <= answer_message.created_at)
                         .order_by(Message.created_at.desc()).first())
     question = (question_message.content if question_message is not None else "").strip()
-    answer_text = strip_markers(answer_message.content).strip()
+    answer_text = public_answer(answer_message.content, [{"document": c.document_name} for c in answer_message.citations]).strip()
     now = utcnow()
     shared = OrgSharedAnswer(
         id=str(uuid.uuid4()),

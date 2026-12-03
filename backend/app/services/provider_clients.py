@@ -1,5 +1,6 @@
 """SDK clients for text, rewriting and optional vision requests."""
 from backend.app.config import settings
+from backend.app.core.product_identity import PRODUCT
 
 
 def allowed_providers(*, case_sensitive: bool = False) -> set[str]:
@@ -14,7 +15,7 @@ def groq_client(api_key: str, timeout: float):
     return Groq(api_key=api_key, timeout=timeout, max_retries=0)
 
 
-OPENROUTER_HEADERS = {"HTTP-Referer": "https://clyptus.ai", "X-Title": "Clyptus.AI"}
+OPENROUTER_HEADERS = {"HTTP-Referer": PRODUCT["website"], "X-Title": PRODUCT["name"]}
 
 
 def compatible_client(api_key: str, base_url: str, timeout: float, headers=None):

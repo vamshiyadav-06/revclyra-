@@ -21,6 +21,7 @@ import re
 from enum import Enum
 from typing import Dict, Any, List, Optional, Tuple
 from dataclasses import dataclass, field
+from backend.app.services.identity_service import classify_identity
 
 from backend.app.services.sap_classifier import (
     SAPClassifier,
@@ -36,6 +37,13 @@ logger = logging.getLogger(__name__)
 
 
 class QueryRoute(str, Enum):
+    PRODUCT_IDENTITY = "PRODUCT_IDENTITY"
+    COMPANY_INFORMATION = "COMPANY_INFORMATION"
+    PRODUCT_CAPABILITIES = "PRODUCT_CAPABILITIES"
+    KNOWLEDGE_DESCRIPTION = "KNOWLEDGE_DESCRIPTION"
+    PRODUCT_LIMITATIONS = "PRODUCT_LIMITATIONS"
+    MODEL_INFORMATION = "MODEL_INFORMATION"
+    CONFIDENTIAL_INFORMATION_REQUEST = "CONFIDENTIAL_INFORMATION_REQUEST"
     EMOTIONAL_CASUAL = "EMOTIONAL_CASUAL"
     SIMPLE_SAP = "SIMPLE_SAP"
     COMPLEX_SAP = "COMPLEX_SAP"
@@ -243,6 +251,10 @@ class QueryRouter:
         6. OUT_OF_DOMAIN
         """
         raw_query = (query or "").strip()
+        identity = classify_identity(raw_query, chat_history)
+        if identity and not identity.remainder:
+            return QueryRoutingDecision(route=QueryRoute(identity.intents[0].value), reason="Approved public identity profile",
+                cleaned_query=raw_query, requires_retrieval=False)
         if not raw_query:
             return QueryRoutingDecision(
                 route=QueryRoute.EMOTIONAL_CASUAL,

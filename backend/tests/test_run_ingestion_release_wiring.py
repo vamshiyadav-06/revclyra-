@@ -9,6 +9,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("baseline_dense_profile")
+
 from backend.app.config import settings
 from backend.app.ingestion import incremental, ingest
 from backend.app.ingestion.incremental import evaluate_document_ingestion

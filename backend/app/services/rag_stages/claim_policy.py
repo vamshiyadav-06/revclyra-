@@ -16,6 +16,7 @@ citation_mismatch, critical-check statuses) is unsupported.
 """
 
 import re
+from backend.app.core.product_identity import PRODUCT
 from enum import Enum
 from typing import Any, Dict, List, Set, Tuple
 
@@ -38,22 +39,22 @@ KEPT_STATUSES = frozenset({"supported", "partially_supported", "qualified", "cla
 _HEADER_KEPT_STATUSES = frozenset({"supported", "partially_supported", "qualified"})
 
 PARTIAL_GAP_NOTE = (
-    "> **Note:** The SAP documentation available to Clyptus.AI did not let me answer the following part(s) of "
+    f"> **Note:** The SAP documentation available to {PRODUCT['name']} did not let me answer the following part(s) of "
     "your question, so they are not covered here: {parts}. Check the official SAP documentation for them."
 )
 PARTIAL_GAP_NOTE_GENERIC = (
     "> **Note:** Parts of your question could not be answered from the SAP documentation available to "
-    "Clyptus.AI and are not covered here. Check the official SAP documentation for them."
+    f"{PRODUCT['name']} and are not covered here. Check the official SAP documentation for them."
 )
 # Every part answered, but statements were removed because they could not be verified.
 PARTIAL_REMOVED_NOTE = (
-    "> **Note:** Statements that could not be verified against the SAP documentation available to Clyptus.AI "
+    f"> **Note:** Statements that could not be verified against the SAP documentation available to {PRODUCT['name']} "
     "were removed from this answer. Check the official SAP documentation for further details."
 )
 # Every part answered and nothing removed, but the answer as a whole did not pass the grounding gate.
 PARTIAL_UNCONFIRMED_NOTE = (
     "> **Note:** Parts of this answer could not be fully confirmed against the SAP documentation available to "
-    "Clyptus.AI. Check the official SAP documentation before relying on them."
+    f"{PRODUCT['name']}. Check the official SAP documentation before relying on them."
 )
 
 _LIST_PREFIX = re.compile(r"^\s*(?:\*|\-|\d+\.|\d+\))\s+")

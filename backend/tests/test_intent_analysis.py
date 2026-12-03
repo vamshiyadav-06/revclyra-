@@ -144,7 +144,7 @@ def test_scholar_follow_up_small_talk_and_clarification_route(monkeypatch):
 def test_scholar_company_question_keeps_the_fixed_profile_and_attachments_skip_analysis(monkeypatch):
     _fake_model(monkeypatch, category="general", about_sap=False)
     _, analysis, _ = _route("What is Clyptus?")
-    assert analysis is None  # handled by the fixed company answer in the shared pipeline
+    assert analysis.identity_intent == "COMPANY_INFORMATION"  # resolved locally from the approved profile
     monkeypatch.setattr(llm_service, "analyze_question_intent", _forbid)
     assert _route("summarise this file", attachments=True)[1] is None
 
@@ -261,7 +261,7 @@ def test_sprint_clarification_small_talk_and_company(monkeypatch):
     _fake_model(monkeypatch, category="general", small_talk=True, about_sap=False)
     assert messages_api._sprint_result("hi", [], [])["source_type"] == "conversational"
     _fake_model(monkeypatch, category="general", about_sap=False)
-    assert messages_api._sprint_result("What is Clyptus?", [], [])["source_type"] == "conversational"
+    assert messages_api._sprint_result("What is Clyptus?", [], [])["source_type"] == "product_profile"
 
 
 def test_sprint_without_a_model_still_refuses_off_topic_requests():

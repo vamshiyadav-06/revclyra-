@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, Any, Optional, List, Tuple
 
 from backend.app.config import settings
+from backend.app.core.product_identity import identity_system_prompt
 from backend.app.schemas.grounded_generation import (
     GroundedAnswerResponse,
     GroundedClaim,
@@ -49,7 +50,7 @@ class GroundedGeneratorService:
                 logger.warning(f"Failed to read system prompt from {self.prompt_path}: {e}")
 
         fallback = (
-            "You are Clyptus.AI. Output strictly valid JSON matching the schema with summary, sections, "
+            "You are the SAP BRIM assistant. Output strictly valid JSON matching the schema with summary, sections, "
             "claims (citations, identifiers_used, module, support), calculations, premise_correction, gaps, and next_questions."
         )
         self._system_prompt_cache = fallback
@@ -88,6 +89,7 @@ class GroundedGeneratorService:
         Executes call with exponential backoff on 429 rate limit errors.
         Returns: (raw_content, error_status)
         """
+        system_prompt = identity_system_prompt(system_prompt)
         groq_key = getattr(settings, "GROQ_API_KEY", "") or os.getenv("GROQ_API_KEY", "")
         openrouter_key = (
             getattr(settings, "OPENROUTER_API_KEY", "")

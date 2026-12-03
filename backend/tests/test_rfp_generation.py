@@ -366,7 +366,8 @@ def test_generation_persists_progress_traceability_citations_and_export_link(mon
     assert persisted["files"][0]["filename"] == "SAP-BRIM-RFP.docx"
     assert "Document quality and verification" not in assistant.content
     assert "/generated-files/" + exported.id in assistant.content
-    assert "[R1] SAP BRIM Guide, p. 12" in assistant.content
+    assert "[R1] SAP BRIM reference R1" in assistant.content
+    assert "SAP BRIM Guide" not in assistant.content
     assert "[R1]" in final["answer"]
 
 

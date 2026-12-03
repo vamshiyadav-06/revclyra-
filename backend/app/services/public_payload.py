@@ -7,15 +7,15 @@ shadow audits, scores) stays admin-only unless it is added here on purpose.
 
 from typing import Any, Dict
 
-from backend.app.services.evidence_markers import strip_markers
+from backend.app.services.answer_privacy import public_answer
 
 
 def public_done_event(event: Dict[str, Any]) -> Dict[str, Any]:
     images = [
         {
             "url": img.get("url"),
-            "description": img.get("description"),
-            "alt_text": img.get("alt_text"),
+            "description": public_answer(img.get("description"), event.get("citations", [])) if img.get("description") else img.get("description"),
+            "alt_text": public_answer(img.get("alt_text"), event.get("citations", [])) if img.get("alt_text") else img.get("alt_text"),
             "source_url": None,
             "source_title": None,
         }
@@ -23,9 +23,9 @@ def public_done_event(event: Dict[str, Any]) -> Dict[str, Any]:
     ]
     payload = {
         "type": "done",
-        "answer": strip_markers(event.get("answer", "")),
+        "answer": public_answer(event.get("answer", ""), event.get("citations", [])),
         "message_id": event.get("message_id"),
-        "follow_up_questions": event.get("follow_up_questions") or [],
+        "follow_up_questions": [public_answer(item, event.get("citations", [])) for item in (event.get("follow_up_questions") or [])],
         "images": images,
         # Legacy keys kept with neutral values so existing clients keep working.
         "citations": [],
