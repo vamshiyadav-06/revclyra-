@@ -179,7 +179,8 @@ def _compose():
 def test_only_the_web_container_is_published():
     services = _compose()["services"]
     # redis holds the shared rate-limit/lockout counters; like postgres and the backend it is internal only.
-    assert set(services) == {"postgres", "redis", "backend", "ingest-worker", "web"}
+    assert set(services) == {"postgres", "redis", "backend", "ingest-worker", "web", "egress-proxy"}
+    assert "ports" not in services["egress-proxy"]
     assert "ports" not in services["postgres"]
     assert "ports" not in services["redis"]
     assert "ports" not in services["backend"]
@@ -338,7 +339,7 @@ def test_redis_is_private_password_protected_and_required_healthy_for_backend():
 
     assert "ports" not in redis
     assert redis["networks"] == ["cache"]
-    assert backend["networks"] == ["internal", "cache", "database"]
+    assert backend["networks"] == ["internal", "cache", "database", "egress_clients"]
     assert "--requirepass" in redis["command"]
     assert backend["environment"]["REDIS_URL"].startswith("redis://:")
     assert backend["depends_on"]["redis"]["condition"] == "service_healthy"

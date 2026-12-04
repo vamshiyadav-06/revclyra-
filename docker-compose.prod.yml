@@ -4,6 +4,8 @@
 #   ingest-worker  Document ingestion queue worker (same image); extraction and embedding run here, so
 #             "Process all" never competes with chat answers for the API container's CPU and memory.
 #   web       Caddy (frontend/Dockerfile): the React app, HTTPS for APP_DOMAIN, /api -> backend.
+#   egress-proxy  Squid allowlist proxy (docker/egress-proxy) for the backend's outbound HTTPS;
+#             OUTBOUND_HTTP_PROXY_URL=http://egress-proxy:3128. Not published.
 #
 #   cp .env.example .env        # then replace every "change-me" / example.com value
 #   docker compose up -d --build            # .env sets COMPOSE_FILE=docker-compose.prod.yml
@@ -137,6 +139,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      egress-proxy:
+        condition: service_healthy
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -149,7 +153,34 @@ services:
           cpus: "${BACKEND_CPUS:-2.0}"
           memory: ${BACKEND_MEMORY:-3g}
           pids: 256
-    networks: [internal, cache, database]
+    networks: [internal, cache, database, egress_clients]
+    logging: *default-logging
+
+  egress-proxy:
+    # Outbound HTTPS allowlist proxy (Squid). Production requires OUTBOUND_HTTP_PROXY_URL; .env sets it to
+    # http://egress-proxy:3128. Allowed hosts: docker/egress-proxy/allowed_domains.txt (rebuild after edits).
+    build:
+      context: ./docker/egress-proxy
+    image: sap-brim-egress-proxy:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    pids_limit: 64
+    healthcheck:
+      # A real HTTP request (Squid answers 403: proves it is serving and enforcing policy); not access-logged.
+      test: ["CMD", "python3", "-c", "import socket,sys; s=socket.create_connection(('127.0.0.1',3128),timeout=3); s.sendall(b'HEAD http://127.0.0.1/ HTTP/1.0'+bytes([13,10,13,10])); sys.exit(0 if s.recv(16).startswith(b'HTTP/') else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256m
+          pids: 64
+    # Reachable only by the backend (egress_clients is internal); "egress" gives it internet access.
+    networks: [egress_clients, egress]
     logging: *default-logging
 
   ingest-worker:
@@ -261,6 +292,11 @@ networks:
   # The public proxy cannot connect directly to the database.
   database:
     internal: true
+  # Backend -> egress proxy only; no route to the internet from this network itself.
+  egress_clients:
+    internal: true
+  # The egress proxy's own outbound connection.
+  egress: {}
 
 volumes:
   pgdata:

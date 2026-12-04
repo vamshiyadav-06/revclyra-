@@ -180,5 +180,7 @@ def test_application_deploy_preserves_existing_stateful_containers_before_backup
                 if line.startswith('"${COMPOSE[@]}" up ')]
     assert commands == [
         '"${COMPOSE[@]}" up -d --no-recreate postgres redis',
+        # Stateless outbound proxy; replacing it never touches data.
+        '"${COMPOSE[@]}" up -d --no-deps --no-build egress-proxy',
         '"${COMPOSE[@]}" up -d --no-deps --no-build backend ingest-worker web',
     ]
