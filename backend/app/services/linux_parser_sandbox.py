@@ -9,6 +9,19 @@ import errno
 import os
 from pathlib import Path
 import platform
+import sysconfig
+
+
+def _python_library_paths():
+    """Read only this interpreter's libraries, including managed/venv installs.
+
+    setup-python places its runtime outside /usr. Use interpreter installation
+    metadata, never request input, PYTHONPATH or arbitrary sys.path entries;
+    granting an entire tool-cache, home or repository would expose other files.
+    """
+    paths = sysconfig.get_paths()
+    return tuple(dict.fromkeys(Path(paths[name]).resolve()
+                               for name in ("stdlib", "platstdlib", "purelib", "platlib")))
 
 
 def apply_sandbox(work: Path, code_root: Path, memory_mb: int, cpu_seconds: int):
@@ -50,6 +63,7 @@ def apply_sandbox(work: Path, code_root: Path, memory_mb: int, cpu_seconds: int)
                  code_root / "backend/app", code_root / "backend/__init__.py",
                  Path("/etc/ld.so.cache"), Path("/etc/localtime"), Path("/etc/fonts"),
                  Path("/proc/self"), Path("/sys/devices/system/cpu"), Path("/dev/urandom")]]
+        paths += [(path, read) for path in _python_library_paths()]
         paths += [(work, writable), (Path("/dev/null"), (1 << 2) | (1 << 1))]
         for path, access in paths:
             if not path.exists():
