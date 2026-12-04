@@ -8,6 +8,7 @@ import subprocess
 import pytest
 
 from backend.app.config import ROOT_DIR
+from scripts.production import release_id
 
 SCRIPTS = ROOT_DIR / "scripts" / "production"
 _spec = importlib.util.spec_from_file_location("validate_env", SCRIPTS / "validate_env.py")
@@ -95,7 +96,7 @@ def test_deploy_validates_preflights_and_backs_up_before_replacing_anything():
     script = _text("deploy.sh")
     order = [script.index(marker) for marker in (
         "validate_env.py", '"${COMPOSE[@]}" build', "--expect-production --check-db",
-        "scripts/production/backup.sh", "up -d --remove-orphans")]
+        "scripts/production/backup.sh", '"${COMPOSE[@]}" up -d --no-deps --no-build backend ingest-worker web')]
     assert order == sorted(order)
 
 
@@ -116,6 +117,23 @@ def test_backup_verifies_the_dump_and_restore_check_only_drops_its_scratch_datab
     assert "documents-$stamp.tgz.enc" in restore and "generated-files-$stamp.tgz.enc" in restore
     assert 'scratch="restore_check_' in restore
     assert [m for m in re.findall(r"dropdb[^\n]*", restore) if "$scratch" not in m] == []
+    assert restore.index('backup_manifest.py verify') < restore.index('openssl enc -d')
+    assert 'backup_manifest.py sign' in backup
+    assert '"$generated" "$manifest"' in backup
+
+
+@pytest.mark.skipif(shutil.which('bash') is None, reason='bash not available')
+def test_staging_recovery_compares_non_hexadecimal_migration_revisions():
+    text = (ROOT_DIR / 'scripts/staging/test-recovery.sh').read_text(encoding='utf-8')
+    result = subprocess.run([shutil.which('bash'), '-n'], input=text.encode(), capture_output=True)
+    assert result.returncode == 0
+    # Execute the actual comparison expression for present-day migration IDs.
+    statement = next(line.strip() for line in text.splitlines() if 'test "$source_revision"' in line)
+    import os
+    environment = {**os.environ, 'source_revision': '0025_user_mfa', 'restored_revision': '0025_user_mfa'}
+    assert subprocess.run([shutil.which('bash'), '-c', statement], env=environment).returncode == 0
+    environment['restored_revision'] = '0024_document_source_path_unique'
+    assert subprocess.run([shutil.which('bash'), '-c', statement], env=environment).returncode != 0
 
 
 def test_staging_deploy_still_demands_its_locked_down_settings():
@@ -123,3 +141,44 @@ def test_staging_deploy_still_demands_its_locked_down_settings():
     for expected in ("'COMPOSE_PROJECT_NAME': 'sap_brim_staging'", "'REGISTRATION_ENABLED': 'False'",
                      "'ACCESS_MODE': 'basic_auth'", "'WEB_BIND': '127.0.0.1'"):
         assert expected in script
+
+
+def test_rebuilding_the_same_clean_commit_keeps_distinct_rollback_tags(monkeypatch, tmp_path):
+    calls = []
+
+    def git(root, *args):
+        calls.append(args)
+        return "" if args[0] == "status" else "a" * 40
+
+    monkeypatch.setattr(release_id, "_git", git)
+    first, second = release_id.create_release_tag(tmp_path), release_id.create_release_tag(tmp_path)
+    assert first != second
+    assert re.fullmatch(r"prod-a{12}-\d{8}T\d{6}Z-[0-9a-f]{8}", first)
+    assert all("--untracked-files=normal" in args for args in calls if args[0] == "status")
+
+
+@pytest.mark.parametrize("status", [" M backend/app/main.py", "?? backend/app/new_service.py"])
+def test_dirty_or_untracked_source_is_refused_before_image_build(monkeypatch, tmp_path, status):
+    monkeypatch.setattr(release_id, "_git", lambda *args: status)
+    with pytest.raises(ValueError, match="review and commit"):
+        release_id.create_release_tag(tmp_path)
+
+
+def test_production_deploy_uses_a_lock_before_building_or_replacing_images():
+    script = _text("deploy.sh")
+    assert script.index("flock -n 9") < script.index("release_id.py") < script.index('"${COMPOSE[@]}" build')
+
+
+def test_application_rollback_does_not_replace_database_or_redis():
+    lines = [line for line in _text('deploy.sh').splitlines() if 'IMAGE_TAG=$previous' in line]
+    assert len(lines) == 2
+    assert all('up -d --no-deps --no-build backend ingest-worker web' in line for line in lines)
+
+
+def test_application_deploy_preserves_existing_stateful_containers_before_backup():
+    commands = [line.strip() for line in _text('deploy.sh').splitlines()
+                if line.startswith('"${COMPOSE[@]}" up ')]
+    assert commands == [
+        '"${COMPOSE[@]}" up -d --no-recreate postgres redis',
+        '"${COMPOSE[@]}" up -d --no-deps --no-build backend ingest-worker web',
+    ]

@@ -73,6 +73,8 @@ OFF_TOPIC_ROWS = [
     },
 ]
 
+# The mandatory transaction publication guard also applies with optional stages
+# disabled. The unsupported-reference golden explicitly records that security fix.
 SIMPLE_SAP_DIRECT_REPLY = "FI-CA stands for Contract Accounts Receivable and Payable."
 
 # name -> scenario. query / offline kwargs / settings overrides / whether the stream `done` event is also captured.

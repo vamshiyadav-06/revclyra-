@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     # On shutdown, wait this long for running answers to finish and be saved (keep below the container's
     # stop_grace_period).
     SHUTDOWN_DRAIN_SECONDS: float = float(os.getenv("SHUTDOWN_DRAIN_SECONDS", "25"))
+    # Private temporary buffering for detached SSE delivery. Generation continues
+    # and saves normally if a reader disappears or delivery exceeds this budget.
+    DETACHED_STREAM_MAX_BYTES: PositiveInt = 4 * 1024 * 1024
+    # Linux production uses the kernel sandbox. Windows development preserves
+    # the existing parser path; disposable children can be explicitly opted into.
+    PARSER_PROCESS_ISOLATION: bool = os.name != "nt"
+    PARSER_REQUIRE_OS_SANDBOX: bool = True
+    PARSER_TIMEOUT_SECONDS: PositiveInt = 45
+    PARSER_MEMORY_MB: PositiveInt = 1536
+    PARSER_CPU_SECONDS: PositiveInt = 30
     HEALTH_CHECK_TIMEOUT_SECONDS: float = float(os.getenv("HEALTH_CHECK_TIMEOUT_SECONDS", "3"))
     # Apply Alembic migrations at startup (AUDIT_REPORT F-29). Convenient for development; in production
     # set False and run `alembic -c backend/alembic.ini upgrade head` as a deploy step (startup then
@@ -56,6 +66,9 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
     REFRESH_TOKEN_REUSE_GRACE_SECONDS: int = int(os.getenv("REFRESH_TOKEN_REUSE_GRACE_SECONDS", "30"))
     REFRESH_COOKIE_NAME: str = os.getenv("REFRESH_COOKIE_NAME", "sap_brim_refresh")
+    # Dedicated Fernet key for TOTP seeds. Unset disables enrollment, while
+    # already-enrolled accounts fail closed if the key is unavailable/incorrect.
+    MFA_ENCRYPTION_KEY: str = ""
     APP_DOMAIN: str = os.getenv("APP_DOMAIN", "")
     ALLOWED_ORIGINS: str = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
@@ -244,6 +257,9 @@ class Settings(BaseSettings):
     # Embedding & RAG parameters
     EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
     EMBEDDING_VERSION: str = os.getenv("EMBEDDING_VERSION", "1")
+    # Cache-first; allow a controlled snapshot download only for missing required files.
+    # HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE always take precedence.
+    EMBEDDING_ALLOW_REMOTE_DOWNLOAD: bool = True
     EMBEDDING_DIM: int = 384
     # Dense retrieval can be switched independently of the legacy chunk/message vectors.
     # Candidate profiles read from the additive chunk_embeddings sidecar table.
@@ -421,7 +437,9 @@ class Settings(BaseSettings):
         extra="allow"
     )
 
-settings = Settings()
+# Parser children receive only an explicit, non-secret settings allowlist. They
+# must never implicitly read the owner's repository-root dotenv file.
+settings = Settings(_env_file=None) if os.getenv("REVCLYRA_PARSER_CHILD") == "1" else Settings()
 
 # The one version string the API reports (root route, OpenAPI, admin system health) (audit API-19).
 APP_VERSION = "1.0.0"
@@ -466,6 +484,14 @@ def production_origin_errors(s: Settings = settings) -> list:
 def security_settings_errors(s: Settings = settings) -> list:
     """Problems that make the configured secrets unsafe; the app refuses to start on any."""
     errors = []
+    if s.MFA_ENCRYPTION_KEY:
+        try:
+            from cryptography.fernet import Fernet
+            Fernet(s.MFA_ENCRYPTION_KEY.encode("ascii"))
+        except (ValueError, UnicodeError):
+            errors.append("MFA_ENCRYPTION_KEY must be a dedicated valid Fernet key.")
+        if s.MFA_ENCRYPTION_KEY in {s.JWT_SECRET, s.ADMIN_API_KEY, s.SUPER_ADMIN_PASSWORD}:
+            errors.append("MFA_ENCRYPTION_KEY must not be reused as an authentication secret.")
     if s.JWT_ALGORITHM not in ALLOWED_JWT_ALGORITHMS:
         errors.append(f"JWT_ALGORITHM must be one of {', '.join(sorted(ALLOWED_JWT_ALGORITHMS))} (a shared-secret HMAC algorithm).")
     if not s.JWT_ISSUER.strip() or not s.JWT_AUDIENCE.strip():
@@ -481,11 +507,33 @@ def security_settings_errors(s: Settings = settings) -> list:
     ):
         errors.append(f"SUPER_ADMIN_PASSWORD must be a private password of at least {MIN_ADMIN_PASSWORD_LENGTH} characters.")
     if s.ENVIRONMENT.lower() == "production":
+        if not s.PARSER_PROCESS_ISOLATION or not s.PARSER_REQUIRE_OS_SANDBOX:
+            errors.append("Production requires PARSER_PROCESS_ISOLATION and PARSER_REQUIRE_OS_SANDBOX.")
         if s.DEBUG:
             errors.append("DEBUG must be False in production.")
+        if not s.RATE_LIMIT_ENABLED:
+            errors.append("RATE_LIMIT_ENABLED must be True in production.")
+        try:
+            redis = urlparse(s.REDIS_URL)
+            redis_valid = redis.scheme in {"redis", "rediss"} and bool(redis.hostname)
+            redis.port  # Validate malformed/out-of-range ports without logging the URL.
+        except ValueError:
+            redis_valid = False
+        if not redis_valid:
+            errors.append("REDIS_URL must specify a redis:// or rediss:// host in production; local counters are not shared.")
         errors.extend(production_origin_errors(s))
         if not s.SSRF_REQUIRE_PROXY:
             errors.append("SSRF_REQUIRE_PROXY must be True in production; configure the approved outbound egress proxy.")
+        else:
+            try:
+                proxy = urlparse(s.OUTBOUND_HTTP_PROXY_URL)
+                proxy_valid = (proxy.scheme in {"http", "https"} and bool(proxy.hostname)
+                               and proxy.path in {"", "/"} and not proxy.query and not proxy.fragment)
+                proxy.port
+            except ValueError:
+                proxy_valid = False
+            if not proxy_valid:
+                errors.append("OUTBOUND_HTTP_PROXY_URL must specify the approved HTTP(S) proxy when SSRF_REQUIRE_PROXY is True.")
         if _is_template_placeholder(urlparse(s.DATABASE_URL).password or ""):
             errors.append("DATABASE_URL still uses the template database password; set a private one (production).")
         if _is_template_placeholder(s.SUPER_ADMIN_PASSWORD):

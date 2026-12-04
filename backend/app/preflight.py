@@ -43,7 +43,8 @@ def _fallback_keys(s: Settings, provider: str) -> List[str]:
 
 
 def _provider_key(s: Settings, provider: str) -> str:
-    return getattr(s, PROVIDER_KEYS[provider], "") or s.LLM_API_KEY or next(iter(_fallback_keys(s, provider)), "")
+    legacy = s.LLM_API_KEY if provider == "openrouter" else ""
+    return getattr(s, PROVIDER_KEYS[provider], "") or legacy or next(iter(_fallback_keys(s, provider)), "")
 
 
 def check_settings(s: Settings, expect_staging: bool = False, expect_production: bool = False) -> Report:
@@ -61,6 +62,12 @@ def check_settings(s: Settings, expect_staging: bool = False, expect_production:
 
     if not (s.SUPER_ADMIN_EMAIL and s.SUPER_ADMIN_PASSWORD):
         report.warn("SUPER_ADMIN_EMAIL/SUPER_ADMIN_PASSWORD not set: no admin is created on first start")
+    elif s.SUPER_ADMIN_EMAIL:
+        from email_validator import EmailNotValidError, validate_email
+        try:
+            validate_email(s.SUPER_ADMIN_EMAIL.strip(), check_deliverability=False)
+        except EmailNotValidError:
+            report.fail("SUPER_ADMIN_EMAIL must be accepted by the login email validator")
 
     allowed = [p.strip().lower() for p in s.LLM_ALLOWED_PROVIDERS.split(",") if p.strip()]
     unknown = [p for p in allowed if p not in PROVIDER_KEYS]
@@ -117,8 +124,14 @@ def check_database(s: Settings, connect: Optional[Callable[[Settings], None]] = 
 
 def _connect(s: Settings) -> None:
     from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
 
-    engine = create_engine(s.DATABASE_URL, pool_pre_ping=True, hide_parameters=True,
+    url = make_url(s.DATABASE_URL)
+    if url.drivername == "postgresql":
+        # SQLAlchemy 2.1 selects psycopg 3 for bare URLs. Match the application's
+        # engine and its locked psycopg2 dependency instead of blocking deployment.
+        url = url.set(drivername="postgresql+psycopg2")
+    engine = create_engine(url, pool_pre_ping=True, hide_parameters=True,
                            connect_args={"connect_timeout": s.DATABASE_CONNECT_TIMEOUT})
     try:
         with engine.connect() as conn:
@@ -130,6 +143,7 @@ def _connect(s: Settings) -> None:
 def main(argv: Optional[List[str]] = None, settings_factory: Callable[[], Settings] = Settings) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check-db", action="store_true", help="also connect to DATABASE_URL")
+    parser.add_argument("--check-parser", action="store_true", help="exercise required parser containment using synthetic text")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--expect-staging", action="store_true",
                       help="require production mode, closed sign-up and rate limits")
@@ -142,6 +156,17 @@ def main(argv: Optional[List[str]] = None, settings_factory: Callable[[], Settin
         db_report = check_database(s)
         report.lines.extend(db_report.lines)
         report.failed = report.failed or db_report.failed
+    if args.check_parser:
+        try:
+            if not s.PARSER_PROCESS_ISOLATION or not s.PARSER_REQUIRE_OS_SANDBOX:
+                raise ValueError("Parser isolation must be enabled")
+            from backend.app.services.parser_isolation import parse
+            result = parse("document", filename="preflight.txt", data=b"Synthetic parser preflight")
+            if result["text"] != "Synthetic parser preflight":
+                raise ValueError("Parser output mismatch")
+            report.ok("isolated document parser")
+        except Exception as exc:
+            report.fail(f"isolated document parser unavailable ({type(exc).__name__})")
     for line in report.lines:
         print(line)
     print("PREFLIGHT FAILED" if report.failed else "PREFLIGHT PASSED")

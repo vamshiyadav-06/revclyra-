@@ -1,9 +1,9 @@
 import logging
-import gc
 import numpy as np
 from typing import List, Optional
 from backend.app.config import settings
 from backend.app.services.embedding_profiles import get_profile
+from backend.app.services.embedding_model_loader import load_once, load_sentence_transformer, model_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -11,35 +11,38 @@ import threading
 
 class EmbeddingService:
     def __init__(self):
-        self._model = None
         self.embedding_dim = settings.EMBEDDING_DIM
         self.embedding_model = settings.EMBEDDING_MODEL
         self.embedding_version = settings.EMBEDDING_VERSION
         self._query_cache: dict = {}
         self._cache_lock = threading.Lock()
-        self._profile_models = {}
+
+    def _model_key(self):
+        return ("legacy", self.embedding_model, self.embedding_version, self.embedding_dim)
 
     def _get_model(self):
-        if self._model is not None:
-            return self._model
+        return load_once(self._model_key(), self._load_model)
+
+    def _load_model(self):
         # Optional FastEmbed ONNX runtime, for machines where torch DLLs are blocked (e.g. AppLocker). fastembed is
         # deliberately NOT in requirements.txt/.lock: adding it would switch every deployment's embedding runtime.
         # Without it this import fails at once and SentenceTransformer below is used (audit AI-39, retained).
         try:
             from fastembed import TextEmbedding
             logger.info("Loading FastEmbed model: %s", self.embedding_model)
-            self._model = ("fastembed", TextEmbedding(model_name=self.embedding_model))
+            model = ("fastembed", TextEmbedding(model_name=self.embedding_model))
             logger.info("FastEmbed ONNX model loaded successfully.")
-            return self._model
+            return model
         except Exception as fe_err:
             logger.info("FastEmbed could not load configured embedding model (%s); trying SentenceTransformer.", type(fe_err).__name__)
 
         try:
-            from sentence_transformers import SentenceTransformer
-            logger.info(f"Loading embedding model: {settings.EMBEDDING_MODEL}")
-            self._model = ("st", SentenceTransformer(settings.EMBEDDING_MODEL))
+            logger.info("Loading embedding model: %s", self.embedding_model)
+            model = ("st", load_sentence_transformer(
+                self.embedding_model, allow_remote=settings.EMBEDDING_ALLOW_REMOTE_DOWNLOAD,
+            ))
             logger.info("SentenceTransformer model loaded successfully.")
-            return self._model
+            return model
         except Exception as e:
             logger.error("Could not load SentenceTransformer model (%s).", type(e).__name__)
             raise RuntimeError(f"Unable to load embedding model '{self.embedding_model}'.") from e
@@ -62,10 +65,11 @@ class EmbeddingService:
 
         tag, model = self._get_model()
         try:
-            if tag == "fastembed":
-                emb = list(model.embed([cleaned]))[0]
-            else:
-                emb = model.encode(cleaned, convert_to_numpy=True)
+            with model_runtime(self._model_key()).lock:
+                if tag == "fastembed":
+                    emb = list(model.embed([cleaned]))[0]
+                else:
+                    emb = model.encode(cleaned, convert_to_numpy=True)
             emb = np.array(emb, dtype=np.float32)
             if emb.shape != (self.embedding_dim,):
                 raise ValueError(f"Expected {self.embedding_dim} dimensions, received {emb.shape}.")
@@ -94,17 +98,18 @@ class EmbeddingService:
             else 32
         )
         try:
-            if tag == "fastembed":
-                embs = list(model.embed(cleaned_texts, batch_size=64))
-            elif opt_enabled:
-                embs = model.encode(
-                    cleaned_texts,
-                    batch_size=st_batch_size,
-                    convert_to_numpy=True,
-                    show_progress_bar=False,
-                )
-            else:
-                embs = model.encode(cleaned_texts, batch_size=32, convert_to_numpy=True)
+            with model_runtime(self._model_key()).lock:
+                if tag == "fastembed":
+                    embs = list(model.embed(cleaned_texts, batch_size=64))
+                elif opt_enabled:
+                    embs = model.encode(
+                        cleaned_texts,
+                        batch_size=st_batch_size,
+                        convert_to_numpy=True,
+                        show_progress_bar=False,
+                    )
+                else:
+                    embs = model.encode(cleaned_texts, batch_size=32, convert_to_numpy=True)
 
             if opt_enabled and tag != "fastembed":
                 arr = np.asarray(embs, dtype=np.float32)
@@ -156,30 +161,23 @@ class EmbeddingService:
 
     def _get_profile_model(self, profile_key: str):
         profile = get_profile(profile_key)
-        with self._cache_lock:
-            existing = self._profile_models.get(profile_key)
-            evict_models = existing is None and bool(self._profile_models)
-            if evict_models:
-                # A comparison may load several large encoders in one process. Keep at most
-                # one candidate model resident; retrieval matrices remain independently cached.
-                self._profile_models.clear()
-        if evict_models:
-            gc.collect()
-        if existing is not None:
-            return profile, existing
-        try:
-            from sentence_transformers import SentenceTransformer
-            logger.info("Loading embedding profile %s at pinned revision %s", profile.key, profile.revision)
-            revision = None if profile.revision == "unrecorded-local-baseline" else profile.revision
-            model = SentenceTransformer(profile.model, revision=revision, device="cpu")
-            model.max_seq_length = profile.max_length
-        except Exception as exc:
-            raise RuntimeError(
-                f"Unable to load embedding profile '{profile.key}' ({profile.model}@{profile.revision})."
-            ) from exc
-        with self._cache_lock:
-            self._profile_models.setdefault(profile_key, model)
-            return profile, self._profile_models[profile_key]
+
+        def load():
+            try:
+                logger.info("Loading embedding profile %s at pinned revision %s", profile.key, profile.revision)
+                revision = None if profile.revision == "unrecorded-local-baseline" else profile.revision
+                model = load_sentence_transformer(
+                    profile.model, revision=revision, device="cpu",
+                    allow_remote=settings.EMBEDDING_ALLOW_REMOTE_DOWNLOAD,
+                )
+                model.max_seq_length = profile.max_length
+                return model
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Unable to load embedding profile '{profile.key}' ({profile.model}@{profile.revision})."
+                ) from exc
+
+        return profile, load_once(("profile", profile), load)
 
     def embed_profile_batch(self, profile_key: str, texts: List[str], *, query: bool = False,
                             batch_size: int = 8) -> List[List[float]]:
@@ -194,10 +192,13 @@ class EmbeddingService:
         prefix = profile.query_prefix if query else ""
         cleaned = [prefix + str(text).strip() for text in texts]
         try:
-            encoded = model.encode(
-                cleaned, batch_size=batch_size, convert_to_numpy=True,
-                normalize_embeddings=True, show_progress_bar=False,
-            )
+            # ST encode/tokenizers can mutate runtime settings. Serialize use of
+            # the same encoder across chat, ingestion and service instances.
+            with model_runtime(("profile", profile)).lock:
+                encoded = model.encode(
+                    cleaned, batch_size=batch_size, convert_to_numpy=True,
+                    normalize_embeddings=True, show_progress_bar=False,
+                )
             vectors = np.asarray(encoded, dtype=np.float32)
             if vectors.shape != (len(cleaned), profile.dimensions):
                 raise ValueError(

@@ -18,6 +18,7 @@ class UserLogin(BaseModel):
     email: EmailStr
     password: str
     unlock_key: Optional[str] = Field(None, min_length=8, max_length=128)
+    mfa_code: Optional[str] = Field(None, min_length=1, max_length=64)
 
 def check_password_bytes(value: str) -> str:
     """bcrypt only reads the first 72 bytes; longer passwords are rejected instead of truncated."""

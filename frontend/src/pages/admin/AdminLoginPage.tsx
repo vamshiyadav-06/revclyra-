@@ -1,3 +1,4 @@
+import { AuthenticatorField } from '../../components/auth/AuthenticatorField';
 import React, { useEffect } from 'react';
 import { ArrowLeft, ShieldCheck, Mail, Lock, AlertCircle } from 'lucide-react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
@@ -14,7 +15,7 @@ export const AdminLoginPage: React.FC = () => {
   const location = useLocation();
 
   const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,
-    setUnlockRequired, loading, setLoading, error, setError, reveal } = useSignInForm(new URLSearchParams(location.search));
+    setUnlockRequired, mfaCode, setMfaCode, mfaRequired, setMfaRequired, loading, setLoading, error, setError, reveal } = useSignInForm(new URLSearchParams(location.search));
 
   // If already logged in as admin, redirect to /admin
   useEffect(() => {
@@ -33,10 +34,11 @@ export const AdminLoginPage: React.FC = () => {
       if (!email.trim()) throw new Error('Please enter administrator email address');
       if (!password) throw new Error('Please enter administrator password');
 
-      await adminLogin(email.trim(), password, unlockKey.trim() || undefined);
+      await (mfaCode.trim() ? adminLogin(email.trim(), password, unlockKey.trim() || undefined, mfaCode.trim()) : adminLogin(email.trim(), password, unlockKey.trim() || undefined));
       navigate('/admin', { replace: true });
     } catch (err: any) {
       if (err instanceof ApiError && err.status === 423) setUnlockRequired(true);
+      if (err instanceof ApiError && err.status === 401 && /^Authenticator or recovery code/.test(err.message)) setMfaRequired(true);
       setError(
         err.message ||
         'Authentication failed: Please verify your administrator credentials or check system permissions.'
@@ -146,7 +148,8 @@ export const AdminLoginPage: React.FC = () => {
                 </div>
               </div>
 
-              {unlockRequired && (
+              {mfaRequired && <AuthenticatorField value={mfaCode} onChange={setMfaCode} />}
+                {unlockRequired && (
                 <div>
                   <label htmlFor="admin-unlock-key" className="block text-xs font-semibold text-ink dark:text-secondary mb-1.5">
                     One-time administrator unlock key

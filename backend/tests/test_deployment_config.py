@@ -21,6 +21,37 @@ SECRET_KEYS = ("JWT_SECRET", "ADMIN_API_KEY", "SUPER_ADMIN_EMAIL", "SUPER_ADMIN_
 PRIVATE_JWT = "x" * 48
 
 
+def test_actions_use_verified_immutable_refs():
+    expected = {
+        'actions/checkout': '11d5960a326750d5838078e36cf38b85af677262',
+        'actions/setup-python': 'a26af69be951a213d495a4c3e4e4022e16d87065',
+        'actions/setup-node': '49933ea5288caeca8642d1e84afbd3f7d6820020',
+        'actions/cache': '0057852bfaa89a56745cba8c7296529d2fc39830',
+    }
+    text = (ROOT_DIR / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+    for action, sha in re.findall(r'uses:\s*([^@\s]+)@([^\s]+)', text):
+        assert expected[action] == sha
+
+
+def test_runtime_process_and_worker_health_are_bounded():
+    services = yaml.safe_load(PROD_COMPOSE.read_text(encoding='utf-8'))['services']
+    for name in ('backend', 'ingest-worker'):
+        assert services[name]['pids_limit'] == 256
+        assert services[name]['deploy']['resources']['limits']['pids'] == 256
+    assert services['ingest-worker']['healthcheck']['test'] == ['CMD', 'python', '-m', 'backend.app.ingestion.healthcheck']
+    text = BACKEND_DOCKERFILE.read_text(encoding='utf-8')
+    assert 'libseccomp2' in text and '/app/generated_files' in text
+    assert 'python:3.12.16-slim-trixie@sha256:' in text
+    assert 'libglib2.0-0t64' in text
+    assert 'a+rwX' not in text
+
+
+def test_frontend_base_images_have_immutable_registry_manifest_digests():
+    stages = re.findall(r'^FROM\s+(\S+)', FRONTEND_DOCKERFILE.read_text(encoding='utf-8'), re.MULTILINE)
+    assert len(stages) == 2
+    assert all(re.fullmatch(r'.+@sha256:[0-9a-f]{64}', stage) for stage in stages)
+
+
 def test_ci_compose_validation_passes_its_template_to_both_service_env_files():
     workflow = yaml.safe_load((ROOT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     command = workflow["jobs"]["compose"]["steps"][1]["run"]
@@ -108,6 +139,8 @@ def test_completed_production_template_passes_the_startup_checks():
         DATABASE_URL=values["DATABASE_URL"].replace("change-me-app-password", "Q2v8_private-db-pass"),
         SUPER_ADMIN_EMAIL="admin@assistant.example.com",
         SUPER_ADMIN_PASSWORD="a-private-admin-password",
+        REDIS_URL="redis://:test-only@redis:6379/0",
+        OUTBOUND_HTTP_PROXY_URL="http://approved-proxy.test:8080",
     )
     assert security_settings_errors(settings) == []
     origins = [origin.strip() for origin in settings.ALLOWED_ORIGINS.split(",")]
@@ -166,7 +199,11 @@ def test_ingestion_runs_in_its_own_worker_container_after_migrations():
     for key in ("POSTGRES_PASSWORD", "SAP_BRIM_DB_PASSWORD", "STAGING_BASIC_AUTH_HASH"):
         assert worker["environment"][key] == ""
     assert "no-new-privileges:true" in worker["security_opt"] and worker["cap_drop"] == ["ALL"]
-    assert worker["networks"] == ["internal"]  # needs the database, not Redis or the public network
+    assert worker["networks"] == ["database"]
+    assert _compose()["networks"]["database"]["internal"] is True
+    assert services['postgres']['networks'] == ['database']
+    assert 'database' not in services['web']['networks']
+    assert 'database' in backend['networks']
     assert "./knowledge_base:/app/knowledge_base" in worker["volumes"]
     limits = worker["deploy"]["resources"]["limits"]
     assert limits["cpus"] and limits["memory"] and "healthcheck" in worker
@@ -215,6 +252,7 @@ def test_backend_build_context_excludes_secrets_and_local_data():
 def test_web_image_builds_the_app_and_proxies_the_api_with_streaming():
     dockerfile = FRONTEND_DOCKERFILE.read_text(encoding="utf-8")
     assert "npm ci" in dockerfile and "npm run build" in dockerfile
+    assert 'FROM caddy:2.11.9-alpine' in dockerfile and 'RUN apk upgrade --no-cache' in dockerfile
     caddyfile = CADDYFILE.read_text(encoding="utf-8")
     api_block = caddyfile[caddyfile.index("handle /api/*"):caddyfile.index("handle /health")]
     assert "reverse_proxy backend:8000" in api_block and "flush_interval -1" in api_block
@@ -243,6 +281,7 @@ def test_completed_template_passes_the_staging_preflight(monkeypatch):
         values, JWT_SECRET=PRIVATE_JWT, OPENROUTER_API_KEY="staging-key",
         DATABASE_URL=values["DATABASE_URL"].replace("change-me-app-password", "Q2v8_private-db-pass"),
         SUPER_ADMIN_EMAIL="admin@staging.example.com", SUPER_ADMIN_PASSWORD="a-private-admin-password",
+        REDIS_URL="redis://:test-only@redis:6379/0", OUTBOUND_HTTP_PROXY_URL="http://approved-proxy.test:8080",
     )
     report = check_settings(settings, expect_staging=True)
     assert not report.failed, report.lines
@@ -299,7 +338,7 @@ def test_redis_is_private_password_protected_and_required_healthy_for_backend():
 
     assert "ports" not in redis
     assert redis["networks"] == ["cache"]
-    assert backend["networks"] == ["internal", "cache"]
+    assert backend["networks"] == ["internal", "cache", "database"]
     assert "--requirepass" in redis["command"]
     assert backend["environment"]["REDIS_URL"].startswith("redis://:")
     assert backend["depends_on"]["redis"]["condition"] == "service_healthy"
@@ -313,8 +352,20 @@ def test_every_service_has_limits_healthchecks_and_pinned_images():
         assert limits["cpus"] and limits["memory"]
     assert "healthcheck" in services["postgres"] and "healthcheck" in services["redis"] and "healthcheck" in services["web"]
     assert "HEALTHCHECK" in BACKEND_DOCKERFILE.read_text(encoding="utf-8")
-    assert re.fullmatch(r"pgvector/pgvector:\d+\.\d+\.\d+-pg16", services["postgres"]["image"])
-    assert re.fullmatch(r"redis:\d+\.\d+\.\d+-alpine", services["redis"]["image"])
+    assert services['postgres']['image'] == 'sap-brim-postgres:${IMAGE_TAG:-latest}'
+    assert services['postgres']['build']['dockerfile'] == 'docker/postgres/Dockerfile'
+    postgres_dockerfile = (ROOT_DIR / 'docker/postgres/Dockerfile').read_text(encoding='utf-8')
+    assert re.search(r'^FROM pgvector/pgvector:0\.8\.7-pg16@sha256:[a-f0-9]{64}$', postgres_dockerfile, re.M)
+    assert 'apt-get upgrade -y --no-install-recommends' in postgres_dockerfile
+    assert services['redis']['image'] == 'sap-brim-redis:${IMAGE_TAG:-latest}'
+    redis_dockerfile = (ROOT_DIR / 'docker/redis/Dockerfile').read_text(encoding='utf-8')
+    assert re.search(r'^FROM redis:8\.4\.8-alpine@sha256:[a-f0-9]{64}$', redis_dockerfile, re.M)
+    assert 'RUN apk upgrade --no-cache' in redis_dockerfile
+    for name in ('postgres', 'redis'):
+        assert services[name]['cap_drop'] == ['ALL']
+        assert services[name]['security_opt'] == ['no-new-privileges:true']
+        dockerfile = (ROOT_DIR / f'docker/{name}/Dockerfile').read_text(encoding='utf-8')
+        assert f'USER {name}' in dockerfile
     for dockerfile in (BACKEND_DOCKERFILE, FRONTEND_DOCKERFILE):
         for image in re.findall(r"^FROM (\S+)", dockerfile.read_text(encoding="utf-8"), re.MULTILINE):
             assert re.search(r":\d+\.\d+\.\d+", image), f"{dockerfile.name}: {image} is not pinned"

@@ -1,6 +1,12 @@
 # Build context for frontend/Dockerfile. Dependencies are installed inside the image with `npm ci`;
 # local env files must not leak into the build.
 node_modules/
+.venv/
+venv/
+.pytest_cache/
+playwright-report/
+test-results/
+coverage/
 dist/
 .env
 .env.*

@@ -5,6 +5,7 @@ from typing import List, Optional, Dict, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File, Form, Query, Header, Body
 from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -178,12 +179,12 @@ async def upload_documents(
         raise HTTPException(status_code=413, detail="UPLOAD_TOO_MANY_FILES")
 
     identity = str(getattr(auth, "id", "") or f"ip:{client_ip(request)}")
-    if not await asyncio.to_thread(
+    if not await run_in_threadpool(
         rate_limiter.allow, "document-upload-admin", identity, settings.UPLOAD_RATE_LIMIT_PER_MINUTE, 60
     ):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many upload requests.")
     try:
-        ticket = await asyncio.to_thread(upload_bulkhead.acquire, identity)
+        ticket = await run_in_threadpool(upload_bulkhead.acquire, identity)
     except CapacityExceeded as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail,
                             headers={"Retry-After": str(exc.retry_after)}) from None
@@ -208,7 +209,11 @@ async def upload_documents(
                 total_uploaded_bytes += file_size
                 validate_upload_signature(file.filename or "", signature_prefix)
 
-                doc_info = document_processing_service.register_uploaded_file(
+                # Hashing, optional malware scanning, disk writes and SQL are
+                # synchronous. Await their completion outside the event loop;
+                # the spool/session are never used concurrently by this request.
+                doc_info = await run_in_threadpool(
+                    document_processing_service.register_uploaded_file,
                     filename=file.filename,
                     file_bytes=spool,
                     db=db,
@@ -218,22 +223,22 @@ async def upload_documents(
                     duplicates.append({"filename": file.filename, "relative_path": relative_path,
                                        "existing_id": doc_info.get("id"), "existing_filename": doc_info.get("filename"),
                                        "requeued": doc_info.get("result") == "requeued"})
-                    audit_log.record("document_upload", "duplicate", request=request, principal=auth,
+                    await run_in_threadpool(audit_log.record, "document_upload", "duplicate", request=request, principal=auth,
                                      target=doc_info.get("id"), details={"size_bytes": file_size})
                     continue
                 registered.append(doc_info)
-                audit_log.record("document_upload", request=request, principal=auth, target=doc_info.get("id"),
+                await run_in_threadpool(audit_log.record, "document_upload", request=request, principal=auth, target=doc_info.get("id"),
                                  details={"filename": doc_info.get("filename"), "folder": doc_info.get("folder"),
                                           "size_bytes": file_size})
             except (UploadLimitError, UploadScanError, ValueError) as e:
                 logger.warning("Document upload rejected (%s)", type(e).__name__)
                 errors.append({"filename": file.filename, "error": "UPLOAD_REJECTED"})
-                audit_log.record("document_upload", "failure", request=request, principal=auth,
+                await run_in_threadpool(audit_log.record, "document_upload", "failure", request=request, principal=auth,
                                  details={"reason": type(e).__name__})
             except Exception as e:
                 logger.error("Document upload failed (%s)", type(e).__name__, exc_info=True)
                 errors.append({"filename": file.filename, "error": "UPLOAD_FAILED"})
-                audit_log.record("document_upload", "failure", request=request, principal=auth,
+                await run_in_threadpool(audit_log.record, "document_upload", "failure", request=request, principal=auth,
                                  details={"reason": type(e).__name__})
             finally:
                 if spool is not None:

@@ -1,0 +1,38 @@
+# Production rollback
+
+Run only with explicit operator approval on the identified host/project. No rollback
+was executed against production during this review. Never run volume removal or database
+downgrades as a routine application rollback.
+
+1. Stop new deployment attempts and preserve logs, the failed tag/digest, migration
+   head and health evidence. Inspect sanitized logs; do not attach environment dumps.
+2. Read `.deploy/production-image-tag` and the release record to identify the last
+   known-good immutable images. Confirm both backend and web images exist locally or
+   in the approved registry. Do not rebuild an old tag from current source.
+3. Assess schema compatibility. Migration `0025_user_mfa` is additive; older application
+   code does not enforce enrolled users' MFA. Rolling back to code before MFA therefore
+   requires keeping the service private/closed until authentication policy is satisfied.
+   Existing session revocations remain effective. Do not drop the MFA table or reset factors.
+4. After compatibility/security approval, use the exact previous image tag:
+
+   ```bash
+   IMAGE_TAG=<approved-previous-tag> docker compose -f docker-compose.prod.yml up -d \
+     --no-deps --no-build backend ingest-worker web
+   ```
+
+   PostgreSQL/Redis stay on their current images. Database engine rollback is a separate
+   approved recovery operation, not part of application rollback. Keep the same project,
+   volumes, secrets, domain and embedding profile. Do not run
+   `down -v`, re-embed documents, switch vector profiles or overwrite source documents.
+5. Verify every service health state, TLS/cookies/CORS, existing chat reads, a new JSON
+   and SSE turn, tenant boundaries, queued ingestion resumption and document download.
+   Observe error/latency/queue metrics for the agreed soak window before reopening traffic.
+6. If a data/schema recovery is needed, keep writes closed and restore into a **new**
+   isolated database/storage location using the disaster recovery guide. Verify it and
+   obtain approval before switching connections. Never restore over the live database
+   or downgrade/delete existing vectors to get an old image to start.
+
+The deployment helper leaves a failed stack running for inspection and prints the
+previous tag; it does not automatically perform a destructive rollback. A target-host
+rollback and interrupted-generation recovery rehearsal remains a release gate until
+its observed result is recorded.

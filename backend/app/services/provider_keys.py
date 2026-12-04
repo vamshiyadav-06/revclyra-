@@ -72,6 +72,10 @@ def key_slots(provider: str, primary: Optional[str]) -> List[KeySlot]:
     return slots
 
 
+class GeminiKeyBusy(TimeoutError):
+    """The legacy SDK is still serving another credential context."""
+
+
 class _GeminiKeyGate:
     """The Gemini SDK keeps one process-wide API key (``genai.configure``). Calls that use the *same* key may
     overlap freely; a call with a *different* key waits (bounded) until the others finish, so a request never
@@ -85,11 +89,13 @@ class _GeminiKeyGate:
     @contextmanager
     def use(self, key: str, wait_seconds: float = 30.0) -> Iterator[None]:
         with self._condition:
-            self._condition.wait_for(
+            available = self._condition.wait_for(
                 lambda: self._in_flight == 0 or self._active_key == key, timeout=wait_seconds
             )
-            # After a timeout we proceed rather than hang the request; the rare overlap only risks one call
-            # being counted against the neighbouring key.
+            if not available:
+                # Changing the process-global SDK key would affect the call that
+                # still owns it. Let the existing provider chain try another tier.
+                raise GeminiKeyBusy("Gemini credential context is busy")
             self._active_key = key
             self._in_flight += 1
         try:

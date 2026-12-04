@@ -19,6 +19,10 @@ stamp="${dump##*sap_brim_ai-}"
 stamp="${stamp%.dump.enc}"
 docs="$BACKUP_DIR/documents-$stamp.tgz.enc"
 generated="$BACKUP_DIR/generated-files-$stamp.tgz.enc"
+manifest="$BACKUP_DIR/backup-$stamp.manifest.json"
+# Fail closed for old unauthenticated sets. Migrate/validate legacy backups in a
+# separate recovery environment; never silently decrypt an unverified archive.
+python3 scripts/production/backup_manifest.py verify --key-file "$KEY_FILE" --manifest "$manifest" "$dump" "$docs" "$generated"
 plain_docs="$tmpdir/documents.tgz"
 plain_generated="$tmpdir/generated-files.tgz"
 

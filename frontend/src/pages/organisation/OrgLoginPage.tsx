@@ -1,3 +1,4 @@
+import { AuthenticatorField } from '../../components/auth/AuthenticatorField';
 import React, { useEffect } from 'react';
 import { AlertCircle, ArrowRight, Building2, ChevronRight, Info, KeyRound, Lock, Mail, UserRound } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -16,7 +17,7 @@ export const OrgLoginPage: React.FC = () => {
   const [searchParams] = useSearchParams();
 
   const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,
-    setUnlockRequired, loading, setLoading, error, setError, reveal } = useSignInForm(searchParams);
+    setUnlockRequired, mfaCode, setMfaCode, mfaRequired, setMfaRequired, loading, setLoading, error, setError, reveal } = useSignInForm(searchParams);
 
   // A signed-in organisation account goes to its workspace. A signed-in individual stays here: they came
   // to sign in to their organisation, and signing in below switches the session.
@@ -30,10 +31,11 @@ export const OrgLoginPage: React.FC = () => {
     setError(null);
     setLoading(true);
     try {
-      const signedIn = await orgLogin(email.trim(), password, unlockKey.trim() || undefined);
+      const signedIn = await (mfaCode.trim() ? orgLogin(email.trim(), password, unlockKey.trim() || undefined, mfaCode.trim()) : orgLogin(email.trim(), password, unlockKey.trim() || undefined));
       navigate(postSignInPath(signedIn), { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 423) setUnlockRequired(true);
+      if (err instanceof ApiError && err.status === 401 && /^Authenticator or recovery code/.test(err.message)) setMfaRequired(true);
       setError(err instanceof Error ? err.message : 'Sign-in failed. Please check your credentials.');
     } finally {
       setLoading(false);
@@ -114,7 +116,8 @@ export const OrgLoginPage: React.FC = () => {
             </small>
           </div>
 
-          {!unlockRequired ? null : (
+          {mfaRequired && <AuthenticatorField value={mfaCode} onChange={setMfaCode} />}
+                {!unlockRequired ? null : (
             <div className="auth-field">
               <label htmlFor="org-login-unlock-key">Admin unlock key</label>
               <div className="auth-input">

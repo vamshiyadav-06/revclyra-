@@ -106,6 +106,44 @@ def test_one_user_cannot_take_every_slot():
     assert bulkhead.stats()["rejected_per_user"] == 1
 
 
+def test_queued_requests_recheck_the_user_limit_when_capacity_becomes_available():
+    from concurrent.futures import ThreadPoolExecutor
+
+    bulkhead = Bulkhead("queued-owner", max_concurrent=2, max_waiting=2, wait_seconds=3, per_owner=1)
+    held = [bulkhead.acquire("other-1"), bulkhead.acquire("other-2")]
+
+    def acquire():
+        try:
+            return 200, bulkhead.acquire("alice")
+        except CapacityExceeded as exc:
+            return exc.status, None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(acquire) for _ in range(2)]
+        deadline = time.monotonic() + 2
+        while bulkhead.stats()["waiting"] < 2 and time.monotonic() < deadline:
+            time.sleep(.005)
+        try:
+            assert bulkhead.stats()["waiting"] == 2
+            # Make both global slots available before either waiter resumes.
+            with bulkhead._cond:
+                for ticket in held:
+                    ticket.release()
+            outcomes = [future.result(timeout=4) for future in futures]
+            try:
+                assert sorted(status for status, _ in outcomes) == [200, 429]
+                assert bulkhead.stats()["active"] == 1
+                assert bulkhead.stats()["rejected_per_user"] == 1
+            finally:
+                for _, ticket in outcomes:
+                    if ticket is not None:
+                        ticket.release()
+        finally:
+            for ticket in held:
+                ticket.release()
+    assert bulkhead.stats()["active"] == bulkhead.stats()["waiting"] == 0
+
+
 def test_release_is_idempotent_and_the_limit_can_be_switched_off():
     bulkhead = Bulkhead("t", max_concurrent=1, max_waiting=0, wait_seconds=0)
     ticket = bulkhead.acquire()

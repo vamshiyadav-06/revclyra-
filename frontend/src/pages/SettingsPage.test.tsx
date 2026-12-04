@@ -40,7 +40,7 @@ describe('Settings appearance', () => {
     auth.user = { id: 'test-user', name: 'Test Person', email: 'person@example.test', ...account };
     const html = renderToStaticMarkup(<MemoryRouter><SettingsPage /></MemoryRouter>);
     const sections = Array.from(html.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g), ([, heading]) => heading);
-    expect(sections).toEqual(['Account', 'Language preferences', 'Token savings', 'Saved memory', 'Appearance', 'Sign out', 'Delete account', 'Delete your account?']);
+    expect(sections).toEqual(['Account', 'Authenticator security', 'Language preferences', 'Token savings', 'Saved memory', 'Appearance', 'Sign out', 'Delete account', 'Delete your account?']);
     expect(html).toContain(`>${role}</span>`);
     expect(html).toContain('person@example.test');
     expect(html).toMatch(/<input[^>]*type="password"[^>]*required/);

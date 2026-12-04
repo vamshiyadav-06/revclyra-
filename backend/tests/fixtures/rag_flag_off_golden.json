@@ -85,7 +85,7 @@
     "verification_status": "verified"
   },
   "unsupported_answer_reference_mode": {
-    "answer": "Run transaction ZQQ_FAKE_UNBLOCK and update table ZFAKE_POSTING directly to change the posting area [E1]. Convergent Invoicing transfers invoicing documents to FI-CA [E1].",
+    "answer": "Convergent Invoicing transfers invoicing documents to FI-CA [E1].\n\n**Not confirmed by the available SAP documentation**\n- Using `ZQQ_FAKE_UNBLOCK` for this step could not be confirmed from the available documentation, so the step was removed.\n- Using `ZFAKE_POSTING` for this step could not be confirmed from the available documentation, so the step was removed.",
     "citation_chunk_ids": [
       "chunk-ci-1",
       "chunk-ci-2"

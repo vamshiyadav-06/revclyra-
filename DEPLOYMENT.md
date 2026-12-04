@@ -2,6 +2,8 @@
 
 Incident response and disaster recovery runbook: [docs/INCIDENT_RESPONSE_AND_RECOVERY.md](docs/INCIDENT_RESPONSE_AND_RECOVERY.md).
 
+Architecture review and verified deployment limits: [docs/PRODUCTION_READINESS_REVIEW_2026-12-04.md](docs/PRODUCTION_READINESS_REVIEW_2026-12-04.md). The production deploy script requires a reviewed clean Git tree, uses a unique image tag for each build, and holds a host `flock` lock across the deployment. Review and approve the pending changes before committing; no commit or deployment is performed by this review. Keep previous image tags for rollback.
+
 How to run Clyptus.AI (SAP BRIM Knowledge Assistant) on a Linux server with Docker, with HTTPS on your own domain.
 
 - Local development (database in Docker, backend and frontend on your machine): **[SETUP.md](SETUP.md)**.
@@ -54,6 +56,10 @@ The browser only ever talks to `https://<your domain>`: the app is served at `/`
 | Open ports | 22 (SSH), **80** and **443** (TCP), 443/UDP optional | Port 80 is needed for the Let's Encrypt certificate. |
 | LLM API key | at least one | Groq is the default provider: <https://console.groq.com/keys>. Gemini and OpenRouter are fallbacks. |
 | Tavily API key | optional | Web search fallback and SAP images: <https://app.tavily.com>. |
+
+The 4 GB minimum above is for a small baseline-model installation, not a BGE-M3 capacity guarantee. With BGE-M3 enabled, API and external ingestion processes each hold their own encoder plus MiniLM, retrieval matrices and metadata. Plan approximately 12–16 GB host RAM as an initial sizing estimate, then set container limits from measured peak resident memory under simultaneous chat and ingestion. Do not assume the default 3 GB API/worker limits fit a large BGE corpus. Retain free disk space for the image build, model cache, database/WAL, backups and temporary extraction; avoid building on a nearly full host.
+
+Production startup requires enabled rate limits, a valid Redis URL, `SSRF_REQUIRE_PROXY=True` and an approved `OUTBOUND_HTTP_PROXY_URL`. Compose provides the backend's Redis URL; the outbound proxy remains an operator-provisioned dependency. Validate proxy reachability and domain/redirect policy on the deployment host. Provider configuration preflight recognizes `LLM_API_KEY` only as the legacy OpenRouter alias; it is not a Groq or Gemini credential.
 
 ## 3. Prepare the server
 
@@ -466,3 +472,28 @@ After changing `requirements.txt`, regenerate the lock on Linux with Python 3.12
 - [ ] Ports 80 and 443 are open; nothing else is published (PostgreSQL and the backend are internal).
 - [ ] The smoke test in [section 8](#8-sign-in-and-check-the-deployment) passes.
 - [ ] Owner decisions in `HUMAN_ACTIONS.md` (knowledge-base licensing, approved LLM providers) are settled.
+# Production verification follow-up (2026-12-04)
+
+Use [the verification report](docs/PRODUCTION_VERIFICATION_2026-12-04.md),
+[deployment checklist](docs/runbooks/PRODUCTION_DEPLOYMENT_CHECKLIST.md),
+[rollback runbook](docs/runbooks/PRODUCTION_ROLLBACK.md) and
+[disaster recovery guide](docs/runbooks/DISASTER_RECOVERY.md) for the latest gates.
+This review does not authorize a deployment. Keep one API process/replica.
+
+Production parser children require Linux Landlock ABI >= 3 and libseccomp2; deployment
+preflight now exercises the sandbox with synthetic text. Windows development retains
+the previous parser path by default. Do not disable required production containment to
+bypass a failed preflight. Ingestion/PostgreSQL use a separate internal network; the
+public proxy cannot directly access PostgreSQL. Backend and worker have process limits.
+
+Optional TOTP enrollment is available in Settings after provisioning a dedicated
+`MFA_ENCRYPTION_KEY` in managed secrets. Enabling/disabling MFA revokes existing sessions.
+Store recovery codes securely and back up the MFA key separately. Enroll privileged
+accounts before production exposure; mandatory enrollment is an operational gate.
+Never roll back to a pre-MFA application while keeping enrolled users publicly exposed.
+
+Backups now include an authenticated manifest covering all three encrypted archives;
+restore verification runs before decryption and rejects unsigned legacy sets. Host
+Python 3.12+ is required for the manifest utility. Use a random backup key of at least
+32 bytes outside the backup directory. Coordinate database/files snapshots or quiesce
+writes; sequential dump/tar is not a consistent live-write snapshot.

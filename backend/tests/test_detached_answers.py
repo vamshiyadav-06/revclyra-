@@ -17,6 +17,8 @@ from backend.app.models.message import Message
 from backend.app.security.stream_tokens import issue_stream_token
 from backend.app.services.conversation_memory_service import conversation_memory_service
 from backend.app.services.detached_stream import detached, stream_cancellations
+from backend.app.services.detached_stream import _StreamBuffer
+from backend.app.config import settings
 from backend.tests.org_helpers import OrgFixtures, headers_for
 from backend.tests.test_chat_modes import FakeSession
 from backend.tests.test_token_savings import _fake_sprint_stream
@@ -67,6 +69,46 @@ def test_a_reader_still_gets_every_event_in_order():
     log = []
     assert list(detached(_producer(log))) == ["event-0", "event-1", "event-2"]
     assert log == ["saved", "closed"]
+
+
+def test_slow_reader_spills_privately_and_retains_event_order():
+    buffer = _StreamBuffer(512 * 1024)
+    values = [f"event-{index}-" + "x" * 4096 for index in range(32)]
+    try:
+        for value in values:
+            buffer.put(value)
+        buffer.finish()
+        assert buffer._file._rolled
+        assert [buffer.get() for _ in values] == values
+        assert buffer.written <= buffer.max_bytes
+    finally:
+        buffer.disconnect()
+    assert buffer._file.closed
+
+
+def test_over_budget_delivery_still_finishes_and_saves_the_answer(monkeypatch):
+    monkeypatch.setattr(settings, "DETACHED_STREAM_MAX_BYTES", 100)
+    saved = threading.Event()
+
+    def events():
+        for _ in range(1000):
+            yield "x" * 50
+        saved.set()
+
+    output = list(detached(events()))
+    assert any('"type":"error"' in item for item in output)
+    assert saved.wait(3), "delivery backpressure must not strand generation or its capacity ticket"
+
+
+def test_disconnected_buffer_does_not_retain_later_private_events():
+    buffer = _StreamBuffer(100)
+    buffer.put("initial")
+    buffer.disconnect()
+    for _ in range(1000):
+        buffer.put("private synthetic event")
+    buffer.finish()
+    assert buffer.written == len("initial") + 5
+    assert buffer._file.closed
 
 
 def test_stop_cancels_the_producer_before_it_saves():

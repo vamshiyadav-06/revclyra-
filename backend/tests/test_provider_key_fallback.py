@@ -325,10 +325,39 @@ def test_gate_gives_up_waiting_instead_of_hanging_a_request():
     thread.start()
     time.sleep(0.05)
     started = time.monotonic()
-    with gate.use("B", wait_seconds=0.1):
-        finished.append(time.monotonic() - started)
+    with pytest.raises(provider_keys.GeminiKeyBusy, match="busy"):
+        with gate.use("B", wait_seconds=0.1):
+            finished.append("wrong-key execution")
+    assert gate._active_key == "A" and gate._in_flight == 1
+    assert time.monotonic() - started < 0.5
     thread.join(5)
-    assert finished and finished[0] < 0.5
+    assert not finished
+    with gate.use("B", wait_seconds=0.1):
+        assert gate._active_key == "B"
+
+
+def test_busy_gemini_key_skips_calls_and_streams_without_changing_credentials(monkeypatch):
+    from contextlib import contextmanager
+
+    @contextmanager
+    def busy(*args, **kwargs):
+        raise provider_keys.GeminiKeyBusy("Gemini credential context is busy")
+        yield
+
+    called = []
+    monkeypatch.setattr(provider_keys.gemini_key_gate, "use", busy)
+    monkeypatch.setattr(service, "gemini_api_key", K1)
+    assert service._rotate_keys("gemini", None, lambda slot: called.append(slot)) is None
+    assert list(service._stream_with_keys("gemini", service._get_models("gemini"), lambda slot: called.append(slot))) == []
+    assert called == []
+
+
+@pytest.mark.parametrize("provider", ["groq", "gemini"])
+def test_preflight_legacy_openrouter_alias_does_not_certify_other_providers(provider):
+    from backend.app import preflight
+
+    values = SimpleNamespace(LLM_API_KEY="openrouter-only", **{f"{provider.upper()}_API_KEY": ""})
+    assert preflight._provider_key(values, provider) == ""
 
 
 # ----------------------------------------------------------------------------- privacy and preflight
