@@ -63,6 +63,10 @@ def _model_list(raw: str) -> List[str]:
 
 def _prepare_image(file_bytes: bytes) -> Tuple[str, int, int]:
     """Validate the image and return (data URI, width, height), downscaled for the vision API."""
+    from backend.app.services.parser_isolation import enabled, parse
+    if enabled():
+        result = parse("vision_image", filename="image", data=file_bytes)
+        return result[0], result[1], result[2]
     from PIL import Image, ImageOps
 
     try:

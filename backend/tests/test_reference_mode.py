@@ -105,7 +105,7 @@ def _forbid(*_a, **_k):
 def test_reference_mode_does_not_repair_or_strip_a_corrected_answer(reference, monkeypatch):
     monkeypatch.setattr(llm_service, "repair_answer", _forbid)
     monkeypatch.setattr(rag_module, "apply_guard", _forbid)
-    answer = "In standard SAP a billable item is invoiced first, then posted [E1]. Use FPXX to check it."
+    answer = "In standard SAP a billable item is invoiced first, then posted [E1]. Check the business context."
     final, verification, repair, status = rag_service._finalize_answer(
         "q", answer, EVIDENCE, "knowledge_base", None, None, verification=dict(FAILING),
     )

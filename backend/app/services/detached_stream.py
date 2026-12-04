@@ -16,11 +16,13 @@ the saved partial answer (the existing "interrupted" upgrade in messages.py).
 import contextvars
 import hashlib
 import logging
-import queue
+import struct
+import tempfile
 import threading
 import time
 from typing import Dict, Iterator, Optional
 
+from backend.app.config import settings
 from backend.app.services.capacity import take_current_ticket
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,66 @@ logger = logging.getLogger(__name__)
 # Matches the stream token lifetime (security/stream_tokens.py): an older id cannot be used to stop anything.
 CANCELLATION_TTL_SECONDS = 2 * 60 * 60
 _END = object()
+_OVERFLOW = object()
+_DELIVERY_ERROR = 'data: {"type":"error","message":"Live updates exceeded the delivery limit. The answer will continue saving; reopen this chat shortly."}\n\n'
+
+
+class _StreamBuffer:
+    """Bound both RAM and temporary storage without blocking a detached producer.
+
+    A length-prefixed sequential spool needs no unbounded per-event index. The
+    temporary file is private/automatically deleted and never exposed as a URL.
+    A disconnected/over-budget reader stops delivery, not answer persistence.
+    """
+    def __init__(self, max_bytes: int):
+        self._condition = threading.Condition()
+        self._file = tempfile.SpooledTemporaryFile(max_size=min(64 * 1024, max_bytes), mode="w+b")
+        self.max_bytes = max_bytes
+        self.written = self.read_offset = 0
+        self.finished = self.disconnected = self.overflow = False
+
+    def put(self, event):
+        with self._condition:
+            if self.disconnected or self.overflow:
+                return
+            binary = isinstance(event, bytes)
+            payload = event if binary else event.encode("utf-8")
+            if self.written + len(payload) + 5 > self.max_bytes:
+                self.overflow = True
+            else:
+                try:
+                    self._file.seek(self.written)
+                    self._file.write(struct.pack(">I?", len(payload), binary))
+                    self._file.write(payload)
+                    self.written += len(payload) + 5
+                except OSError:
+                    self.overflow = True
+            if self.overflow:
+                self._file.close()
+            self._condition.notify_all()
+
+    def get(self):
+        with self._condition:
+            self._condition.wait_for(lambda: self.finished or self.overflow or self.written > self.read_offset)
+            if self.overflow:
+                return _OVERFLOW
+            if self.read_offset == self.written:
+                return _END
+            self._file.seek(self.read_offset)
+            length, binary = struct.unpack(">I?", self._file.read(5))
+            payload = self._file.read(length)
+            self.read_offset += 5 + length
+            return payload if binary else payload.decode("utf-8")
+
+    def finish(self):
+        with self._condition:
+            self.finished = True
+            self._condition.notify_all()
+
+    def disconnect(self):
+        with self._condition:
+            self.disconnected = True
+            self._file.close()
 
 
 class StreamCancellations:
@@ -73,7 +135,7 @@ def detached(events: Iterator[str], stream_id: Optional[str] = None) -> Iterator
 
 
 def _detached(events: Iterator[str], stream_id: Optional[str], ticket) -> Iterator[str]:
-    channel: "queue.Queue[object]" = queue.Queue()
+    channel = _StreamBuffer(int(settings.DETACHED_STREAM_MAX_BYTES))
     context = contextvars.copy_context()
 
     def produce() -> None:
@@ -95,11 +157,27 @@ def _detached(events: Iterator[str], stream_id: Optional[str], ticket) -> Iterat
             finally:
                 if ticket is not None:
                     ticket.release()
-                channel.put(_END)
+                channel.finish()
 
-    threading.Thread(target=context.run, args=(produce,), name="answer-stream", daemon=True).start()
-    while True:
-        item = channel.get()
-        if item is _END:
-            return
-        yield item  # type: ignore[misc]
+    try:
+        threading.Thread(target=context.run, args=(produce,), name="answer-stream", daemon=True).start()
+    except BaseException:
+        channel.disconnect()
+        if ticket is not None:
+            ticket.release()
+        close = getattr(events, "close", None)
+        if close is not None:
+            close()
+        raise
+    try:
+        while True:
+            item = channel.get()
+            if item is _END:
+                return
+            if item is _OVERFLOW:
+                logger.warning("Detached stream delivery budget exhausted; generation continues without live delivery")
+                yield _DELIVERY_ERROR
+                return
+            yield item
+    finally:
+        channel.disconnect()

@@ -15,6 +15,21 @@ from backend.app.security.url_policy import UrlPolicyError, pin_url
 
 logger = logging.getLogger(__name__)
 
+# A redirect to another approved origin is not permission to disclose credentials
+# intended for the first origin. Retain only ordinary resource-negotiation headers.
+_CROSS_ORIGIN_HEADERS = frozenset({
+    "accept", "accept-language", "user-agent", "range", "if-none-match", "if-modified-since",
+})
+
+
+def _origin(url: str) -> tuple:
+    try:
+        parsed = urlsplit(url)
+        host = (parsed.hostname or "").rstrip(".").encode("idna").decode("ascii").lower()
+        return parsed.scheme.lower(), host, parsed.port or 443
+    except (ValueError, UnicodeError) as exc:
+        raise SafeHttpError("The redirect destination is invalid.") from exc
+
 
 class SafeHttpError(RuntimeError):
     """Safe outbound HTTP failure without leaking credentials or response bodies."""
@@ -60,6 +75,7 @@ class SafeHttpClient:
         allowed_content_types: set[str] | None = None,
     ) -> Iterator[SafeHttpResponse]:
         current = url
+        forward_headers = dict(headers or {})
         for redirect_count in range(self.max_redirects + 1):
             try:
                 validated = validate_destination(current, self.policy)
@@ -77,10 +93,10 @@ class SafeHttpClient:
             if proxy:
                 client_kwargs["proxy"] = proxy
                 request_url = validated.url
-                request_headers = dict(headers or {})
+                request_headers = dict(forward_headers)
             else:
                 request_url = pin_url(validated, validated.pinned_address)
-                request_headers = dict(headers or {})
+                request_headers = dict(forward_headers)
                 request_headers["Host"] = validated.hostname
             request_headers.setdefault("User-Agent", "Clyptus-SafeHttp/1.0")
             client = httpx.Client(**client_kwargs)
@@ -102,6 +118,15 @@ class SafeHttpClient:
                     next_url = urljoin(validated.url, location)
                     if urlsplit(next_url).scheme.lower() != "https":
                         raise SafeHttpError("HTTPS redirects cannot downgrade to HTTP.")
+                    if _origin(next_url) != _origin(validated.url):
+                        if method.upper() not in {"GET", "HEAD"} or content is not None:
+                            # JSON bodies can contain API keys and private prompts;
+                            # removing Authorization alone cannot protect them.
+                            raise SafeHttpError("Refusing a cross-origin redirect of a request body or unsafe method.")
+                        forward_headers = {
+                            key: value for key, value in forward_headers.items()
+                            if key.lower() in _CROSS_ORIGIN_HEADERS
+                        }
                     current = next_url
                     continue
                 if response.status_code >= 400:

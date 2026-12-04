@@ -1,4 +1,5 @@
 from backend.app.models.user import User
+from backend.app.models.user_mfa import UserMfa
 from backend.app.models.chat import Chat
 from backend.app.models.project import Project
 from backend.app.models.user_memory import UserMemory
@@ -30,6 +31,7 @@ from backend.app.models.document_discovery import DocumentDiscoverySession
 
 __all__ = [
     "User",
+    "UserMfa",
     "Chat",
     "Project",
     "UserMemory",

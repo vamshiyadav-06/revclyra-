@@ -65,6 +65,9 @@ settings.RETRIEVAL_CACHE_WARMUP = False
 
 # No in-process ingestion worker threads polling the test database; tests of the worker start one explicitly.
 settings.INGESTION_WORKER_MODE = "off"
+# Ordinary unit tests patch parser libraries in-process. Dedicated isolation
+# regressions explicitly enable disposable children; production defaults stay on.
+settings.PARSER_PROCESS_ISOLATION = False
 
 # The suite must never reach a live provider. A developer's .env normally holds real provider and web-search
 # keys, and a test that runs an unstubbed code path (e.g. a strict-grounding repair call) would spend real tokens.
@@ -83,6 +86,32 @@ for _key_name in _PROVIDER_KEY_SETTINGS:
 
 
 import pytest
+
+
+@pytest.fixture(params=[False, pytest.param(
+    True, marks=pytest.mark.skipif(os.getenv("RUN_CACHED_EMBEDDING_TESTS") != "1",
+                                 reason="set RUN_CACHED_EMBEDDING_TESTS=1 for real cached encoders"),
+)])
+def cached_encoder_check(request, monkeypatch):
+    """Opt-in actual weights at the same HTTP/ingestion boundaries as the fakes."""
+    attempts = []
+    if request.param:
+        import httpx
+        import httpx2
+        from huggingface_hub import constants
+
+        monkeypatch.setattr(settings, "EMBEDDING_ALLOW_REMOTE_DOWNLOAD", False)
+        monkeypatch.setattr(constants, "HF_HUB_OFFLINE", True)
+        monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
+
+        def no_network(*args, **kwargs):
+            attempts.append(1)
+            raise AssertionError("cached encoder check attempted an HTTP request")
+
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", no_network)
+        monkeypatch.setattr(httpx2.HTTPTransport, "handle_request", no_network)
+    yield request.param
+    assert not attempts
 
 
 def pytest_addoption(parser):

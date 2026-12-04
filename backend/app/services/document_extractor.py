@@ -311,7 +311,8 @@ class PDFPageReader:
 @contextmanager
 def open_knowledge_pdf_reader(path: Path) -> Iterator[Optional[PDFPageReader]]:
     """Context manager that opens a PDF once per attempt and binds it to the current thread."""
-    if not getattr(settings, "INGESTION_PHASE3_PDF_REUSE_ENABLED", True):
+    from backend.app.services.parser_isolation import enabled
+    if enabled() or not getattr(settings, "INGESTION_PHASE3_PDF_REUSE_ENABLED", True):
         yield None
         return
     reader = PDFPageReader(path)
@@ -335,6 +336,9 @@ def _get_bound_pdf_reader(path: Path) -> Optional[PDFPageReader]:
 
 def pdf_page_count(path: Path) -> int:
     """Number of pages, read from the file without loading page content (PyMuPDF, then pypdf)."""
+    from backend.app.services.parser_isolation import enabled, parse
+    if enabled():
+        return parse("pdf_count", path=path)
     bound = _get_bound_pdf_reader(path)
     if bound is not None:
         return bound.page_count
@@ -368,6 +372,9 @@ def extract_pdf_pages(path: Path, first_page: int, last_page: int,
     """Cleaned text of pages first_page..last_page (1-based, inclusive), the same per-page result as
     extract_from_pdf. Only that range is read, so memory stays bounded for very large documents. Knowledge-base
     ingestion passes clean=clean_knowledge_text. A last_page beyond the document stops at its last page."""
+    from backend.app.services.parser_isolation import enabled, parse
+    if enabled():
+        return parse("pdf_pages", path=path, first=first_page, last=last_page, knowledge=clean is clean_knowledge_text)
     bound = _get_bound_pdf_reader(path)
     if bound is not None:
         return bound.extract_pages(first_page, last_page, clean=clean)
@@ -521,7 +528,12 @@ def _get_ocr_engine():
         raise ValueError(
             "PNG OCR is unavailable. Install the backend OCR dependencies and restart the API."
         ) from exc
-    return RapidOCR()
+    # ONNX's automatic thread pools follow host CPU count, not this parser's
+    # address-space/process budget. Bound both pools inside each isolated job.
+    return RapidOCR(params={
+        "EngineConfig.onnxruntime.intra_op_num_threads": 1,
+        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+    })
 
 
 def _ocr_image(
@@ -925,6 +937,9 @@ def extract_document(filename: str, file_bytes: bytes) -> Dict[str, Any]:
     Main extraction dispatcher. Reads PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx/.xlsm), OpenDocument,
     HTML, RTF, images (OCR), ZIP archives, and any plain-text-like file (data, configuration, logs, source code).
     """
+    from backend.app.services.parser_isolation import enabled, parse
+    if enabled():
+        return parse("document", filename=filename, data=file_bytes)
     ext = Path(filename).suffix.lower().lstrip(".")
     if not ext:
         ext = "txt"

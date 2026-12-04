@@ -11,6 +11,7 @@ import { useAppearance } from '../hooks/useAppearance';
 import { SettingsSection } from '../components/ui/SettingsSection';
 import { DeleteAccountSetting } from '../components/ui/DeleteAccountSetting';
 import './settings-page.css';
+import { AuthenticatorSetting } from '../components/auth/AuthenticatorSetting';
 
 
 interface SettingsPageProps {
@@ -78,6 +79,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ signOutPath }) => {
           </div>
         </div>
       </SettingsSection>
+
+      <AuthenticatorSetting />
 
       <LanguageCard
         value={user?.preferred_language ?? 'en'}

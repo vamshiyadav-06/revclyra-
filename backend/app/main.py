@@ -22,6 +22,7 @@ from backend.app.database import init_db, SessionLocal, DatabaseConnectionError,
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.capacity import BUSY_DETAIL, answer_bulkhead, sizing_warning
 from backend.app.api.auth import router as auth_router
+from backend.app.api.mfa import router as mfa_router
 from backend.app.api.chats import router as chats_router
 from backend.app.api.generated_files import router as generated_files_router
 from backend.app.api.projects import router as projects_router
@@ -244,6 +245,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 # Include routers
 app.include_router(auth_router, prefix=settings.API_V1_STR)
+app.include_router(mfa_router, prefix=settings.API_V1_STR)
 app.include_router(chats_router, prefix=settings.API_V1_STR)
 app.include_router(generated_files_router, prefix=settings.API_V1_STR)
 app.include_router(projects_router, prefix=settings.API_V1_STR)

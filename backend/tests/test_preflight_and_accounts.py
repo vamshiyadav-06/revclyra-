@@ -12,6 +12,7 @@ from backend.app.preflight import check_database, check_settings, main
 from backend.app.security.auth import verify_password
 
 PRIVATE = {
+    "PARSER_PROCESS_ISOLATION": True, "PARSER_REQUIRE_OS_SANDBOX": True,
     "JWT_SECRET": "j" * 48,
     "ADMIN_API_KEY": "",
     "SUPER_ADMIN_EMAIL": "admin@staging.example.com",
@@ -24,6 +25,7 @@ PRIVATE = {
     "OUTBOUND_HTTP_PROXY_URL": "http://proxy.staging.example.com:8080",
     "REGISTRATION_ENABLED": False,
     "RATE_LIMIT_ENABLED": True,
+    "REDIS_URL": "redis://:test-only@redis:6379/0",
     "LLM_ALLOWED_PROVIDERS": "groq,gemini,openrouter",
     "GROQ_API_KEY": "", "GEMINI_API_KEY": "", "OPENROUTER_API_KEY": "or-test-key", "LLM_API_KEY": "",
     "WEB_FALLBACK_ENABLED": False, "WEB_SEARCH_API_KEY": "",
@@ -32,6 +34,31 @@ PRIVATE = {
 
 def _settings(**overrides):
     return Settings(_env_file=None, **{**PRIVATE, **overrides})
+
+
+def test_parser_preflight_exercises_child_and_fails_closed(monkeypatch, capsys):
+    from backend.app.services import parser_isolation
+    seen = []
+    def parse(*args, **kwargs):
+        seen.append((args, kwargs))
+        return {'text': 'Synthetic parser preflight'}
+    monkeypatch.setattr(parser_isolation, 'parse', parse)
+    factory = lambda: _settings(PARSER_PROCESS_ISOLATION=True, PARSER_REQUIRE_OS_SANDBOX=True)
+    assert main(['--expect-production', '--check-parser'], settings_factory=factory) == 0
+    assert len(seen) == 1 and seen[0][1]['data'] == b'Synthetic parser preflight'
+    def fail(*args, **kwargs):
+        raise RuntimeError('synthetic private diagnostic must not be printed')
+    monkeypatch.setattr(parser_isolation, 'parse', fail)
+    assert main(['--expect-production', '--check-parser'], settings_factory=factory) == 1
+    output = capsys.readouterr().out
+    assert 'isolated document parser unavailable' in output
+    assert 'synthetic private diagnostic' not in output
+
+
+def test_preflight_rejects_an_administrator_address_that_cannot_sign_in():
+    report = check_settings(_settings(SUPER_ADMIN_EMAIL='invalid-private-value'))
+    assert report.failed and any('SUPER_ADMIN_EMAIL must be accepted' in value for value in report.lines)
+    assert all('invalid-private-value' not in value for value in report.lines)
 
 
 def test_a_complete_staging_configuration_passes(monkeypatch):
@@ -72,6 +99,31 @@ def test_report_never_contains_secret_values():
         settings, connect=lambda s: (_ for _ in ()).throw(RuntimeError(s.DATABASE_URL))).lines)
     for value in ("short-secret-value", "Q2v8_private-db", "or-test-key", "a-private-admin-password"):
         assert value not in lines
+
+
+def test_database_preflight_uses_the_shipped_psycopg2_driver(monkeypatch):
+    from sqlalchemy.engine import make_url
+    import sqlalchemy
+    from backend.app.preflight import _connect
+
+    observed = []
+
+    class Connection:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def execute(self, statement): observed.append(str(statement))
+
+    class Engine:
+        def connect(self): return Connection()
+        def dispose(self): observed.append("disposed")
+
+    def create(url, **kwargs):
+        observed.append(make_url(url).drivername)
+        return Engine()
+
+    monkeypatch.setattr(sqlalchemy, "create_engine", create)
+    _connect(_settings())
+    assert observed == ["postgresql+psycopg2", "SELECT 1", "disposed"]
 
 
 def test_main_exit_codes_and_database_check(capsys, monkeypatch):

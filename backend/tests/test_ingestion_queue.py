@@ -184,6 +184,56 @@ def _ctx(worker="w-test", stop_after_checks=None):
 
 # ----------------------------------------------------------------------------- segments, checkpoints, promotion
 
+def test_ingestion_and_chat_reuse_the_same_pinned_profile_encoder(kb, monkeypatch, cached_encoder_check):
+    import importlib
+    from backend.app.services import embedding_model_loader as loader
+    from backend.app.services.embedding_profiles import get_profile
+    from backend.app.services.embedding_service import EmbeddingService
+    from backend.app.models.chunk_embedding import ChunkEmbedding
+
+    calls = []
+    profile = get_profile("bge_m3")
+
+    class Encoder:
+        def encode(self, texts, **kwargs):
+            return np.ones((len(texts), profile.dimensions), dtype=np.float32)
+
+    def construct(*args, **kwargs):
+        calls.append(kwargs)
+        return loader.load_sentence_transformer(*args, **kwargs) if cached_encoder_check else Encoder()
+
+    monkeypatch.setattr(loader, "_runtimes", {})
+    monkeypatch.setattr(importlib.import_module("backend.app.services.embedding_service"),
+                        "load_sentence_transformer", construct)
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    if cached_encoder_check:
+        # The ordinary queue fixture stubs legacy vectors; opt-in verification
+        # exercises both real legacy and real pinned sidecar encoding instead.
+        monkeypatch.setattr(dps.embedding_service, "embed_batch", EmbeddingService().embed_batch)
+    query = EmbeddingService().embed_profile_batch("bge_m3", ["SAP BRIM invoicing"], query=True)
+    assert len(query[0]) == profile.dimensions
+    text = PAGE_TEXT + f" Unique encoder lifecycle {'real' if cached_encoder_check else 'synthetic'} verification."
+    doc_id = kb.add("encoder-lifecycle.txt", content=text)
+    job_id, added, _ = _enqueue([doc_id])
+    assert added == 1
+    task_id = _claim(job_id)
+    ctx, holder = _ctx()
+    holder["id"] = task_id
+    assert run_task(task_id, SessionLocal, ctx) == "completed"
+    chunks = _chunks(doc_id)
+    assert chunks
+    with SessionLocal() as db:
+        rows = db.query(ChunkEmbedding).filter(ChunkEmbedding.chunk_id.in_([c.id for c in chunks])).all()
+        assert len(rows) == len(chunks)
+        assert all(row.model_revision == profile.revision and row.dimensions == 1024 for row in rows)
+        by_id = {chunk.id: chunk for chunk in chunks}
+        for row in rows:
+            expected = EmbeddingService().embed_profile_batch("bge_m3", [by_id[row.chunk_id].chunk_text])[0]
+            assert np.allclose(row.embedding, expected, atol=1e-6)
+    assert sum(call.get("revision") == profile.revision for call in calls) == 1
+    assert len(calls) == (2 if cached_encoder_check else 1)
+
+
 def test_large_pdf_resumes_from_its_checkpoint_and_is_invisible_until_complete(kb, monkeypatch):
     doc_id = kb.add("big-guide.pdf", pdf_pages=5)
     ranges = []

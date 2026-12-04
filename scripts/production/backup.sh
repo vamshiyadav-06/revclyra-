@@ -19,6 +19,9 @@ stamp="$(date +%F-%H%M%S)"
 dump="$BACKUP_DIR/sap_brim_ai-$stamp.dump.enc"
 docs="$BACKUP_DIR/documents-$stamp.tgz.enc"
 generated="$BACKUP_DIR/generated-files-$stamp.tgz.enc"
+manifest="$BACKUP_DIR/backup-$stamp.manifest.json"
+python3 -c 'import pathlib,sys; k=pathlib.Path(sys.argv[1]).resolve(); d=pathlib.Path(sys.argv[2]).resolve(); sys.exit(1 if k.is_relative_to(d) or len(k.read_bytes().strip()) < 32 else 0)' "$KEY_FILE" "$BACKUP_DIR" \
+  || { echo "Backup failed: use a separate key file containing at least 32 bytes." >&2; exit 1; }
 tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/clyptus-backup.XXXXXX")"
 trap 'rm -rf "$tmpdir"' EXIT
 
@@ -59,13 +62,15 @@ for pair in \
   mv "$encrypted.partial" "$encrypted"
 done
 
+python3 scripts/production/backup_manifest.py sign --key-file "$KEY_FILE" --manifest "$manifest" "$dump" "$docs" "$generated"
+
 if [[ -n "${BACKUP_UPLOAD_CMD:-}" ]]; then
-  for file in "$dump" "$docs" "$generated"; do
+  for file in "$dump" "$docs" "$generated" "$manifest"; do
     bash -c "$BACKUP_UPLOAD_CMD" _ "$file" || { echo "Backup kept locally, but the upload of $file FAILED." >&2; exit 2; }
   done
 else
   echo "WARN: BACKUP_UPLOAD_CMD is not set; backups exist only on this server." >&2
 fi
 
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'sap_brim_ai-*.dump.enc' -o -name 'documents-*.tgz.enc' -o -name 'generated-files-*.tgz.enc' \) -mtime +"$KEEP_DAYS" -delete
+find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'sap_brim_ai-*.dump.enc' -o -name 'documents-*.tgz.enc' -o -name 'generated-files-*.tgz.enc' -o -name 'backup-*.manifest.json' \) -mtime +"$KEEP_DAYS" -delete
 echo "Backup written: $dump ($(du -h "$dump" | cut -f1)); older than $KEEP_DAYS days pruned."

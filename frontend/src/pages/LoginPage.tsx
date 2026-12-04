@@ -1,3 +1,4 @@
+import { AuthenticatorField } from '../components/auth/AuthenticatorField';
 import React, { useState, useEffect } from 'react';
 import { AlertCircle, ArrowRight, Building2, Lock, Mail, ShieldCheck, User } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -40,7 +41,7 @@ export const LoginPage: React.FC = () => {
 
   const [name, setName] = useState('');
   const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,
-    setUnlockRequired, loading, setLoading, error, setError, reveal } = useSignInForm(searchParams);
+    setUnlockRequired, mfaCode, setMfaCode, mfaRequired, setMfaRequired, loading, setLoading, error, setError, reveal } = useSignInForm(searchParams);
   const isRegister = mode === 'register';
   const justCreated = !isRegister && searchParams.get('created') === '1';
 
@@ -57,6 +58,8 @@ export const LoginPage: React.FC = () => {
     reveal.hide();
     setUnlockRequired(false);
     setUnlockKey('');
+    setMfaCode('');
+    setMfaRequired(false);
     // The "Account created" note belongs to the moment after sign-up only.
     if (searchParams.has('created')) navigate(`/login?mode=${next}`, { replace: true });
   };
@@ -68,7 +71,7 @@ export const LoginPage: React.FC = () => {
 
     try {
       if (mode === 'login') {
-        await login(email.trim(), password, unlockKey.trim() || undefined);
+        await (mfaCode.trim() ? login(email.trim(), password, unlockKey.trim() || undefined, mfaCode.trim()) : login(email.trim(), password, unlockKey.trim() || undefined));
         navigate('/app', { replace: true });
       } else {
         if (!name.trim()) throw new Error('Please enter your full name');
@@ -79,6 +82,7 @@ export const LoginPage: React.FC = () => {
       }
     } catch (err: any) {
       if (err instanceof ApiError && err.status === 423) setUnlockRequired(true);
+      if (err instanceof ApiError && err.status === 401 && /^Authenticator or recovery code/.test(err.message)) setMfaRequired(true);
       setError(err.message || 'Authentication failed. Please verify your credentials.');
     } finally {
       setLoading(false);
@@ -215,6 +219,7 @@ export const LoginPage: React.FC = () => {
                   )}
                 </div>
 
+                {mfaRequired && <AuthenticatorField value={mfaCode} onChange={setMfaCode} />}
                 {!isRegister && unlockRequired && (
                   <div className="auth-field">
                     <label htmlFor="auth-unlock-key">Admin unlock key</label>

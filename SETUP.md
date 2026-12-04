@@ -258,7 +258,7 @@ On startup the backend:
 4. creates the super admin from `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` if that e-mail does not exist yet (an existing account is never changed or promoted);
 5. builds the in-memory retrieval index in a background thread.
 
-The first start also downloads the embedding model. Once it is cached, setting the environment variable `HF_HUB_OFFLINE=1` skips the Hugging Face online check and saves a few seconds per start.
+Embedding models load lazily on first use. The backend validates the cached SentenceTransformer snapshot and loads it by local path without Hugging Face requests. Each process keeps one encoder per embedding identity/profile, shared by chat and ingestion threads. Required files missing from a remote-model cache may be downloaded once by the loader; optional legacy `2_Normalize/config.json` is not required or synthesized. Set `EMBEDDING_ALLOW_REMOTE_DOWNLOAD=false` to forbid this fallback, or `HF_HUB_OFFLINE=1` / `TRANSFORMERS_OFFLINE=1` for library-wide offline operation. Offline startup can succeed without the model, but embedding work fails closed if required files are missing. Production images preload the legacy model and selected pinned profile during the build, then run with `HF_HUB_OFFLINE=1`; rebuild the image to populate a missing profile. Changing a model or profile remains an operator decision and does not rewrite existing vectors.
 
 Check it (in a second terminal):
 

@@ -120,3 +120,38 @@ def test_proxy_requirement_fails_closed(monkeypatch):
     monkeypatch.setattr("backend.app.security.ssrf_protection.settings.OUTBOUND_HTTP_PROXY_URL", "")
     with pytest.raises(SafeHttpError, match="proxy"):
         safe_http("sap").get_bytes("https://help.sap.com/")
+
+
+def test_cross_origin_get_redirect_does_not_forward_credentials(monkeypatch):
+    resolve_to(monkeypatch, {"help.sap.com": PUBLIC, "community.sap.com": PUBLIC})
+    FakeClient.responses = [FakeResponse(302, {"location": "https://community.sap.com/next"}), FakeResponse(200, body=b"ok")]
+    FakeClient.calls = []
+    monkeypatch.setattr(safe_http_module.httpx, "Client", FakeClient)
+    _, _, body = safe_http("sap").get_bytes("https://help.sap.com/start", headers={
+        "aUtHoRiZaTiOn": "Bearer test-credential", "Cookie": "session=test", "X-Api-Key": "test-key",
+        "Accept": "text/plain",
+    })
+    assert body == b"ok"
+    sent = {key.lower(): value for key, value in FakeClient.calls[1][2]["headers"].items()}
+    assert not {"authorization", "cookie", "x-api-key"} & sent.keys()
+    assert sent["accept"] == "text/plain"
+
+
+def test_same_origin_redirect_preserves_credentials(monkeypatch):
+    resolve_to(monkeypatch, {"help.sap.com": PUBLIC})
+    FakeClient.responses = [FakeResponse(307, {"location": "/next"}), FakeResponse(200, body=b"ok")]
+    FakeClient.calls = []
+    monkeypatch.setattr(safe_http_module.httpx, "Client", FakeClient)
+    safe_http("sap").get_bytes("https://help.sap.com/start", headers={"Authorization": "Bearer test-credential"})
+    assert FakeClient.calls[1][2]["headers"]["Authorization"] == "Bearer test-credential"
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_cross_origin_post_redirect_cannot_replay_secrets_or_prompts(monkeypatch, status):
+    resolve_to(monkeypatch, {"help.sap.com": PUBLIC, "community.sap.com": PUBLIC})
+    FakeClient.responses = [FakeResponse(status, {"location": "https://community.sap.com/next"}), FakeResponse(200)]
+    FakeClient.calls = []
+    monkeypatch.setattr(safe_http_module.httpx, "Client", FakeClient)
+    with pytest.raises(SafeHttpError, match="cross-origin"):
+        safe_http("sap").post_json("https://help.sap.com/start", {"api_key": "test-secret", "prompt": "private synthetic text"})
+    assert len(FakeClient.calls) == 1

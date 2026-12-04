@@ -3,7 +3,7 @@
 #   docker build -f backend/Dockerfile -t sap-brim-backend .
 # Configuration comes from environment variables (docker compose passes the root .env); no .env file is
 # copied into the image (.dockerignore).
-FROM python:3.12.16-slim-bookworm
+FROM python:3.12.16-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -14,7 +14,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # Runtime libraries for the OCR (OpenCV / ONNX Runtime) and PyTorch wheels.
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
- && apt-get install -y --no-install-recommends libglib2.0-0 libgomp1 \
+ && apt-get install -y --no-install-recommends libglib2.0-0t64 libgomp1 libseccomp2 \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -33,16 +33,18 @@ RUN pip install --require-hashes --no-deps --only-binary :all: \
 # - the embedding model; it must equal EMBEDDING_MODEL in .env (stored vectors record the model name);
 # - RapidOCR's ONNX models (image and scanned-PDF text), which it otherwise fetches into its package folder.
 ARG EMBEDDING_MODEL=all-MiniLM-L6-v2
-RUN python -c "import sys; from sentence_transformers import SentenceTransformer; SentenceTransformer(sys.argv[1])" "$EMBEDDING_MODEL" \
+ARG HF_HUB_DISABLE_XET=0
+COPY backend/app/services/embedding_model_loader.py /tmp/embedding_model_loader.py
+RUN HF_HUB_DISABLE_XET="$HF_HUB_DISABLE_XET" PYTHONPATH=/tmp python -c "import sys; from embedding_model_loader import resolve_snapshot; resolve_snapshot(sys.argv[1])" "$EMBEDDING_MODEL" \
  && python -c "from rapidocr import RapidOCR; RapidOCR()"
 # Candidate retrieval models must also be present before HF_HUB_OFFLINE is enabled. Keep the
 # legacy EMBEDDING_MODEL above because ingestion and conversation memory still use its vectors.
 COPY backend/app/services/embedding_profiles.py /tmp/embedding_profiles.py
 ARG RAG_DENSE_EMBEDDING_PROFILE=minilm
 RUN if [ "$RAG_DENSE_EMBEDDING_PROFILE" != "minilm" ]; then \
-      PYTHONPATH=/tmp python -c "import sys; from sentence_transformers import SentenceTransformer; from embedding_profiles import get_profile; p=get_profile(sys.argv[1]); r=None if p.revision == 'unrecorded-local-baseline' else p.revision; SentenceTransformer(p.model, revision=r, device='cpu')" "$RAG_DENSE_EMBEDDING_PROFILE"; \
+      HF_HUB_DISABLE_XET="$HF_HUB_DISABLE_XET" PYTHONPATH=/tmp python -c "import sys; from embedding_model_loader import resolve_snapshot; from embedding_profiles import get_profile; p=get_profile(sys.argv[1]); r=None if p.revision == 'unrecorded-local-baseline' else p.revision; resolve_snapshot(p.model, revision=r)" "$RAG_DENSE_EMBEDDING_PROFILE"; \
     fi \
- && chmod -R a+rwX "$HF_HOME"
+ && chmod -R a+rX,go-w "$HF_HOME"
 # The baked model is the only Hugging Face download the backend needs; skip the hub check at start.
 # Changing EMBEDDING_MODEL or RAG_DENSE_EMBEDDING_PROFILE therefore needs an image rebuild
 # (`docker compose ... up -d --build`). Candidate activation remains an operator-controlled decision.
@@ -54,8 +56,8 @@ COPY backend/ backend/
 # 1000 is the first user on most Linux servers. Check with `id -u`.
 ARG APP_UID=1000
 RUN useradd --uid "$APP_UID" --user-group --home-dir /app --no-create-home --shell /usr/sbin/nologin app \
- && mkdir -p /app/knowledge_base/documents \
- && chown -R app:app /app/knowledge_base
+ && mkdir -p /app/knowledge_base/documents /app/generated_files \
+ && chown -R app:app /app/knowledge_base /app/generated_files
 USER app
 
 EXPOSE 8000

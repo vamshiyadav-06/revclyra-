@@ -57,7 +57,7 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def refill_if_due(db: Session, user: Any) -> None:
+def refill_if_due(db: Session, user: Any, *, commit: bool = True) -> None:
     """Top the wallet back up to the allowance when its refill date has passed (atomic, safe to call often)."""
     if not is_metered(user):
         return
@@ -68,5 +68,8 @@ def refill_if_due(db: Session, user: Any) -> None:
     due = db.execute(update(User).where(User.id == user.id, User.token_refill_at <= now)
                      .values(token_balance_milli=settings.TOKEN_ALLOWANCE * MILLI, token_refill_at=next_refill)).rowcount
     if first_touch or due:
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         db.refresh(user)

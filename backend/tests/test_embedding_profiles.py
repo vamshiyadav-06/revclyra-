@@ -44,17 +44,20 @@ def test_candidate_models_are_pinned_and_dimensioned_separately():
     assert ChunkEmbedding.embedding.type.dim is None  # sidecar keeps both candidates out of core vector(384)
 
 
-def test_profile_loader_pins_revision_and_evicts_previous_model(monkeypatch):
+def test_profile_loader_pins_revision_and_reuses_models_across_services(monkeypatch):
     calls = []
 
     class FakeSentenceTransformer:
-        def __init__(self, model, revision=None, device=None):
+        def __init__(self, model, revision=None, device=None, **kwargs):
             self.model, self.revision, self.device = model, revision, device
             self.max_seq_length = None
             calls.append(self)
 
-    monkeypatch.setitem(__import__("sys").modules, "sentence_transformers",
-                        SimpleNamespace(SentenceTransformer=FakeSentenceTransformer))
+    from backend.app.services import embedding_model_loader as loader
+    monkeypatch.setattr(loader, "_runtimes", {})
+    import importlib
+    monkeypatch.setattr(importlib.import_module("backend.app.services.embedding_service"),
+                        "load_sentence_transformer", FakeSentenceTransformer)
     service = EmbeddingService()
     first_profile, first_model = service._get_profile_model("bge_small_en_v1_5")
     second_profile, second_model = service._get_profile_model("bge_m3")
@@ -62,7 +65,9 @@ def test_profile_loader_pins_revision_and_evicts_previous_model(monkeypatch):
     assert first_model.revision == first_profile.revision
     assert first_model.max_seq_length == first_profile.max_length
     assert second_model.revision == second_profile.revision
-    assert service._profile_models == {"bge_m3": second_model}
+    assert EmbeddingService()._get_profile_model("bge_small_en_v1_5")[1] is first_model
+    assert service._get_profile_model("bge_m3")[1] is second_model
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("profile_key", ["bge_m3", "bge_small_en_v1_5"])

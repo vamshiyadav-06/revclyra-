@@ -29,6 +29,7 @@ from backend.app.security.auth import (
     get_current_user,
     get_current_user_allow_password_change,
     hash_password,
+    issue_refresh_token,
     oauth2_scheme,
     revoke_refresh_family,
     revoke_user_refresh_tokens,
@@ -168,13 +169,18 @@ def issue_login_token(request: Request, action: str, user: User, db: Session, re
     user.login_locked_at = None
     user.login_unlock_key_hash = None
     user.login_unlock_key_expires_at = None
-    token_wallet.refill_if_due(db, user)
+    token_wallet.refill_if_due(db, user, commit=False)
     user.last_login_at = datetime.now(timezone.utc)
-    db.commit()  # expired attributes reload on access below
-    start_refresh_session(db, user, response)
+    # Freeze the authenticated version while its row lock is held. A concurrent
+    # MFA/password change must revoke this session, never upgrade it to a newer
+    # version after verification but before token serialization.
+    token = session_token(user)
+    raw, _ = issue_refresh_token(db, user)
+    db.commit()
+    set_refresh_cookie(response, raw)
     audit_log.record(action, request=request, principal=user)
     logger.info("[AUTH] User authenticated successfully: user_id=%s (role=%s)", user.id, "admin" if user.is_admin else "user")
-    return session_token(user)
+    return token
 
 
 def _email_registered(db: Session, email: str) -> bool:
@@ -256,6 +262,8 @@ def login(login_data: UserLogin, request: Request, response: Response, db: Sessi
     if getattr(user, "account_type", None) == "organisation":
         deny_sign_in(request, "login", user, "organisation_account", ORGANISATION_ACCOUNT_AT_INDIVIDUAL_LOGIN)
     require_usable_account(request, "login", user)
+    from backend.app.security.mfa import require_factor
+    require_factor(db, user.id, login_data.mfa_code, expected_token_version=user.token_version)
     return issue_login_token(request, "login", user, db, response)
 
 @router.post("/admin-login", response_model=Token)
@@ -295,6 +303,8 @@ def admin_login(login_data: UserLogin, request: Request, response: Response, db:
         )
 
     require_usable_account(request, "admin_login", user)
+    from backend.app.security.mfa import require_factor
+    require_factor(db, user.id, login_data.mfa_code, expected_token_version=user.token_version)
     return issue_login_token(request, "admin_login", user, db, response)
 
 

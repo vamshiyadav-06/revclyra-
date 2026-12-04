@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.config import settings
 from backend.app.database import get_db
+from backend.app.models.user_mfa import UserMfa
 from backend.app.main import app
 from backend.app.security.auth import hash_password
 from backend.app.security.ratelimit import MemoryBackend, rate_limiter
@@ -42,6 +43,7 @@ class FakeSession:
         self.added = []
 
     def query(self, *args):
+        self.query_model = args[0]
         return self
 
     def filter(self, *conditions):
@@ -52,7 +54,12 @@ class FakeSession:
     def with_for_update(self):
         return self
 
+    def populate_existing(self):
+        return self
+
     def first(self):
+        if self.query_model is UserMfa:
+            return None  # Existing password-only fixture users have no enrollment.
         return self.users.get(self.last_email)
 
     def commit(self):

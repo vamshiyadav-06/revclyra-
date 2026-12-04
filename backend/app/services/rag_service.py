@@ -922,10 +922,16 @@ class RAGService:
         if verification is None:
             verification = grounding_service.verify_answer(query, answer, passages, source_type=source_type)
         if effective_reference_mode():
+            from backend.app.services.transaction_guard import guard_transaction_claims
+            transaction_guard = guard_transaction_claims(query, answer, passages)
+            answer = transaction_guard["answer"]
+            if transaction_guard["applied"]:
+                verification = {**verification, "verification_status": "unverified", "passes_grounding_gate": False}
             final_answer = remove_invalid_markers(answer, valid_ids(passages))
             if not getattr(settings, "INLINE_EVIDENCE_MARKERS_ENABLED", True):
                 final_answer = strip_markers(final_answer)
-            repair = {"attempted": False, "adopted": False, "guard_applied": False, "removed_claims": 0}
+            repair = {"attempted": False, "adopted": False, "guard_applied": transaction_guard["applied"],
+                      "removed_claims": len(transaction_guard["removed_claims"])}
             return filter_generated_links(final_answer), verification, repair, verification.get("verification_status", "partial")
         repair = {"attempted": False, "adopted": False, "guard_applied": False, "removed_claims": 0}
         final_answer = answer

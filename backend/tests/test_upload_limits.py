@@ -1,4 +1,7 @@
 import asyncio
+import io
+import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -6,6 +9,44 @@ from backend.app.config import settings
 from backend.app.security.uploads import UploadLimitError, UploadScanError, scan_upload, spool_limited_upload
 from backend.app.services.document_extractor import PDFPageLimitError, extract_from_pdf
 from backend.app.services.document_processing_service import allowed_upload_extensions, validate_upload_signature
+
+
+def test_slow_upload_registration_does_not_block_other_event_loop_work(monkeypatch):
+    from fastapi import UploadFile
+    from starlette.requests import Request
+    from backend.app.api import documents
+
+    entered, release = threading.Event(), threading.Event()
+    released_while_running = []
+
+    def register(**kwargs):
+        entered.set()
+        released_while_running.append(release.wait(timeout=1))
+        assert not kwargs["file_bytes"].closed
+        return {"id": "synthetic-document", "filename": "test.pdf"}
+
+    monkeypatch.setattr(documents.document_processing_service, "register_uploaded_file", register)
+    monkeypatch.setattr(documents.rate_limiter, "allow", lambda *a: True)
+    monkeypatch.setattr(documents.audit_log, "record", lambda *a, **k: None)
+
+    async def scenario():
+        async def other_request():
+            for _ in range(200):
+                if entered.is_set():
+                    release.set()
+                    return
+                await asyncio.sleep(.005)
+
+        upload = UploadFile(io.BytesIO(b"%PDF-1.7\nsynthetic"), filename="test.pdf")
+        request = Request({"type": "http", "method": "POST", "path": "/api/documents/upload", "headers": []})
+        monitor = asyncio.create_task(other_request())
+        result = await documents.upload_documents(request, [upload], None, object(), SimpleNamespace(id="operator"))
+        await monitor
+        assert result["registered_count"] == 1
+        assert upload.file.closed
+
+    asyncio.run(scenario())
+    assert released_while_running == [True], "synchronous registration blocked the event loop"
 
 
 class FakeUpload:

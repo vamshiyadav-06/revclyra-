@@ -3,6 +3,8 @@ import secrets
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
@@ -191,3 +193,25 @@ def test_invalid_jwt_token_rejected():
         headers={"Authorization": "Bearer invalid_gibberish_token_xyz"},
     )
     assert resp.status_code == 401
+
+
+@pytest.mark.parametrize("change, expected", [
+    ({"PARSER_PROCESS_ISOLATION": False}, "PARSER_PROCESS_ISOLATION"),
+    ({"PARSER_REQUIRE_OS_SANDBOX": False}, "PARSER_REQUIRE_OS_SANDBOX"),
+    ({"RATE_LIMIT_ENABLED": False}, "RATE_LIMIT_ENABLED"),
+    ({"REDIS_URL": ""}, "REDIS_URL"),
+    ({"REDIS_URL": "http://redis.test:6379"}, "REDIS_URL"),
+    ({"OUTBOUND_HTTP_PROXY_URL": ""}, "OUTBOUND_HTTP_PROXY_URL"),
+    ({"OUTBOUND_HTTP_PROXY_URL": "file:///private/proxy"}, "OUTBOUND_HTTP_PROXY_URL"),
+])
+def test_production_startup_cannot_bypass_required_controls(change, expected):
+    from backend.app.config import Settings, security_settings_errors
+
+    values = dict(ENVIRONMENT="production", DEBUG=False, JWT_SECRET="j" * 48, ADMIN_API_KEY="",
+                  SUPER_ADMIN_EMAIL="", SUPER_ADMIN_PASSWORD="", APP_DOMAIN="app.test",
+                  ALLOWED_ORIGINS="https://app.test", DATABASE_URL="postgresql://app:test-only@postgres/app",
+                  RATE_LIMIT_ENABLED=True, REDIS_URL="redis://:test-only@redis:6379/0",
+                  PARSER_PROCESS_ISOLATION=True, PARSER_REQUIRE_OS_SANDBOX=True,
+                  SSRF_REQUIRE_PROXY=True, OUTBOUND_HTTP_PROXY_URL="http://approved-proxy.test:8080")
+    errors = security_settings_errors(Settings(_env_file=None, **{**values, **change}))
+    assert any(expected in error for error in errors)

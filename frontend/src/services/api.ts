@@ -200,11 +200,11 @@ export const apiRegister = async (name: string, email: string, password: string)
   return resp.json();
 };
 
-export const apiLogin = async (email: string, password: string, unlockKey?: string) => {
+export const apiLogin = async (email: string, password: string, unlockKey?: string, mfaCode?: string) => {
   const resp = await fetchBackend(`${API_BASE_URL}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, ...(unlockKey ? { unlock_key: unlockKey } : {}) }),
+    body: JSON.stringify({ email, password, ...(unlockKey ? { unlock_key: unlockKey } : {}), ...(mfaCode ? { mfa_code: mfaCode } : {}) }),
   });
   if (!resp.ok) {
     const errorData = await resp.json().catch(() => ({}));
@@ -219,11 +219,11 @@ export const apiGetRegistrationStatus = async (): Promise<{ registration_enabled
   return resp.json();
 };
 
-export const apiAdminLogin = async (email: string, password: string, unlockKey?: string) => {
+export const apiAdminLogin = async (email: string, password: string, unlockKey?: string, mfaCode?: string) => {
   const resp = await fetchBackend(`${API_BASE_URL}/auth/admin-login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password, ...(unlockKey ? { unlock_key: unlockKey } : {}) }),
+    body: JSON.stringify({ email, password, ...(unlockKey ? { unlock_key: unlockKey } : {}), ...(mfaCode ? { mfa_code: mfaCode } : {}) }),
   });
   if (!resp.ok) {
     const errorData = await resp.json().catch(() => ({}));
@@ -1345,9 +1345,9 @@ export const apiOrgCompleteActivation = (code: string, name: string, password: s
   });
 
 /** POST /org/auth/login: organisation accounts only. */
-export const apiOrgLogin = (email: string, password: string, unlockKey?: string): Promise<AuthTokenResponse> =>
+export const apiOrgLogin = (email: string, password: string, unlockKey?: string, mfaCode?: string): Promise<AuthTokenResponse> =>
   orgRequest('/org/auth/login', 'Invalid email or password', {
-    method: 'POST', body: { email, password, ...(unlockKey ? { unlock_key: unlockKey } : {}) }, auth: false,
+    method: 'POST', body: { email, password, ...(unlockKey ? { unlock_key: unlockKey } : {}), ...(mfaCode ? { mfa_code: mfaCode } : {}) }, auth: false,
   });
 
 /** POST /auth/change-password: returns a new session; older tokens are revoked. */
@@ -1514,3 +1514,13 @@ export const apiAdminSetUserStatus = (id: string, isActive: boolean): Promise<In
     method: 'PATCH',
     body: { is_active: isActive },
   });
+
+
+export interface MfaStatus { enabled: boolean; enrollment_available: boolean; recovery_codes_remaining: number }
+export const apiMfaStatus = (): Promise<MfaStatus> => orgRequest('/auth/mfa', 'Could not load authenticator settings.');
+export const apiMfaBegin = (password: string): Promise<{ secret: string; otpauth_uri: string; expires_in: number }> =>
+  orgRequest('/auth/mfa/begin', 'Could not start authenticator setup.', { method: 'POST', body: { current_password: password } });
+export const apiMfaConfirm = (password: string, code: string): Promise<{ enabled: boolean; recovery_codes: string[]; session: AuthTokenResponse }> =>
+  orgRequest('/auth/mfa/confirm', 'Could not confirm authenticator.', { method: 'POST', body: { current_password: password, code } });
+export const apiMfaDisable = (password: string, code: string): Promise<{ enabled: boolean; session: AuthTokenResponse }> =>
+  orgRequest('/auth/mfa/disable', 'Could not disable authenticator.', { method: 'POST', body: { current_password: password, code } });

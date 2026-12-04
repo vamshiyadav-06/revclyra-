@@ -266,6 +266,8 @@ def organisation_login(login_data: UserLogin, request: Request, response: Respon
     if user.account_type != ACCOUNT_ORGANISATION:
         deny_sign_in(request, "org_login", user, "individual_account", INDIVIDUAL_ACCOUNT_AT_ORGANISATION_LOGIN)
     require_usable_account(request, "org_login", user)
+    from backend.app.security.mfa import require_factor
+    require_factor(db, user.id, login_data.mfa_code, expected_token_version=user.token_version)
     return issue_login_token(request, "org_login", user, db, response)
 
 

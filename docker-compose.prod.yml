@@ -27,8 +27,13 @@ x-logging: &default-logging
 
 services:
   postgres:
-    image: pgvector/pgvector:0.8.7-pg16
+    build:
+      context: .
+      dockerfile: docker/postgres/Dockerfile
+    image: sap-brim-postgres:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
     environment:
       # Superuser credentials apply only when the volume is first initialised.
       POSTGRES_USER: ${POSTGRES_USER:-sap_assistant}
@@ -49,12 +54,17 @@ services:
         limits:
           cpus: "${POSTGRES_CPUS:-1.0}"
           memory: ${POSTGRES_MEMORY:-1g}
-    networks: [internal]
+    networks: [database]
     logging: *default-logging
 
   redis:
-    image: redis:8.4.8-alpine
+    build:
+      context: .
+      dockerfile: docker/redis/Dockerfile
+    image: sap-brim-redis:${IMAGE_TAG:-latest}
     restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
     command:
       - redis-server
       - --save
@@ -85,6 +95,7 @@ services:
     logging: *default-logging
 
   backend:
+    pids_limit: 256
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -137,10 +148,12 @@ services:
         limits:
           cpus: "${BACKEND_CPUS:-2.0}"
           memory: ${BACKEND_MEMORY:-3g}
-    networks: [internal, cache]
+          pids: 256
+    networks: [internal, cache, database]
     logging: *default-logging
 
   ingest-worker:
+    pids_limit: 256
     # Same image as the backend; consumes the PostgreSQL ingestion queue (backend/app/ingestion/worker.py).
     # Queued and interrupted documents resume from their last page-segment checkpoint after any restart.
     image: sap-brim-backend:${IMAGE_TAG:-latest}
@@ -155,6 +168,8 @@ services:
       POSTGRES_PASSWORD: ""
       SAP_BRIM_DB_PASSWORD: ""
       STAGING_BASIC_AUTH_HASH: ""
+      # Ingestion does not authenticate users or decrypt authenticator seeds.
+      MFA_ENCRYPTION_KEY: ""
     volumes:
       - ./knowledge_base:/app/knowledge_base
     depends_on:
@@ -162,11 +177,12 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      # The worker serves no HTTP; PID 1 is the worker process itself (exec form).
-      test: ["CMD-SHELL", "kill -0 1"]
+      # PID 1 alone can remain alive after its heartbeat/queue loop has failed.
+      test: ["CMD", "python", "-m", "backend.app.ingestion.healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 30s
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -178,7 +194,8 @@ services:
         limits:
           cpus: "${INGEST_WORKER_CPUS:-2.0}"
           memory: ${INGEST_WORKER_MEMORY:-3g}
-    networks: [internal]
+          pids: 256
+    networks: [database]
     logging: *default-logging
 
   web:
@@ -239,6 +256,10 @@ networks:
         - subnet: ${PROXY_SUBNET:-172.29.250.0/24}
   # Redis is reachable only by the backend, not by the public Caddy container.
   cache:
+    internal: true
+  # Neither PostgreSQL nor the parser/embedding worker requires outbound access.
+  # The public proxy cannot connect directly to the database.
+  database:
     internal: true
 
 volumes:

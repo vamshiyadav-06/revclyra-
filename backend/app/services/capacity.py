@@ -99,6 +99,13 @@ class Bulkhead:
                         self._cond.wait(remaining)
                 finally:
                     self._waiting -= 1
+            # Another request by this owner can acquire a slot while this one
+            # waits for global capacity. Check again under the same lock before
+            # publishing the reservation, rather than relying on the stale count.
+            if self.per_owner and owner and self._owners[owner] >= self.per_owner:
+                self.rejected_owner += 1
+                self._cond.notify()
+                raise CapacityExceeded(429, USER_LIMIT_DETAIL, retry_after=5)
             self._active += 1
             if owner:
                 self._owners[owner] += 1

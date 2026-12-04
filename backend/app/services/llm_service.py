@@ -123,7 +123,7 @@ from backend.app.config import settings
 from backend.app.core.product_identity import INTRODUCTION, enforce_product_identity, identity_system_prompt
 from backend.app.services.identity_service import classify_identity, identity_answer
 from backend.app.services.brim_scope import brim_scope_active
-from backend.app.services.provider_keys import KeySlot, gemini_key_gate, key_slots
+from backend.app.services.provider_keys import GeminiKeyBusy, KeySlot, gemini_key_gate, key_slots
 from backend.app.services.evidence_markers import strip_markers
 from backend.app.services.data_redaction import redact_external_text
 from backend.app.services import languages, token_meter, user_memory
@@ -841,8 +841,12 @@ class LLMService:
         slots = self._usable_slots(provider, models)
         for position, slot in enumerate(slots):
             if provider == "gemini":
-                with gemini_key_gate.use(slot.key):
-                    answer = run(slot)
+                try:
+                    with gemini_key_gate.use(slot.key, wait_seconds=_request_timeout(30.0)):
+                        answer = run(slot)
+                except GeminiKeyBusy:
+                    logger.info("Gemini credential context busy; skipping this provider turn")
+                    return None
             else:
                 answer = run(slot)
             if answer:
@@ -862,11 +866,16 @@ class LLMService:
         slots = self._usable_slots(provider, models)
         for position, slot in enumerate(slots):
             yielded = False
-            guard = gemini_key_gate.use(slot.key) if provider == "gemini" else contextlib.nullcontext()
-            with guard:
-                for chunk in make_stream(slot):
-                    yielded = True
-                    yield chunk
+            guard = (gemini_key_gate.use(slot.key, wait_seconds=_request_timeout(30.0))
+                     if provider == "gemini" else contextlib.nullcontext())
+            try:
+                with guard:
+                    for chunk in make_stream(slot):
+                        yielded = True
+                        yield chunk
+            except GeminiKeyBusy:
+                logger.info("Gemini credential context busy; skipping this provider stream")
+                return
             if yielded:
                 return
             if position + 1 < len(slots) and self._slot_exhausted(slot, models):
