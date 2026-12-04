@@ -119,6 +119,25 @@ def test_production_template_targets_the_compose_database_and_https_origin():
     assert values["LOGIN_UNLOCK_KEY_TTL_MINUTES"] == "15"
 
 
+def test_production_template_preserves_bge_and_legacy_vector_profiles_offline():
+    from backend.app.services.embedding_profiles import get_profile
+
+    values = _values(PROD_TEMPLATE)
+    legacy, retrieval = get_profile("minilm"), get_profile(values["RAG_DENSE_EMBEDDING_PROFILE"])
+    assert (values["EMBEDDING_MODEL"], int(values["EMBEDDING_DIM"])) == (legacy.model, legacy.dimensions)
+    assert retrieval.key == "bge_m3" and retrieval.dimensions == 1024
+    assert retrieval.revision == "5617a9f61b028005a4858fdac845db406aefb181"
+    assert values["EMBEDDING_ALLOW_REMOTE_DOWNLOAD"] == "False"
+    assert values["DEBUG"] == "False"
+
+
+def test_frontend_build_context_excludes_test_sources_and_local_artifacts():
+    patterns = (ROOT_DIR / "frontend/.dockerignore").read_text(encoding="utf-8").splitlines()
+    assert {"e2e/", "playwright.config.ts", "src/**/*.test.ts", "src/**/*.test.tsx",
+            "src/**/*.spec.ts", "src/**/*.spec.tsx"} <= set(patterns)
+    assert "src/" not in patterns
+
+
 def test_redis_has_no_host_port_published():
     compose = yaml.safe_load(PROD_COMPOSE.read_text(encoding="utf-8"))
     assert "ports" not in compose["services"]["redis"]

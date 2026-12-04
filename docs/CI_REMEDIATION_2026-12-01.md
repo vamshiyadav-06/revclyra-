@@ -58,7 +58,12 @@ A final attempt to provision a new independent `revclyra-ci-remediation-pg` cont
 
 Tracked-artifact scan found no venvs, node_modules, __pycache__, pyc/pyo, real env files, model binaries or database dumps. Only env examples are tracked. Added ignores for pyo and CI HF cache. Existing `.venv-*/` protection retained.
 
-`requirements-current-backup.txt` is an environment freeze snapshot, not used by CI/build (hashed backend locks are authoritative); retained pending owner archival decision. `output/pdf/document-chunking-failure-report-2026-11-28.pdf` is referenced in engineering memory as a reviewed diagnostic report. Embedding benchmark scripts/results under docs/superpowers/specs are documented reproducibility evidence. These were retained; no material files were deleted. No comprehensive credential-history scan was run.
+At this review date, `requirements-current-backup.txt` (an environment freeze unused by CI/build)
+and the reviewed diagnostic `output/pdf/document-chunking-failure-report-2026-11-28.pdf`
+were retained pending the owner's cleanup decision. The owner subsequently requested
+removal of unnecessary testing artifacts on 4 December 2026; those two generated files
+were removed. Hashed dependency locks, regression tests and reproducibility source remain.
+The historical review did not run a comprehensive credential-history scan.
 
 ## Modified files
 

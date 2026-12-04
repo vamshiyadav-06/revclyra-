@@ -17,6 +17,9 @@ dist/
 build/
 frontend/test-results/
 frontend/playwright-report/
+frontend/coverage/
+/output/pdf/document-chunking-failure-report-*.pdf
+/requirements-current-backup.txt
 
 # Database files (>100MB, generated via ingest script)
 *.db

@@ -474,6 +474,12 @@ After changing `requirements.txt`, regenerate the lock on Linux with Python 3.12
 - [ ] Owner decisions in `HUMAN_ACTIONS.md` (knowledge-base licensing, approved LLM providers) are settled.
 # Production verification follow-up (2026-12-04)
 
+Use the complete [production `.env` template](.env.example) with the
+[environment configuration guide](docs/runbooks/PRODUCTION_ENVIRONMENT.md).
+The example preserves the current BGE-M3/legacy vector profiles; fill secrets, domain
+and approved proxy details on the deployment host. Do not copy private development
+credentials or scratch fixtures into a release.
+
 Use [the verification report](docs/PRODUCTION_VERIFICATION_2026-12-04.md),
 [deployment checklist](docs/runbooks/PRODUCTION_DEPLOYMENT_CHECKLIST.md),
 [rollback runbook](docs/runbooks/PRODUCTION_ROLLBACK.md) and
