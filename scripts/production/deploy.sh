@@ -45,6 +45,8 @@ else
   echo "No running backend: first deployment, backup skipped."
 fi
 
+# The backend's outbound HTTPS goes through this proxy (OUTBOUND_HTTP_PROXY_URL); --no-deps below skips it.
+"${COMPOSE[@]}" up -d --no-deps --no-build egress-proxy
 "${COMPOSE[@]}" up -d --no-deps --no-build backend ingest-worker web
 
 for _ in $(seq 1 60); do

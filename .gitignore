@@ -9,6 +9,8 @@ __pycache__/
 .env.*
 /.admin-initial-password
 !.env.example
+# Templates only (no real values); every other .env / .env.* file stays ignored.
+!.env.production.example
 # Local deployment state written by scripts/staging/*.sh (previous image tag, backups)
 .deploy/
 !scripts/staging/

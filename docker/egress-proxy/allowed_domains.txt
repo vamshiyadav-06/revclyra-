@@ -1,0 +1,12 @@
+help.sap.com
+learning.sap.com
+community.sap.com
+developers.sap.com
+support.sap.com
+github.com
+api.github.com
+raw.githubusercontent.com
+api.groq.com
+openrouter.ai
+generativelanguage.googleapis.com
+api.tavily.com
