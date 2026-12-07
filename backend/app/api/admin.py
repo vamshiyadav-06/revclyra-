@@ -67,7 +67,7 @@ def list_login_lockouts(
 ):
     rows = (
         db.query(User)
-        .filter(User.login_locked_at.isnot(None))
+        .filter(User.login_locked_at.isnot(None), User.is_admin.is_(False))
         .order_by(User.login_locked_at.desc())
         .limit(200)
         .all()
@@ -97,6 +97,8 @@ def issue_login_unlock_key(
     user = db.query(User).filter(User.id == user_id).with_for_update().first()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if user.is_admin:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Super admin accounts do not require an unlock key.")
     if user.login_locked_at is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This account is not locked.")
 

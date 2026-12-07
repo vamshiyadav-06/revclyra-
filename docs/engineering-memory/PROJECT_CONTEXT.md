@@ -1,5 +1,13 @@
 # Project context
 
+## filelock dependency-security CI fix (2026-12-07)
+
+The strict CI advisory job failed on locked filelock 4.2.8. Added the explicit transitive security floor `filelock>=4.3.0` and regenerated the full Linux/Python 3.12 CPU lock with uv 0.11.8, constraining all other package releases. Only filelock's release changes; soupsieve 4.0.0 normalizes to equivalent 4.0, with regenerated missing hashes/annotations. No scanner exemptions or workflow weakening. Same pip-audit 2.10.0 strict audit: old lock 30 advisories/exit1, updated 123-release lock zero known vulnerabilities/exit0. Dependency/deployment tests 55 passed; hash-checked real filelock 4.3.0 and cross-process/Hugging Face/torch smoke passed. See NEXT_SESSION for publication/deployment limits.
+
+## Super admin password-lockout exemption (2026-12-07)
+
+Owner explicitly requested failed-password account locks apply to users only. Super admins (`User.is_admin`, not an organisation role or configured email) now bypass persistent and shared account locks and do not accumulate password-lockout failures across all login routes. Successful sign-in clears legacy lock/key state. Ordinary individuals and organisation owners/admins/members retain their existing lock/key flow. Correct passwords, active-account checks, enabled MFA, request rate limits and failure audits remain enforced. Admin login no longer offers an unlock-key field; the lockouts console excludes legacy super admin locks. No migration, deployment or account data repair was performed. See the latest NEXT_SESSION entry for verification.
+
 ## Parser isolation CI fix (2026-12-04)
 
 Reported CI six parser failures reproduced exactly with unchanged code by relocating the Linux Python3.12.16 executable/stdlib to /opt/hostedtoolcache/Python/3.12.16/x64: 6failed/1passed/2skipped,10.58s. Root cause: Landlock allowed /usr and /lib but excluded the managed interpreter's runtime libraries. Fixed only `backend/app/services/linux_parser_sandbox.py`: derive/deduplicate/canonicalize stdlib/platstdlib/purelib/platlib from sysconfig and allow read-only before restriction. No arbitrary sys.path/PYTHONPATH, prefix/home/repository-wide permission, sandbox bypass, resource increase, dependency/model/vector/production-data change.

@@ -61,7 +61,7 @@ export const AuthenticationControls: React.FC = () => {
       <AdminCardHeader
         title="Login lockouts"
         titleId="auth-controls-heading"
-        description={`After ${controls?.login_max_failures ?? 5} failed passwords an account is locked. Issue a one-use key, valid for ${controls?.unlock_key_ttl_minutes ?? 15} minutes, so the user can sign in again.`}
+        description={`After ${controls?.login_max_failures ?? 5} failed passwords a user account is locked. Super admin accounts are exempt. Issue a one-use key, valid for ${controls?.unlock_key_ttl_minutes ?? 15} minutes, so the user can sign in again.`}
         actions={
           <button
             type="button"

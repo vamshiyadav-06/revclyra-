@@ -1,5 +1,13 @@
 # Implementation map
 
+## filelock dependency-security CI fix (2026-12-07)
+
+`backend/requirements.txt` adds filelock's security floor; `requirements.lock` pins 4.3.0 with regenerated PyPI wheel/sdist SHA-256 hashes. `test_dependency_audit.py::test_filelock_security_floor_is_enforced_in_requirements_lock_and_audit` checks source acceptance of the patched release, rejection of vulnerable/prerelease versions, and the lock version emitted by the real CI converter. `DEPLOYMENT.md` records regeneration platform/tool/constraints. `.github/workflows/ci.yml` and `scripts/security/audit_requirements.py` remain unchanged and audit all 123 releases strictly. Scratch-only tools/cache/venv/wheel and synthetic test configuration are not publication inputs.
+
+## Super admin password-lockout exemption (2026-12-07)
+
+`api/auth.py::_guard_login` applies the per-IP budget first, then bypasses persistent/shared account-lock checks only for stored `is_admin=True` principals; `_record_login_failure` excludes those principals from both counters. Existing successful token issuance clears old lock/key state. `api/admin.py` excludes super admins from the lockouts list and returns 409 when asked to issue one an unlock key. `AdminLoginPage.tsx` removes unlock-key handling while retaining MFA; `AuthenticationControls.tsx` documents the exemption. Regression coverage: `test_audit_auth.py` (offline fake sessions and audit spy, no startup/migrations; all login flows, legacy locks, org roles, throttling, MFA/inactive accounts and console/key behavior), `AdminLoginPage.test.tsx` and `AdminLayout.test.tsx`. Existing recovery scripts remain available for historical/operator use.
+
 ## Parser isolation CI fix (2026-12-04)
 
 Reported CI six parser failures reproduced exactly with unchanged code by relocating the Linux Python3.12.16 executable/stdlib to /opt/hostedtoolcache/Python/3.12.16/x64: 6failed/1passed/2skipped,10.58s. Root cause: Landlock allowed /usr and /lib but excluded the managed interpreter's runtime libraries. Fixed only `backend/app/services/linux_parser_sandbox.py`: derive/deduplicate/canonicalize stdlib/platstdlib/purelib/platlib from sysconfig and allow read-only before restriction. No arbitrary sys.path/PYTHONPATH, prefix/home/repository-wide permission, sandbox bypass, resource increase, dependency/model/vector/production-data change.

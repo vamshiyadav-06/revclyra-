@@ -1,5 +1,7 @@
 """Audit every production pin, including the official CPU torch build."""
 import pytest
+from packaging.requirements import Requirement
+from packaging.version import Version
 
 from backend.app.config import ROOT_DIR
 from scripts.security.audit_requirements import advisory_requirements, main
@@ -14,6 +16,21 @@ def test_real_production_lock_is_audited_without_changing_installation_pins():
     expected = sum(1 for line in original.decode().splitlines() if line and not line[0].isspace() and "==" in line)
     assert sum(1 for line in result.splitlines() if "==" in line) == expected
     assert path.read_bytes() == original
+
+
+def test_filelock_security_floor_is_enforced_in_requirements_lock_and_audit():
+    requirements = (ROOT_DIR / "backend/requirements.txt").read_text(encoding="utf-8")
+    direct = [Requirement(line) for line in requirements.splitlines() if line and not line.startswith("#")]
+    filelock = next(requirement for requirement in direct if requirement.name == "filelock")
+    assert Version("4.3.0") in filelock.specifier
+    assert Version("4.2.8") not in filelock.specifier
+    assert Version("4.3.0rc1") not in filelock.specifier
+    lock = (ROOT_DIR / "backend/requirements.lock").read_text(encoding="utf-8")
+    audited = [Requirement(line) for line in advisory_requirements(lock).splitlines() if not line.startswith("#")]
+    pin = next(requirement for requirement in audited if requirement.name == "filelock")
+    version = Version(next(iter(pin.specifier)).version)
+    assert version >= Version("4.3.0") and not version.is_prerelease
+    assert version in filelock.specifier
 
 
 @pytest.mark.parametrize("text", [

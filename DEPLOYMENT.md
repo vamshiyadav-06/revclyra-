@@ -433,7 +433,9 @@ None of this has been run against a database, a live provider or a Docker image,
 
 CI additionally installs the hashed test packages in `backend/requirements-test.lock`. Local development uses `backend/requirements-dev.txt`. Keep the test lock aligned with the runtime pins when regenerating either lock.
 
-After changing `requirements.txt`, regenerate the lock on Linux with Python 3.12 so its `# via` comments and hashes are rebuilt, for example `pip-compile --generate-hashes --extra-index-url https://download.pytorch.org/whl/cpu -o backend/requirements.lock backend/requirements.txt` (pip-tools). The command that produced the current lock was not recorded, so check the result before committing: `backend/tests/test_deployment_config.py` requires every name in `requirements.txt` to be pinned in the lock and no `nvidia-*` or known-vulnerable packages, and CI runs `pip check` on the installed lock.
+After changing `requirements.txt`, regenerate the lock for Linux with Python 3.12 so its `# via` comments and hashes are rebuilt, for example `pip-compile --generate-hashes --extra-index-url https://download.pytorch.org/whl/cpu -o backend/requirements.lock backend/requirements.txt` (pip-tools). Check the result before committing: `backend/tests/test_deployment_config.py` requires every name in `requirements.txt` to be pinned in the lock and no `nvidia-*` or known-vulnerable packages, and CI runs `pip check` on the installed lock.
+
+The 2026-12-07 security refresh used uv 0.11.8 to resolve all 123 packages for `--python-version 3.12 --python-platform x86_64-unknown-linux-gnu --torch-backend cpu --generate-hashes --only-binary :all:`. Existing releases were supplied as constraints, changing only filelock from 4.2.8 to 4.3.0. The resolver normalized the equivalent soupsieve version 4.0.0 to 4.0 and completed previously missing distribution hashes and dependency annotations. `requirements.txt` now enforces `filelock>=4.3.0`; the dependency-audit regression checks that floor in both source requirements and the audited lock. Never suppress the advisory scan to work around an outdated pin.
 
 ## 10. Troubleshooting
 
