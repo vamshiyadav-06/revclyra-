@@ -7,14 +7,19 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
+from sqlalchemy import false
+from sqlalchemy.sql import operators
 
 from backend.app.config import settings
 from backend.app.database import get_db
 from backend.app.models.user_mfa import UserMfa
+from backend.app.security.auth import get_current_admin_user
 from backend.app.main import app
 from backend.app.security.auth import hash_password
 from backend.app.security.ratelimit import MemoryBackend, rate_limiter
+from backend.app.services import audit_log
 
 PASSWORD = "correct-horse-battery-1"
 PASSWORD_HASH = hash_password(PASSWORD)
@@ -41,15 +46,38 @@ class FakeSession:
         self.users = {**{u.email: u for u in users}, **{u.id: u for u in users}}
         self.last_email = None
         self.added = []
+        self.mfa = None
 
     def query(self, *args):
         self.query_model = args[0]
+        self.conditions = []
         return self
 
     def filter(self, *conditions):
+        self.conditions.extend(conditions)
         # User.email == "<value>": SQLAlchemy keeps the bound value on the right side.
         self.last_email = getattr(getattr(conditions[0], "right", None), "value", None)
         return self
+
+    def order_by(self, *args):
+        return self
+
+    def limit(self, count):
+        self.row_limit = count
+        return self
+
+    def all(self):
+        rows = list({u.id: u for u in self.users.values()}.values())
+        for condition in self.conditions:
+            value = False if condition.right is false() else getattr(condition.right, "value", None)
+            attribute = condition.left.key
+            if condition.operator is operators.is_:
+                rows = [u for u in rows if getattr(u, attribute) is value]
+            elif condition.operator is operators.is_not:
+                rows = [u for u in rows if getattr(u, attribute) is not value]
+            else:
+                raise AssertionError("Unsupported fake-session predicate")
+        return rows[:self.row_limit]
 
     def with_for_update(self):
         return self
@@ -59,10 +87,13 @@ class FakeSession:
 
     def first(self):
         if self.query_model is UserMfa:
-            return None  # Existing password-only fixture users have no enrollment.
+            return self.mfa
         return self.users.get(self.last_email)
 
     def commit(self):
+        pass
+
+    def rollback(self):
         pass
 
     def add(self, row):
@@ -84,13 +115,25 @@ def make_user(email, is_admin=False):
                            token_balance_milli=100_000, token_refill_at=None)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _test_database_at_head_revision():
+    """This module uses fake sessions and must not migrate a database."""
+    yield
+
+
 @pytest.fixture
 def client():
     session = FakeSession([make_user("alice@example.com"), make_user("bob@example.com"),
                            make_user("admin@example.com", is_admin=True)])
     app.dependency_overrides[get_db] = lambda: session
-    with TestClient(app) as test_client:
-        yield test_client
+    # Request behavior only: neither application startup nor audit writes need a
+    # real database for these fake-session regressions.
+    with patch.object(audit_log, "record"):
+        test_client = TestClient(app)
+        try:
+            yield test_client
+        finally:
+            test_client.close()
 
 
 def login(client, email, password, **headers):
@@ -126,12 +169,124 @@ def test_f06_account_locks_after_repeated_failures_even_with_correct_password(cl
     assert login(client, "bob@example.com", PASSWORD).status_code == 200, "other accounts are unaffected"
 
 
-def test_f06_admin_login_failures_count_toward_lockout(client):
+@pytest.mark.parametrize("path", ["/api/auth/login", "/api/auth/admin-login", "/api/org/auth/login"])
+def test_f06_super_admin_password_failures_never_lock_the_account(client, monkeypatch, path):
+    monkeypatch.setattr(settings, "LOGIN_RATE_LIMIT_PER_MINUTE", 100)
+    monkeypatch.setattr(settings, "AUTH_RATE_LIMIT_PER_MINUTE", 100)
+    user = app.dependency_overrides[get_db]().users["admin@example.com"]
+    for _ in range(settings.LOGIN_MAX_FAILURES + 2):
+        response = client.post(path, json={"email": user.email, "password": "wrong-password-1"})
+        assert response.status_code == 401
+        assert "access_token" not in response.json() and "set-cookie" not in response.headers
+    assert user.failed_login_attempts == 0 and user.login_locked_at is None
+    assert not rate_limiter.account_locked(user.email)
+    failures = [call for call in audit_log.record.call_args_list if call.args[1:2] == ("failure",)]
+    assert len(failures) == settings.LOGIN_MAX_FAILURES + 2
+    response = client.post("/api/auth/admin-login", json={"email": user.email, "password": PASSWORD})
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/api/auth/login", "/api/auth/admin-login"])
+def test_f06_super_admin_can_sign_in_despite_legacy_persistent_and_shared_locks(client, path):
+    user = app.dependency_overrides[get_db]().users["admin@example.com"]
+    user.failed_login_attempts = settings.LOGIN_MAX_FAILURES
+    user.login_locked_at = datetime.now(timezone.utc)
+    user.login_unlock_key_hash = "a" * 64
+    user.login_unlock_key_expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
     for _ in range(settings.LOGIN_MAX_FAILURES):
-        resp = client.post("/api/auth/admin-login", json={"email": "admin@example.com", "password": "wrong-password-1"})
-        assert resp.status_code == (401 if _ < settings.LOGIN_MAX_FAILURES - 1 else 423)
-    resp = client.post("/api/auth/admin-login", json={"email": "admin@example.com", "password": PASSWORD})
-    assert resp.status_code == 423
+        rate_limiter.record_login_failure(user.email)
+    assert rate_limiter.account_locked(user.email)
+    # An invalid legacy key cannot block password authentication either.
+    response = client.post(path, json={"email": user.email, "password": "wrong-password-1",
+                                       "unlock_key": "old-invalid-key"})
+    assert response.status_code == 401
+    response = client.post(path, json={"email": user.email, "password": PASSWORD})
+    assert response.status_code == 200
+    assert user.failed_login_attempts == 0 and user.login_locked_at is None
+    assert user.login_unlock_key_hash is None and user.login_unlock_key_expires_at is None
+    assert not rate_limiter.account_locked(user.email)
+
+
+def test_f06_super_admin_still_has_the_per_ip_login_request_limit(client, monkeypatch):
+    monkeypatch.setattr(settings, "LOGIN_RATE_LIMIT_PER_MINUTE", 3)
+    for _ in range(3):
+        assert client.post("/api/auth/admin-login", json={
+            "email": "admin@example.com", "password": "wrong-password-1"}).status_code == 401
+    response = client.post("/api/auth/admin-login", json={"email": "admin@example.com", "password": PASSWORD})
+    assert response.status_code == 429
+    assert "access_token" not in response.json() and "set-cookie" not in response.headers
+
+
+@pytest.mark.parametrize("org_role", ["owner", "admin", "member"])
+def test_f06_organisation_roles_still_lock_after_failed_passwords(client, org_role):
+    user = app.dependency_overrides[get_db]().users["alice@example.com"]
+    user.account_type = "organisation"
+    user.org_role = org_role
+    user.role = "admin"  # A role label alone never grants the super admin exemption.
+    for attempt in range(settings.LOGIN_MAX_FAILURES):
+        response = client.post("/api/org/auth/login", json={"email": user.email, "password": "wrong-password-1"})
+        assert response.status_code == (423 if attempt == settings.LOGIN_MAX_FAILURES - 1 else 401)
+    assert client.post("/api/org/auth/login", json={"email": user.email, "password": PASSWORD}).status_code == 423
+
+
+@pytest.mark.parametrize("path", ["/api/auth/login", "/api/auth/admin-login"])
+def test_f06_lockout_exemption_does_not_allow_an_inactive_super_admin(client, path):
+    user = app.dependency_overrides[get_db]().users["admin@example.com"]
+    user.is_active = False
+    user.login_locked_at = datetime.now(timezone.utc)
+    response = client.post(path, json={"email": user.email, "password": PASSWORD})
+    assert response.status_code == 403
+    assert "access_token" not in response.json() and "set-cookie" not in response.headers
+
+
+@pytest.mark.parametrize("path", ["/api/auth/login", "/api/auth/admin-login"])
+def test_f06_previously_locked_super_admin_still_requires_valid_mfa(client, monkeypatch, path):
+    from backend.app.security import mfa
+
+    session = app.dependency_overrides[get_db]()
+    user = session.users["admin@example.com"]
+    user.login_locked_at = datetime.now(timezone.utc)
+    key = Fernet.generate_key()
+    secret = "JBSWY3DPEHPK3PXP"
+    monkeypatch.setattr(settings, "MFA_ENCRYPTION_KEY", key.decode())
+    monkeypatch.setattr(mfa, "_counter_now", lambda: 2)
+    session.mfa = UserMfa(user_id=user.id, enabled=True, last_counter=1, recovery_hashes=[],
+                          secret_ciphertext=Fernet(key).encrypt(secret.encode()).decode())
+    body = {"email": user.email, "password": PASSWORD}
+    for extra, detail in [({}, mfa.MFA_REQUIRED), ({"mfa_code": "not-a-factor"}, mfa.MFA_INVALID)]:
+        response = client.post(path, json={**body, **extra})
+        assert response.status_code == 401 and response.json()["detail"] == detail
+        assert "access_token" not in response.json() and "set-cookie" not in response.headers
+    response = client.post(path, json={**body, "mfa_code": mfa.totp(secret, 2)})
+    assert response.status_code == 200
+
+
+def test_f06_lockouts_dashboard_excludes_legacy_super_admin_locks(client):
+    session = app.dependency_overrides[get_db]()
+    admin = session.users["admin@example.com"]
+    user = session.users["alice@example.com"]
+    for account in (admin, user):
+        account.login_locked_at = datetime.now(timezone.utc)
+    app.dependency_overrides[get_current_admin_user] = lambda: admin
+    response = client.get("/api/admin/login-lockouts")
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()["users"]] == [user.id]
+
+
+def test_f06_super_admin_cannot_be_issued_an_unlock_key_but_locked_users_can(client):
+    session = app.dependency_overrides[get_db]()
+    admin = session.users["admin@example.com"]
+    user = session.users["alice@example.com"]
+    for account in (admin, user):
+        account.login_locked_at = datetime.now(timezone.utc)
+    app.dependency_overrides[get_current_admin_user] = lambda: admin
+    response = client.post(f"/api/admin/users/{admin.id}/login-unlock-key")
+    assert response.status_code == 409 and "key" not in response.json()
+    assert admin.login_unlock_key_hash is None
+    response = client.post(f"/api/admin/users/{user.id}/login-unlock-key")
+    assert response.status_code == 200
+    key = response.json()["key"]
+    assert user.login_unlock_key_hash == hashlib.sha256(key.encode()).hexdigest()
 
 
 def test_f06_successful_login_clears_failure_count(client):

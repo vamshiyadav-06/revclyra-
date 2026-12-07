@@ -37,6 +37,12 @@ const groupToggles = (html: string) =>
 describe('Super Admin layout', () => {
   const html = render('/admin/organisations');
 
+  it('explains that login lockouts apply to users and exempt super admins', () => {
+    const lockouts = render('/admin/lockouts');
+    expect(lockouts).toContain('failed passwords a user account is locked.');
+    expect(lockouts).toContain('Super admin accounts are exempt.');
+  });
+
   it('highlights exactly one page: the current one', () => {
     expect(currentLinks(html)).toEqual(['/admin/organisations']);
   });

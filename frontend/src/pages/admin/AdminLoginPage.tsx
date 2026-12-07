@@ -14,8 +14,8 @@ export const AdminLoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,
-    setUnlockRequired, mfaCode, setMfaCode, mfaRequired, setMfaRequired, loading, setLoading, error, setError, reveal } = useSignInForm(new URLSearchParams(location.search));
+  const { email, setEmail, password, setPassword,
+    mfaCode, setMfaCode, mfaRequired, setMfaRequired, loading, setLoading, error, setError, reveal } = useSignInForm(new URLSearchParams(location.search));
 
   // If already logged in as admin, redirect to /admin
   useEffect(() => {
@@ -34,10 +34,9 @@ export const AdminLoginPage: React.FC = () => {
       if (!email.trim()) throw new Error('Please enter administrator email address');
       if (!password) throw new Error('Please enter administrator password');
 
-      await (mfaCode.trim() ? adminLogin(email.trim(), password, unlockKey.trim() || undefined, mfaCode.trim()) : adminLogin(email.trim(), password, unlockKey.trim() || undefined));
+      await (mfaCode.trim() ? adminLogin(email.trim(), password, undefined, mfaCode.trim()) : adminLogin(email.trim(), password));
       navigate('/admin', { replace: true });
     } catch (err: any) {
-      if (err instanceof ApiError && err.status === 423) setUnlockRequired(true);
       if (err instanceof ApiError && err.status === 401 && /^Authenticator or recovery code/.test(err.message)) setMfaRequired(true);
       setError(
         err.message ||
@@ -149,23 +148,6 @@ export const AdminLoginPage: React.FC = () => {
               </div>
 
               {mfaRequired && <AuthenticatorField value={mfaCode} onChange={setMfaCode} />}
-                {unlockRequired && (
-                <div>
-                  <label htmlFor="admin-unlock-key" className="block text-xs font-semibold text-ink dark:text-secondary mb-1.5">
-                    One-time administrator unlock key
-                  </label>
-                  <input
-                    id="admin-unlock-key"
-                    type="text"
-                    required
-                    autoComplete="one-time-code"
-                    value={unlockKey}
-                    onChange={(event) => setUnlockKey(event.target.value)}
-                    placeholder="Ask another administrator for the key"
-                    className="w-full bg-input border border-control focus:border-focus text-ink rounded-xl px-3.5 py-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-focus transition font-mono"
-                  />
-                </div>
-              )}
 
               <div className="pt-2">
                 <button

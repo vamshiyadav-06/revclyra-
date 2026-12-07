@@ -71,6 +71,10 @@ def _guard_login(request: Request, email: str, db: Session, unlock_key: Optional
         audit_log.record("login", "denied", request=request, target=privacy_fingerprint(email.strip().lower()), details={"reason": "ip_rate_limit"})
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=TOO_MANY_ATTEMPTS)
     user = db.query(User).filter(User.email == email.strip().lower()).first()
+    # Super admins remain able to recover/manage user accounts. Ignore legacy
+    # persistent/shared locks too; successful authentication clears that state.
+    if user is not None and user.is_admin:
+        return None
     if user is not None and user.login_locked_at is not None:
         if not unlock_key:
             audit_log.record("login", "denied", request=request, principal=user, details={"reason": "admin_unlock_required"})
@@ -88,6 +92,8 @@ def _record_login_failure(db: Session, email: str) -> bool:
     """Persist failures for known accounts so a lock survives restarts and worker changes."""
     normalized = email.strip().lower()
     user = db.query(User).filter(User.email == normalized).with_for_update().first()
+    if user is not None and user.is_admin:
+        return False
     if user is not None and user.login_locked_at is None:
         user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
         if user.failed_login_attempts >= max(1, settings.LOGIN_MAX_FAILURES):

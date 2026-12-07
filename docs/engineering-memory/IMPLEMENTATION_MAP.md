@@ -1,5 +1,9 @@
 # Implementation map
 
+## Super admin password-lockout exemption (2026-12-07)
+
+`api/auth.py::_guard_login` applies the per-IP budget first, then bypasses persistent/shared account-lock checks only for stored `is_admin=True` principals; `_record_login_failure` excludes those principals from both counters. Existing successful token issuance clears old lock/key state. `api/admin.py` excludes super admins from the lockouts list and returns 409 when asked to issue one an unlock key. `AdminLoginPage.tsx` removes unlock-key handling while retaining MFA; `AuthenticationControls.tsx` documents the exemption. Regression coverage: `test_audit_auth.py` (offline fake sessions and audit spy, no startup/migrations; all login flows, legacy locks, org roles, throttling, MFA/inactive accounts and console/key behavior), `AdminLoginPage.test.tsx` and `AdminLayout.test.tsx`. Existing recovery scripts remain available for historical/operator use.
+
 ## Parser isolation CI fix (2026-12-04)
 
 Reported CI six parser failures reproduced exactly with unchanged code by relocating the Linux Python3.12.16 executable/stdlib to /opt/hostedtoolcache/Python/3.12.16/x64: 6failed/1passed/2skipped,10.58s. Root cause: Landlock allowed /usr and /lib but excluded the managed interpreter's runtime libraries. Fixed only `backend/app/services/linux_parser_sandbox.py`: derive/deduplicate/canonicalize stdlib/platstdlib/purelib/platlib from sysconfig and allow read-only before restriction. No arbitrary sys.path/PYTHONPATH, prefix/home/repository-wide permission, sandbox bypass, resource increase, dependency/model/vector/production-data change.

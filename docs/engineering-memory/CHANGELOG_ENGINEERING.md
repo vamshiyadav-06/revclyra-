@@ -1,3 +1,7 @@
+## 2026-12-07 - Super admin password-lockout exemption
+
+At the owner's request, restricted failed-password account locks to non-super-admin accounts. Stored `is_admin` controls the exemption across login routes and legacy locks; user and organisation-role lockouts retain one-time recovery. Removed super admin unlock-key UI, excluded super admins from lockouts/key issuance, and added focused API/UI regressions including password/MFA/activity/throttling checks. No migration or live account changes. Verification is recorded in NEXT_SESSION.
+
 ## 2026-12-04 - Architecture and production-readiness hardening
 
 ## Parser isolation CI fix (2026-12-04)
