@@ -1,5 +1,9 @@
 # Project context
 
+## filelock dependency-security CI fix (2026-12-07)
+
+The strict CI advisory job failed on locked filelock 4.2.8. Added the explicit transitive security floor `filelock>=4.3.0` and regenerated the full Linux/Python 3.12 CPU lock with uv 0.11.8, constraining all other package releases. Only filelock's release changes; soupsieve 4.0.0 normalizes to equivalent 4.0, with regenerated missing hashes/annotations. No scanner exemptions or workflow weakening. Same pip-audit 2.10.0 strict audit: old lock 30 advisories/exit1, updated 123-release lock zero known vulnerabilities/exit0. Dependency/deployment tests 55 passed; hash-checked real filelock 4.3.0 and cross-process/Hugging Face/torch smoke passed. See NEXT_SESSION for publication/deployment limits.
+
 ## Super admin password-lockout exemption (2026-12-07)
 
 Owner explicitly requested failed-password account locks apply to users only. Super admins (`User.is_admin`, not an organisation role or configured email) now bypass persistent and shared account locks and do not accumulate password-lockout failures across all login routes. Successful sign-in clears legacy lock/key state. Ordinary individuals and organisation owners/admins/members retain their existing lock/key flow. Correct passwords, active-account checks, enabled MFA, request rate limits and failure audits remain enforced. Admin login no longer offers an unlock-key field; the lockouts console excludes legacy super admin locks. No migration, deployment or account data repair was performed. See the latest NEXT_SESSION entry for verification.

@@ -1,3 +1,7 @@
+## 2026-12-07 - Fix filelock dependency-security CI failure
+
+Reproduced the strict audit failure against filelock 4.2.8 (30 advisories including the four reported CVEs). Enforced filelock>=4.3.0, regenerated the full constrained Linux/Python 3.12 CPU lock and added a security-floor regression. All 123 updated production pins audit clean with CI's pip-audit 2.10.0; 55 dependency/deployment tests, real hash-checked wheel installation and locking/consumer smoke pass. Kept every other release and the audit policy; updated regeneration guidance. Full Linux image/backend suite and deployed runtime remain outside this verification.
+
 ## 2026-12-07 - Super admin password-lockout exemption
 
 At the owner's request, restricted failed-password account locks to non-super-admin accounts. Stored `is_admin` controls the exemption across login routes and legacy locks; user and organisation-role lockouts retain one-time recovery. Removed super admin unlock-key UI, excluded super admins from lockouts/key issuance, and added focused API/UI regressions including password/MFA/activity/throttling checks. No migration or live account changes. Verification is recorded in NEXT_SESSION.
