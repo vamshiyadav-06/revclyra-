@@ -20,6 +20,7 @@ from backend.app.security.ratelimit import client_ip, rate_limiter, warn_if_not_
 from backend.app.security.body_size import BodyTooLarge, RequestBodySizeLimitMiddleware
 from backend.app.database import init_db, SessionLocal, DatabaseConnectionError, describe_target
 from backend.app.services.retrieval_service import retrieval_service
+from backend.app.services.readiness import embedding_settings_errors, readiness_report, start_model_preload
 from backend.app.services.capacity import BUSY_DETAIL, answer_bulkhead, sizing_warning
 from backend.app.api.auth import router as auth_router
 from backend.app.api.mfa import router as mfa_router
@@ -52,6 +53,11 @@ async def lifespan(app: FastAPI):
             logger.critical("INSECURE CONFIGURATION - backend not started. %s", problem)
         raise RuntimeError("Insecure configuration in .env: " + " ".join(insecure))
     warn_if_not_shared()
+    embedding_problems = embedding_settings_errors()
+    if embedding_problems:
+        for problem in embedding_problems:
+            logger.critical("INVALID EMBEDDING CONFIGURATION - backend not started. %s", problem)
+        raise RuntimeError("Invalid embedding configuration: " + " ".join(embedding_problems))
     try:
         # Synchronous endpoints share this pool; the framework default (40) is small for many users.
         anyio.to_thread.current_default_thread_limiter().total_tokens = settings.THREADPOOL_SIZE
@@ -68,6 +74,9 @@ async def lifespan(app: FastAPI):
     except DatabaseConnectionError as exc:
         logger.critical("[DATABASE ERROR] DATABASE UNAVAILABLE - backend not started. %s", exc)
         raise
+    if settings.EMBEDDING_PRELOAD:
+        # Background load + warm of the required models; /health/ready stays not-ready until it finishes.
+        start_model_preload()
     if settings.RETRIEVAL_CACHE_WARMUP:
         retrieval_service.schedule_warm_up(delay=0.0)
     if settings.INGESTION_WORKER_MODE == "embedded":
@@ -85,6 +94,9 @@ async def lifespan(app: FastAPI):
     still_running = await asyncio.to_thread(answer_bulkhead.drain, settings.SHUTDOWN_DRAIN_SECONDS)
     if still_running:
         logger.warning("[SERVER] %d answer(s) were still running when the drain period ended.", still_running)
+    # Queued embedding requests fail fast instead of hanging; scheduler workers stop.
+    from backend.app.services.embedding_service import shutdown_embedding_runtimes
+    await asyncio.to_thread(shutdown_embedding_runtimes, 5.0)
 
 _production = settings.ENVIRONMENT.lower() == "production"
 
@@ -163,7 +175,7 @@ async def browser_security_headers(request: Request, call_next):
     # TRUSTED_PROXIES (ProxyHeadersMiddleware, outermost). /health stays reachable over plain HTTP for
     # container and load-balancer probes; it reveals nothing (F-41, F-42).
     if (settings.ENVIRONMENT.lower() == "production" and request.url.scheme != "https"
-            and request.url.path != "/health"):
+            and request.url.path not in ("/health", "/health/ready")):
         return JSONResponse(status_code=400, content={"detail": "HTTPS is required."})
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -294,6 +306,29 @@ async def health_check():
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={"status": "unhealthy", "detail": "Health check timed out."},
         )
+
+
+@app.get("/health/ready", tags=["Health"])
+async def readiness_check():
+    """Readiness for orchestrators: schema at head, required models loaded, retrieval index built.
+    Booleans only (no counts, names or versions); never loads a model or runs inference."""
+    loop = asyncio.get_running_loop()
+
+    def probe():
+        db = SessionLocal()
+        try:
+            return readiness_report(db)
+        finally:
+            db.close()
+
+    try:
+        ready, checks = await asyncio.wait_for(
+            loop.run_in_executor(_health_executor, probe), timeout=settings.HEALTH_CHECK_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        ready, checks = False, {"timeout": False}
+    body = {"status": "ready" if ready else "not_ready", "checks": checks}
+    return body if ready else JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=body)
 
 
 def _probe_dependencies():

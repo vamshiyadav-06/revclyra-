@@ -26,6 +26,7 @@ _USER_MESSAGES = {
     "unverified_path": "A menu or configuration path could not be confirmed and was removed.",
     "unsafe_procedure": "Removing a block by editing database tables directly could not be confirmed as a supported procedure, so it was removed; use the maintenance function documented for your block type.",
     "unsupported_absence": "A statement that no such transaction or program exists could not be confirmed from the documentation and was removed; not finding a code is not proof that it does not exist.",
+    "object_type_conflict": "`{id}` is not a transaction (it is a different kind of SAP object, such as a database table), so the step that runs it was removed.",
     "unsupported_effect": "Statements about what happens after removing the block could not be confirmed and were removed.",
 }
 

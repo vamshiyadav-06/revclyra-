@@ -1,10 +1,18 @@
-## 2026-12-07 - Fix filelock dependency-security CI failure
+## 2026-12-08 - Revert premature Voyage migration
 
-Reproduced the strict audit failure against filelock 4.2.8 (30 advisories including the four reported CVEs). Enforced filelock>=4.3.0, regenerated the full constrained Linux/Python 3.12 CPU lock and added a security-floor regression. All 123 updated production pins audit clean with CI's pip-audit 2.10.0; 55 dependency/deployment tests, real hash-checked wheel installation and locking/consumer smoke pass. Kept every other release and the audit policy; updated regeneration guidance. Full Linux image/backend suite and deployed runtime remain outside this verification.
+* Revert `85a2458` (migration 0026 resized vector columns to 2048 dims while the app still produces 384-dim MiniLM embeddings, breaking CI inserts). Voyage work is preserved on local branch `wip/voyage-embeddings-2026-12-08` with its integration blockers documented. Full CI-equivalent backend suite: 2556 passed, 0 failed.
 
-## 2026-12-07 - Super admin password-lockout exemption
+## 2026-12-08 - filelock security floor and branch integration
 
-At the owner's request, restricted failed-password account locks to non-super-admin accounts. Stored `is_admin` controls the exemption across login routes and legacy locks; user and organisation-role lockouts retain one-time recovery. Removed super admin unlock-key UI, excluded super admins from lockouts/key issuance, and added focused API/UI regressions including password/MFA/activity/throttling checks. No migration or live account changes. Verification is recorded in NEXT_SESSION.
+* Raise `filelock` to `>=4.3.0` in `backend/requirements.txt` and pin `filelock==4.3.0` (PyPI-verified hashes) in `backend/requirements.lock`; add a regression test in `test_dependency_audit.py`. `pip-audit --strict` reported no known vulnerabilities.
+* Commit the local auth/retrieval corrections on top of `origin/updated-embedding-model` (`a6aabb4`, which already contains `origin/main`). The Voyage 0026 migration is intentionally not committed.
+
+## 2026-12-08 - Origin/main merge verification and auth corrections
+
+* Resolve the sole `origin/main` merge conflict in `NEXT_SESSION.md` without dropping the eleven historical handover sections. The incoming posting-title section was heading-only; retain it without invented details.
+* Exclude administrators from lockout-management listings and reject unlock-key issuance for admin targets. Preserve admin per-IP limiting, normal-user unlock behavior, and use the explicitly confirmed three-failure default in `config.py` and `.env.example`.
+* Remove silent fallback behavior when retrieval's off-domain tier mapping cannot be imported; retain the dynamic lookup required by the existing cache/filter regression.
+* Verification: `test_audit_auth.py` 38 passed; `test_deployment_config.py` 43 passed; retrieval chunking suite 12 passed; production-script tests 35 passed using Git for Windows Bash; MFA RFC/key checks 2 passed; off-domain focused check 1 passed. Full backend CI-selected suite remains unverified because the isolated `_test` database was unavailable. No migrations, production DB operations, commits, pushes or deployment.
 
 ## 2026-12-04 - Architecture and production-readiness hardening
 

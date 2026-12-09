@@ -16,7 +16,22 @@ logger = logging.getLogger(__name__)
 _model: Any = None
 _load_failed = False
 _warned = False
+_last_error: Optional[str] = None
 _lock = threading.Lock()
+
+
+def status() -> Dict[str, Any]:
+    """Feature readiness for admin diagnostics: an enabled flag alone does not mean the model can run."""
+    if not settings.CROSS_ENCODER_RERANK_ENABLED:
+        state = "disabled"
+    elif _model is not None:
+        state = "ready"
+    elif _load_failed:
+        state = "failed"
+    else:
+        state = "not_loaded"
+    return {"enabled": bool(settings.CROSS_ENCODER_RERANK_ENABLED), "model": settings.CROSS_ENCODER_MODEL,
+            "state": state, "error": _last_error}
 
 
 def _load():
@@ -32,7 +47,8 @@ def _load():
 
 
 def _warn_once(exc: Exception) -> None:
-    global _warned
+    global _warned, _last_error
+    _last_error = type(exc).__name__
     if not _warned:
         _warned = True
         # Never log the query text; only the exception type.

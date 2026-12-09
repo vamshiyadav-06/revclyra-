@@ -31,10 +31,15 @@ from backend.app.services.embedding_service import embedding_service
         "missing",
     ],
 )
+@pytest.mark.parametrize("action", ["backfill", "reingest"])
 def test_incremental_bge_profile_requires_complete_compatible_sidecars(
-    monkeypatch, mismatch
+    monkeypatch, mismatch, action
 ):
+    # Default "backfill": a document whose only gap is the dense sidecar keeps its extraction, chunks and base
+    # vectors (no re-ingestion, audit M-2) and is reported for backfill. "reingest" is the rollback switch.
     monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    monkeypatch.setattr(settings, "INGESTION_PROFILE_CHANGE_ACTION", action)
+    gap_result = (True, "profile_embedding_mismatch") if action == "reingest" else (False, "profile_backfill_required")
     profile = get_profile("bge_m3")
     with SessionLocal() as db:
         doc = Document(
@@ -82,20 +87,14 @@ def test_incremental_bge_profile_requires_complete_compatible_sidecars(
         db.commit()
         try:
             needs, reason, _ = evaluate_document_ingestion(db, doc)
-            assert needs is (mismatch is not None)
-            assert reason == (
-                "profile_embedding_mismatch" if mismatch else "already_up_to_date"
-            )
+            assert (needs, reason) == (gap_result if mismatch else (False, "already_up_to_date"))
             # Compatibility with a changed pinned profile is also checked without replacing stored vectors.
             if mismatch is None:
                 monkeypatch.setattr(
                     "backend.app.ingestion.incremental.get_profile",
                     lambda key: replace(profile, revision="new-approved-revision"),
                 )
-                assert evaluate_document_ingestion(db, doc)[:2] == (
-                    True,
-                    "profile_embedding_mismatch",
-                )
+                assert evaluate_document_ingestion(db, doc)[:2] == gap_result
                 assert (
                     db.query(ChunkEmbedding)
                     .filter_by(chunk_id=chunk.id)

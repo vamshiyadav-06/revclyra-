@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field, asdict
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from backend.app.services.sap_entity_service import sap_entity_service
+from backend.app.services.sap_entity_service import SAP_TECHNICAL_ENTITIES, sap_entity_service
 
 # ---------------------------------------------------------------------------
 # Identifier extraction
@@ -240,6 +240,10 @@ _INSTRUCTION = re.compile(
     r"remove|maintain|change)\b",
     re.IGNORECASE,
 )
+# "use X to <verb> ..." - the purpose of an instruction, read after the identifier.
+_PURPOSE_CLAUSE = re.compile(r"\b(?:in\s+order\s+)?to\s+([a-z]{3,})\b", re.IGNORECASE)
+_NOT_PURPOSE_VERBS = {"the", "this", "that", "these", "those", "your", "its", "their", "all", "each", "any", "and",
+                      "for", "get", "see", "use", "run", "make", "help", "ensure", "avoid", "check"}
 _MEANING_VERB = re.compile(
     r"\b(indicates?|represents?|means|denotes?|signif(?:y|ies)|flags?|marks?|stores?|controls?|holds?|is\s+the|"
     r"is\s+a|acts\s+as|serves\s+as|determines?|is\s+set\s+when|when\s+set|is\s+blocked\s+when)\b",
@@ -430,6 +434,7 @@ CRITICAL_STATUSES = {
     "meaning_not_evidenced",
     "unverified_path",
     "object_type_unverified",
+    "object_type_conflict",
 }
 # "There is no standard transaction code for X": a claim that an object does not exist. Failing to retrieve a code
 # is not proof that it does not exist, so the claim needs evidence that says so.
@@ -514,6 +519,9 @@ class SAPIdentifierValidator:
         identifiers = extract_identifiers(clean)
         id_values = [i.value for i in identifiers]
         for ident in identifiers:
+            conflict = self._registry_type_conflict(clean, ident, limitation)
+            if conflict is not None:
+                checks.append(conflict)
             object_type_check = self._check_object_type(clean, ident, passages, limitation)
             if object_type_check is not None:
                 checks.append(object_type_check)
@@ -583,6 +591,34 @@ class SAPIdentifierValidator:
                 if re.search(r"\b(?:not|isn't|rather\s+than)\b", phrase, re.I):
                     continue
                 return object_type, label_pattern
+        return None
+
+    @staticmethod
+    def _registry_type_conflict(sentence: str, ident: Identifier, limitation: bool) -> Optional[TechnicalCheck]:
+        """A registry table presented as a transaction (or a registry transaction presented as a table).
+
+        The registry records object types verified from SAP object catalogues, so this needs no evidence: a
+        passage that merely lists the name near the word "transaction" cannot turn a table into something a user
+        can run. Only a label written directly next to the identifier counts ("transaction COMM_PRODUCT",
+        "COMM_PRODUCT transaction"), so "COMM_PRODUCT is a table, not a transaction" is not a conflict. A
+        transaction is checked only against a preceding "table" label: "SE16 table X" names the table X.
+        """
+        if limitation:
+            return None
+        entity = SAP_TECHNICAL_ENTITIES.get(ident.value.lower())
+        registered = {"tcode": "transaction", "table": "table"}.get((entity or {}).get("type"))
+        if registered is None:
+            return None
+        presented = "table" if registered == "transaction" else "transaction"
+        before_rx, after_rx = next((b, a) for kind, b, a in IDENTIFIER_TYPE_HINTS if kind == presented)
+        token = re.compile(rf"(?<![A-Za-z0-9_/]){re.escape(ident.value)}(?![A-Za-z0-9_])", re.IGNORECASE)
+        for m in token.finditer(sentence):
+            if before_rx.search(sentence[max(0, m.start() - 30):m.start()]) or (
+                    registered == "table" and after_rx.search(sentence[m.end():m.end() + 25])):
+                return TechnicalCheck(
+                    sentence, ident.value, presented, "object_type", "object_type_conflict",
+                    f"{ident.value} is a {registered} in the verified SAP object registry, but the answer presents it "
+                    f"as a {presented}.", registry_known=True, critical=True)
         return None
 
     @classmethod
@@ -757,6 +793,24 @@ class SAPIdentifierValidator:
             return result("operation", "contradicted",
                           f"Evidence states {identifier} is not available/obsolete in the applicable release.",
                           sorted({w.evidence_id for w in contradiction}))
+
+        # 2b. An instruction whose purpose verb is outside the operation families ("use X to transfer raw data")
+        # would otherwise fall through to word overlap, where shared nouns ("billable items") can pass a wrong
+        # purpose. The purpose verb itself must appear in the evidence about this identifier.
+        if is_instruction and is_code_shaped and windows:
+            purpose = _PURPOSE_CLAUSE.search(sentence, ident.end)
+            verb = purpose.group(1).lower() if purpose else None
+            if verb and verb not in _NOT_PURPOSE_VERBS:
+                # Whole verb minus a final "e" (create -> creat...): a short prefix would let "trans" match
+                # "transaction".
+                stem = re.compile(rf"\b{re.escape(verb[:-1] if verb.endswith('e') else verb)}\w*", re.IGNORECASE)
+                clauses = [self._isolate_identifier_row(_clause_around(w.text, lookup, span=220), lookup)
+                           for w in windows]
+                if not any(stem.search(c) for c in clauses):
+                    said = " | ".join(c[:180] for c in clauses[:2])
+                    return result("operation", "operation_not_evidenced",
+                                  f"{identifier} appears in the evidence, but not for the claimed purpose "
+                                  f"('{verb}'). Evidence context: {said}", operation=verb)
 
         # 3. Field/indicator meaning claims: scope and literal values must not exceed what the evidence states.
         is_field = ident.id_type in ("field", "table_field") or ("_" in identifier and ident.id_type == "identifier")

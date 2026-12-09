@@ -15,6 +15,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
+from backend.app.services.retrieval_thresholds import effective_thresholds, retrieval_threshold
 from backend.app.database import get_db
 from backend.app.models.document import Document
 from backend.app.models.chunk import DocumentChunk
@@ -22,7 +23,8 @@ from backend.app.security.auth import get_current_admin_user
 from backend.app.models.user import User
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.services.reranking_service import reranking_service
-from backend.app.services.embedding_profiles import get_profile
+from backend.app.services.embedding_profiles import canonical_model_id, get_profile, profile_for_model
+from backend.app.services.embedding_service import embedding_service
 from backend.app.services.llm_service import llm_service, _model_pool_scope, _model_pools
 from backend.app.services.evidence_selection_service import evidence_selection_service
 from backend.app.services.web_search_service import web_search_service
@@ -43,12 +45,43 @@ def _retrieval_embedding() -> Dict[str, Any]:
     """The model that embeds queries for dense retrieval (RAG_DENSE_EMBEDDING_PROFILE, as retrieval_service reads it)."""
     profile_key = settings.RAG_DENSE_EMBEDDING_PROFILE
     if profile_key == "minilm":  # retrieval_service embeds with the base embedding_service model
-        return {"profile": profile_key, "model": settings.EMBEDDING_MODEL, "dimensions": settings.EMBEDDING_DIM}
+        base_profile = profile_for_model(settings.EMBEDDING_MODEL)  # None for an unregistered base model
+        return {"profile": profile_key, "model": canonical_model_id(settings.EMBEDDING_MODEL),
+                "dimensions": settings.EMBEDDING_DIM, "revision": base_profile.revision if base_profile else None,
+                "runtime": embedding_service.base_runtime()}
     try:
         profile = get_profile(profile_key)
     except ValueError:
         return {"profile": profile_key, "model": None, "dimensions": None}
-    return {"profile": profile_key, "model": profile.model, "dimensions": profile.dimensions}
+    return {"profile": profile_key, "model": profile.model, "dimensions": profile.dimensions,
+            "revision": profile.revision, "runtime": embedding_service.dense_runtime()}
+
+
+def _runtime_diagnostics() -> Dict[str, Any]:
+    """Actual process state (what is loaded and how it behaves), not configuration echoes. No paths/secrets."""
+    from importlib import import_module
+    from backend.app.services.rag_stages import cross_encoder
+    from backend.app.services.retrieval_service import degraded_retrieval_counts
+
+    gate_module = import_module("backend.app.retrieval.brim_relevance_gate")
+    return {
+        "embedding": embedding_service.runtime_status(),
+        "retrieval": {
+            "dense_backend": settings.RAG_DENSE_BACKEND,
+            "index_ready": retrieval_service.index_ready(),
+            "index_coverage": retrieval_service.coverage_snapshot(),
+            "degraded_lexical_only_searches": degraded_retrieval_counts(),
+            # Under a non-minilm dense profile the 384-d base chunk vectors are written and kept for rollback
+            # but are not used for dense ranking.
+            "base_chunk_vectors_used_for_ranking": settings.RAG_DENSE_EMBEDDING_PROFILE == "minilm",
+            "thresholds": effective_thresholds(),
+        },
+        "features": {
+            "relevance_gate": {**gate_module.brim_relevance_gate.status(),
+                               "enabled": bool(getattr(settings, "REPO_SOURCE_ENABLED", False))},
+            "cross_encoder": cross_encoder.status(),
+        },
+    }
 
 
 def _answer_model_chain() -> List[Dict[str, Any]]:
@@ -69,21 +102,33 @@ def _answer_model_chain() -> List[Dict[str, Any]]:
 def get_system_config(current_user: User = Depends(get_current_admin_user)) -> Dict[str, Any]:
     """The live model and threshold settings, for the admin System tab. No secrets."""
     return {
-        # Base model: stored chunk vectors, chat memory and the BRIM relevance gate.
+        # Base model: chat memory, the base chunk column and (when repository sources are on) the relevance gate.
         "embedding_model": settings.EMBEDDING_MODEL,
         "embedding_dim": settings.EMBEDDING_DIM,
         "retrieval_embedding": _retrieval_embedding(),
+        "runtime": _runtime_diagnostics(),
         # Preferred provider and its first model (also the query rewriter's model).
         "llm_provider": settings.LLM_PROVIDER,
         "llm_model": settings.LLM_MODEL,
         "answer_model_chain": _answer_model_chain(),
-        "similarity_threshold": settings.SIMILARITY_THRESHOLD,
-        "internal_evidence_threshold": settings.INTERNAL_EVIDENCE_THRESHOLD,
+        "similarity_threshold": retrieval_threshold("SIMILARITY_THRESHOLD"),
+        "internal_evidence_threshold": retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD"),
         # The answer grounding gate (same value the retrieval sandbox reports).
         "grounding_threshold": settings.ANSWER_GROUNDING_THRESHOLD,
         "admin_api_key_enabled": bool(settings.ADMIN_API_KEY),
         "signed_in_admin": current_user.email,
     }
+
+
+@router.get("/embedding-coverage")
+def get_embedding_coverage(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_admin_user),
+) -> Dict[str, Any]:
+    """Stored-vector compatibility measured in the database: compatible, legacy-spelling, stale, missing."""
+    from backend.app.services.embedding_coverage import coverage_report
+    return coverage_report(db, settings.RAG_DENSE_EMBEDDING_PROFILE, embedding_service.embedding_model,
+                           embedding_service.embedding_version)
 
 
 @router.get("/documents")
@@ -175,7 +220,7 @@ def get_document_status(
             "overall_embedding_coverage": round(total_embedded / total_chunks, 4) if total_chunks > 0 else 0.0,
             "embedding_model": settings.EMBEDDING_MODEL,
             "embedding_dim": settings.EMBEDDING_DIM,
-            "internal_evidence_threshold": settings.INTERNAL_EVIDENCE_THRESHOLD,
+            "internal_evidence_threshold": retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD"),
             "grounding_threshold": settings.ANSWER_GROUNDING_THRESHOLD,
             "web_fallback_enabled": settings.WEB_FALLBACK_ENABLED,
         },
@@ -271,8 +316,8 @@ def test_similarity_search(
         "internal_confidence": {
             "confidence": round(internal_conf, 4),
             "confidence_pct": f"{internal_conf * 100:.1f}%",
-            "threshold": settings.INTERNAL_EVIDENCE_THRESHOLD,
-            "passes_threshold": internal_conf >= settings.INTERNAL_EVIDENCE_THRESHOLD,
+            "threshold": retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD"),
+            "passes_threshold": internal_conf >= retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD"),
             "would_trigger_web_search": should_trigger_tavily,
             "signals": internal_confidence_data.get("signals", {}),
             "reason": internal_confidence_data.get("reason", ""),
