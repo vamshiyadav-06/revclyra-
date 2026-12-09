@@ -1,5 +1,23 @@
 # Implementation map
 
+## Embedding and retrieval remediation (2026-12-09)
+
+- **Identity and profiles.** `embedding_profiles.py` holds profiles (revision, pooling, `compatible_runtimes`) and `canonical_model_id`/`model_aliases`/`same_model`. `model_manifests/` holds the SHA-256 manifests. `embedding_model_loader.py` resolves snapshots and checks integrity.
+- **Runtime and inference.**
+  - `embedding_runtime.py`: runtime selection and `OnnxSentenceEncoder` (tokenizers + ORT, CLS/mean pooling, ONNX manifest checks).
+  - `embedding_scheduler.py`: bounded queues and micro-batching.
+  - `embedding_service.py`: loads by profile and runtime; `required_models`/`models_ready`.
+- **Readiness and diagnostics.** `readiness.py` backs `/health/ready` (models, index, HNSW index cache). Diagnostics: `embedding_coverage.py`, `rag_inspect._runtime_diagnostics`, `GET /api/rag-inspect/embedding-coverage`, `AdminSystemPage.tsx`.
+- **Retrieval.**
+  - `retrieval_service.py`: profile cache revalidated by `_sidecar_signature`; `_database_dense` with the fill path; per-column `known` masks; lexical-fallback tracker and degraded counts.
+  - `dense_backends.py`: SQL for exact/HNSW; the savepoint-scoped `SET LOCAL`; index DDL and status.
+  - `retrieval_thresholds.py`: per-profile thresholds, used at every read site.
+- **Ingestion and RFP.** `ingestion/incremental.py`: `p3:` signature, legacy accepted, `INGESTION_PROFILE_CHANGE_ACTION`. `rfp_generation_service.py`: degraded flag.
+- **Guard.** `sap_identifier_validator.py`: `_registry_type_conflict`, `_PURPOSE_CLAUSE` check. `sap_entity_service.py`: registry. `answer_guard._USER_MESSAGES["object_type_conflict"]`.
+- **Scripts:** `bake_embedding_models.py` (Dockerfile), `export_onnx_embedding.py`, `benchmark_embedding_runtimes.py`, `benchmark_dense_backends.py`, `manage_dense_index.py`, `backfill_embedding_profile.py`, `audit_kb_identifiers.py`.
+- **Evaluation:** `backend/evaluation/run_identifier_retrieval_eval.py`, `run_transaction_guard_eval.py`, `datasets/sap_brim_identifier_retrieval_v1.jsonl`.
+- **Tests:** `test_embedding_production_hardening.py`, `test_pgvector_dense_backend.py` (real PostgreSQL), `test_retrieval_thresholds.py`, `test_object_type_registry_guard.py`, `test_kb_identifier_audit.py`.
+
 ## filelock dependency-security CI fix (2026-12-07)
 
 `backend/requirements.txt` adds filelock's security floor; `requirements.lock` pins 4.3.0 with regenerated PyPI wheel/sdist SHA-256 hashes. `test_dependency_audit.py::test_filelock_security_floor_is_enforced_in_requirements_lock_and_audit` checks source acceptance of the patched release, rejection of vulnerable/prerelease versions, and the lock version emitted by the real CI converter. `DEPLOYMENT.md` records regeneration platform/tool/constraints. `.github/workflows/ci.yml` and `scripts/security/audit_requirements.py` remain unchanged and audit all 123 releases strictly. Scratch-only tools/cache/venv/wheel and synthetic test configuration are not publication inputs.

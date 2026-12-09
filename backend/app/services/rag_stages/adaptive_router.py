@@ -14,6 +14,7 @@ from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Set
 
 from backend.app.config import settings
+from backend.app.services.retrieval_thresholds import retrieval_threshold
 from backend.app.services.query_router import QueryRoute
 from backend.app.services.retrieval_service import RetrievalService
 
@@ -86,4 +87,4 @@ def simple_has_evidence(
     except Exception as exc:
         logger.warning("Lightweight evidence probe failed (%s); treating it as a probe miss", type(exc).__name__)
         return False
-    return confidence >= settings.INTERNAL_EVIDENCE_THRESHOLD
+    return confidence >= retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD")

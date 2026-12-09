@@ -145,7 +145,9 @@ SAP_TECHNICAL_ENTITIES: Dict[str, Dict[str, Any]] = {
     },
     "fkkinv_rev_s": {
         "name": "FKKINV_REV_S",
-        "type": "fiori_app",
+        # A GUI transaction (report RFKKINVREV02), not a Fiori app: sapdatasheet.org/abap/tran/fkkinv_rev_s.html,
+        # tcodesearch.com/sap-tcodes/FKKINV_REV_S (verified 2026-12-09).
+        "type": "tcode",
         "component": "SAP Convergent Invoicing (CI)",
         "description": "Reverse Invoicing Documents - Individual / Business Partner.",
         "standard_use": "Reverses individual invoicing documents in Convergent Invoicing."
@@ -576,6 +578,36 @@ SAP_TECHNICAL_ENTITIES: Dict[str, Dict[str, Any]] = {
         "component": "SAP Customizing",
         "description": "Customizing - Edit Project / SAP Reference IMG.",
         "standard_use": "Central entry transaction for all SAP configuration and IMG paths."
+    },
+    # Added 2026-12-09 from public SAP object catalogues (docs/SAP_BRIM_RETRIEVAL_ACCURACY_REPORT.md, T-code
+    # verification table). The object type matters: the validator rejects a table presented as a transaction.
+    "fkkinv_ma": {
+        "name": "FKKINV_MA",
+        "type": "tcode",
+        "component": "SAP Convergent Invoicing (CI)",
+        "description": "Invoicing (mass run) in Convergent Invoicing.",
+        "standard_use": "Schedules and runs mass invoicing of billing documents for contract accounts."
+    },
+    "fpr1": {
+        "name": "FPR1",
+        "type": "tcode",
+        "component": "SAP FI-CA",
+        "description": "Create Installment Plan in FI-CA.",
+        "standard_use": "Creates an installment plan for open items of a contract account."
+    },
+    "commpr01": {
+        "name": "COMMPR01",
+        "type": "tcode",
+        "component": "SAP CRM Product Master (AP-MD-PRO)",
+        "description": "Product Workbench (SAP CRM / SRM product master).",
+        "standard_use": "Maintains CRM product master data; not the S/4HANA Subscription Order Management product tool."
+    },
+    "comm_product": {
+        "name": "COMM_PRODUCT",
+        "type": "table",
+        "component": "SAP CRM Product Master (AP-MD-PRO)",
+        "description": "Product database table (CLIENT, PRODUCT_GUID); a table, not a transaction.",
+        "key_fields": ["CLIENT", "PRODUCT_GUID"]
     }
 }
 

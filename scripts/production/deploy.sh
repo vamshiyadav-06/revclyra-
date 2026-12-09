@@ -50,7 +50,7 @@ fi
 "${COMPOSE[@]}" up -d --no-deps --no-build backend ingest-worker web
 
 for _ in $(seq 1 60); do
-  if "${COMPOSE[@]}" exec -T backend python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status == 200 else 1)" >/dev/null 2>&1; then
+  if "${COMPOSE[@]}" exec -T backend python -c "import sys,urllib.request; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4).status == 200 else 1)" >/dev/null 2>&1; then
     printf '%s\n' "$IMAGE_TAG" > .deploy/production-image-tag
     chmod 600 .deploy/production-image-tag
     echo "Deployed $IMAGE_TAG: backend healthy. Check the site over HTTPS (certificate issuance can take a minute)."

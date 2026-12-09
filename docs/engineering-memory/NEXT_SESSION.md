@@ -1,5 +1,54 @@
 # Next session handover
 
+## Embedding/retrieval production remediation (2026-12-09) - UNCOMMITTED, branch `feature/embedding-production-hardening`
+
+Owner task: implement and verify every finding of `docs/EMBEDDING_ARCHITECTURE_PRODUCTION_AUDIT.md`. Start from `docs/PRODUCTION_READINESS_FINAL_REPORT.md`; the finding-by-finding status is in `docs/EMBEDDING_PRODUCTION_REMEDIATION_REPORT.md`. **No commit, push, merge or deploy has been done**; it needs explicit owner approval. All unrelated work is preserved.
+
+**Isolation.**
+- Only container `revclyra-emb-hardening-pg` (pgvector/pgvector:0.8.7-pg16, 127.0.0.1:15460) was used, with databases `revclyra_emb_test`, `_dev_test`, `_eval_test` (746-chunk stand-in corpus, BGE-M3 sidecar complete, HNSW index), `_pgvbench_test` (50k synthetic rows; unload with `benchmark_dense_backends unload` or drop) and `_ci_migrations_test`.
+- Env: `scratch/test-env.sh`.
+- The sibling project's database (port 5434) was never touched.
+- ONNX artefacts are in `D:/revclyra-onnx/`; the export venv is `scratch/export-venv`; the pip-audit venv is `scratch/audit-venv`.
+
+**Verified (project `.venv`, Python 3.12.10):**
+- Full backend `-m "not live and not external_corpus"`: **2685 passed, 11 skipped, 8 deselected, 295.6 s**. Baseline HEAD: 2597 passed.
+- Frontend `npm test`: **72 files / 480 passed**; tsc 0 errors.
+- `pip-audit 2.10.0 --strict`, 123 locked releases: no known vulnerabilities. `npm audit`: 0.
+- Migration from empty to `0025_user_mfa`: no errors.
+- `git diff --check`: clean.
+
+**Measured results:**
+- ONNX FP32 parity for both profiles (min cosine 0.9999998, top-10 overlap 1.0), so `onnx_fp32` is accepted, opt-in.
+- Scheduler: BGE-M3 13–14 QPS at 16–32 concurrent, versus about 5 before.
+- pgvector exact/HNSW reproduce the memory metrics exactly. At 50k chunks: HNSW recall@10 1.0, recall@200 0.985; API RSS −790 MB.
+- Eval: BGE-M3 production-order hit@1 0.861.
+- Thresholds unchanged (calibrated 0.60 rejects 100 % of out-of-domain cases).
+- Guard: wrong-purpose removal 22/24 → 24/24 with 0 new false removals.
+
+**Not verified:**
+- Docker image build/start (new bake step, `/health/ready` health check).
+- Memory certification on the production corpus.
+- Production DB read-only SQL and the KB audit.
+- SME review of the T-code table and the 44 labels.
+- BGE-M3-evidence guard eval after the change (the before/after used MiniLM evidence via `--evidence-cache`).
+- Load and recovery drills.
+- Image or secret scans.
+
+**Session incidents:**
+- C: filled to 0 bytes (pagefile 14.2 GB) under the BGE-M3 runs plus the 50k Postgres load. This caused one transient tokenizer failure, one segfault and a Docker Desktop crash.
+- Docker Desktop was restarted and only the isolated container was started. **The unrelated container `sweet_hertz` was running before the crash and was not restarted**; the owner should decide.
+- The system Python 3.14 differs from `.venv`: it lacks `httpx2` and has torch 2.14. Use `.venv` for tests.
+
+**Next steps:**
+1. Owner review and approval to commit.
+2. Staging Docker build and start using the `PRODUCTION_EMBEDDING_DEPLOYMENT.md` §6 checklist.
+3. Production read-only checks: audit §6 SQL and `audit_kb_identifiers`.
+4. SME review; correct the COMM_PRODUCT row in `00_Master_All_SAP_TCodes.pdf`.
+5. Re-run the BGE-M3 guard eval on a KB copy.
+6. Decide `RAG_DENSE_BACKEND` and runtime per measured host capacity.
+
+No implementation blocker remains; the open items are environment and owner decisions.
+
 ## filelock dependency-security CI failure fixed (2026-12-07)
 
 Owner reported the 2026-12-07 CI job failed on filelock 4.2.8 (CVE-2026-144334/-144338/-144381/-144388) and requested a dependency/lock fix. Continued in the clean published `fix/super-admin-lockout-exemption` worktree; remote fetch confirmed e0a1a01. The production lock explicitly retained the vulnerable release via torch/Hugging Face; strict CI scans the lock rather than locally installed packages. Verified upstream 4.3.0 fixes the reported range. Added `filelock>=4.3.0` to runtime source requirements. Fully regenerated all 123 Linux/Python3.12 CPU pins with uv0.11.8, keeping all existing releases as constraints except filelock==4.3.0. Removed scratch-only constraint annotations/canonicalized the input path. Only filelock's release changed; soupsieve4.0.0 -> equivalent4.0, four existing packages gained missing distribution hashes and regenerated provenance comments. Deployment guide records this refresh; added the source/lock/audit security-floor regression. No workflow/audit ignores, owner environment, database, models or vectors changed.

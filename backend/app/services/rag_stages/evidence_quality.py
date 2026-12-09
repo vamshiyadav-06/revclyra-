@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Set
 
 from backend.app.config import settings
+from backend.app.services.retrieval_thresholds import retrieval_threshold
 from backend.app.services.context_packing_service import ContextPackingService, context_packing_service
 from backend.app.services.sap_identifier_validator import passage_text
 from backend.app.services.sap_release import extract_releases
@@ -127,7 +128,7 @@ def assess_evidence(
 
     sufficient = (
         not bool(confidence_data.get("should_trigger_tavily"))
-        and float(confidence_data.get("confidence", 0.0)) >= settings.INTERNAL_EVIDENCE_THRESHOLD
+        and float(confidence_data.get("confidence", 0.0)) >= retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD")
         and all(int(row.get("evidence_count", 0) or 0) > 0 for row in aspect_results or [])
     )
     return EvidenceAssessment(

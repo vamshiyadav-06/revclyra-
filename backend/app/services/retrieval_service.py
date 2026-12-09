@@ -11,32 +11,69 @@ import logging
 import threading
 import time
 import numpy as np
-from typing import List, Dict, Any, FrozenSet, Optional, Set, Tuple
+from typing import Callable, List, Dict, Any, FrozenSet, Optional, Set, Tuple
 from contextlib import contextmanager
 from contextvars import ContextVar
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from backend.app.config import settings
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.chunk_embedding import ChunkEmbedding
 from backend.app.models.document import Document
-from backend.app.services.embedding_profiles import get_profile
+from backend.app.services.embedding_profiles import canonical_model_id, get_profile
 from backend.app.security.access import document_visible
 from backend.app.services.embedding_service import embedding_service
+from backend.app.services import dense_backends
 from backend.app.services.query_terms import BASE_STOP_WORDS, contains_exact_word, query_tokens
 
 logger = logging.getLogger(__name__)
-_LEXICAL_FALLBACK = ContextVar("lexical_fallback_on_embedding_error", default=False)
+_LEXICAL_FALLBACK = ContextVar("lexical_fallback_on_embedding_error", default=None)
+# Process-wide count of dense-retrieval degradations (admin diagnostics; never reset by a request).
+_DEGRADED_COUNTS: Counter = Counter()
+_DEGRADED_LOCK = threading.Lock()
+
+
+class RetrievalModeTracker:
+    """Records whether every search inside the fallback scope used dense retrieval (audit M-7).
+
+    A caller that permits lexical-only fallback must read `degraded` and present the result accordingly;
+    the fallback is never silent any more."""
+
+    def __init__(self):
+        self.dense_searches = 0
+        self.lexical_only_searches = 0
+        self.failure_types: List[str] = []
+
+    @property
+    def degraded(self) -> bool:
+        return self.lexical_only_searches > 0
+
+    @property
+    def mode(self) -> str:
+        if not self.degraded:
+            return "hybrid"
+        return "lexical_only" if not self.dense_searches else "partially_lexical"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"mode": self.mode, "dense_searches": self.dense_searches,
+                "lexical_only_searches": self.lexical_only_searches,
+                "failure_types": sorted(set(self.failure_types))}
 
 
 @contextmanager
 def lexical_fallback_on_embedding_error():
-    token = _LEXICAL_FALLBACK.set(True)
+    tracker = RetrievalModeTracker()
+    token = _LEXICAL_FALLBACK.set(tracker)
     try:
-        yield
+        yield tracker
     finally:
         _LEXICAL_FALLBACK.reset(token)
+
+
+def degraded_retrieval_counts() -> Dict[str, int]:
+    with _DEGRADED_LOCK:
+        return dict(_DEGRADED_COUNTS)
 
 # Uploads and re-indexing invalidate in bursts; one rebuild after they settle is enough.
 REWARM_DELAY_SECONDS = 5.0
@@ -134,6 +171,14 @@ class RetrievalService:
         self._metrics_local = threading.local()
         # Separate matrices/query caches per candidate profile; the 384d core vector stays intact.
         self._profile_caches: Dict[str, Tuple[Any, ...]] = {}
+        self._profile_coverage: Dict[str, Dict[str, int]] = {}
+        # (base index metadata object, sidecar signature) each profile matrix was built from. Revalidation
+        # compares these instead of re-reading every profile vector each CACHE_VALIDATION_INTERVAL_SECONDS.
+        self._profile_sources: Dict[str, Tuple[Any, ...]] = {}
+        # Dense backend the base index was built for (pgvector backends keep no vectors in RAM).
+        self._cache_backend: Optional[str] = None
+        # chunk_id -> row position, per metadata list (pgvector results are mapped back by chunk id).
+        self._positions: Dict[str, Tuple[Any, Dict[str, int]]] = {}
         self._cache_lock = threading.Lock()
         self._warm_timer: Optional[threading.Timer] = None
         self._warm_lock = threading.Lock()
@@ -168,6 +213,8 @@ class RetrievalService:
             self._query_result_cache.clear()
             self._query_embedding_cache.clear()
             self._profile_caches.clear()
+            self._profile_sources.clear()
+            self._positions.clear()
         embedding_service.clear_query_cache()
         if settings.RETRIEVAL_CACHE_WARMUP:
             self.schedule_warm_up(delay=rewarm_delay)
@@ -233,6 +280,17 @@ class RetrievalService:
             newest = None  # minimal stand-in sessions in unit tests only support counting chunks
         return count, newest
 
+    @staticmethod
+    def _sidecar_signature(db: Session, profile_key: str) -> Optional[Tuple[int, Any]]:
+        """(row count, newest created_at) of a profile's sidecar vectors. Backfill replaces a stale row by
+        delete + insert, so any change moves the count or the newest timestamp. None = cannot tell."""
+        try:
+            count, newest = db.query(func.count(ChunkEmbedding.id), func.max(ChunkEmbedding.created_at)).filter(
+                ChunkEmbedding.embedding_key == profile_key).one()
+        except (IndexError, AttributeError, TypeError, ValueError):
+            return None  # minimal stand-in sessions in unit tests
+        return int(count or 0), newest
+
     def warm_cache(self, session_factory=None) -> None:
         """Build the chunk index now, with its own session, so no user request has to wait for it."""
         if session_factory is None:
@@ -247,6 +305,23 @@ class RetrievalService:
         except Exception as exc:
             logger.warning("Retrieval cache warm-up failed (%s); the next query builds it instead.", type(exc).__name__)
 
+    def index_ready(self) -> bool:
+        """True once the lexical/identifier index and, for a dense profile, its matrix are installed."""
+        with self._cache_lock:
+            if self._cache_chunks is None:
+                return False
+            profile_key = settings.RAG_DENSE_EMBEDDING_PROFILE
+            return profile_key == "minilm" or profile_key in self._profile_caches
+
+    def coverage_snapshot(self) -> Dict[str, Any]:
+        """Dense-vector coverage of the installed index (in-memory figures; no database query)."""
+        with self._cache_lock:
+            total = len(self._cache_chunks) if self._cache_chunks is not None else None
+            base_compatible = (sum(1 for m in self._cache_chunks if m.get("embedding_compatible"))
+                               if self._cache_chunks is not None else None)
+            profiles = dict(self._profile_coverage)
+        return {"indexed_chunks": total, "base_compatible": base_compatible, "profiles": profiles}
+
     def schedule_warm_up(self, delay: float = 0.0) -> None:
         """Warm the cache in a background thread after `delay` seconds; a newer call replaces a pending one."""
         with self._warm_lock:
@@ -258,6 +333,9 @@ class RetrievalService:
 
     def _get_cache(self, db: Session, force_rebuild: bool = False):
         with self._cache_lock:
+            if (self._cache_chunks is not None and self._cache_backend is not None
+                    and self._cache_backend != dense_backends.dense_backend()):
+                force_rebuild = True  # matrix shape depends on the backend (none for pgvector)
             now = time.monotonic()
             if (
                 not force_rebuild
@@ -296,7 +374,12 @@ class RetrievalService:
         them unless invalidate_cache() ran meanwhile (then the result serves only this caller)."""
         current_count = signature[0]
         # Explicit, stable order: tie-breaking in the ranking channels depends on position.
-        all_chunks = db.query(DocumentChunk).order_by(DocumentChunk.insertion_order).all()
+        backend = dense_backends.dense_backend()
+        keep_vectors = backend == dense_backends.MEMORY
+        chunk_query = db.query(DocumentChunk)
+        if not keep_vectors:
+            chunk_query = chunk_query.options(defer(DocumentChunk.embedding))  # PostgreSQL scores the vectors
+        all_chunks = chunk_query.order_by(DocumentChunk.insertion_order).all()
         # Access groups per document; changing them must call invalidate_cache() (F-01).
         doc_groups = {
             doc_id: frozenset(groups or ())
@@ -319,15 +402,19 @@ class RetrievalService:
         tech_to_indices = defaultdict(list)
         doc_lengths = []
 
+        # Stored model names are compared canonically: "all-MiniLM-L6-v2" and its full Hub id are one model.
+        running_model = canonical_model_id(embedding_service.embedding_model)
+        canonical_names: Dict[Optional[str], str] = {}
         for idx, c in enumerate(all_chunks):
-            emb = c.embedding
-            if emb and len(emb) == dim:
-                v = np.array(emb, dtype=np.float32)
-                norm = float(np.linalg.norm(v))
-                v = v / norm if norm > 0 else np.zeros(dim, dtype=np.float32)
-            else:
-                v = np.zeros(dim, dtype=np.float32)
-            vecs.append(v)
+            if keep_vectors:
+                emb = c.embedding
+                if emb is not None and len(emb) == dim:
+                    v = np.array(emb, dtype=np.float32)
+                    norm = float(np.linalg.norm(v))
+                    v = v / norm if norm > 0 else np.zeros(dim, dtype=np.float32)
+                else:
+                    v = np.zeros(dim, dtype=np.float32)
+                vecs.append(v)
 
             chunk_text = c.chunk_text or ""
             text_lower = chunk_text.lower()
@@ -367,7 +454,9 @@ class RetrievalService:
                 "sap_release": doc_releases.get(c.document_id),
                 "is_off_domain": self._is_off_domain_doc(c.document_name),
                 "embedding_compatible": (
-                    c.embedding_model == embedding_service.embedding_model
+                    (canonical_names.get(c.embedding_model)
+                     or canonical_names.setdefault(c.embedding_model, canonical_model_id(c.embedding_model)))
+                    == running_model
                     and c.embedding_version == embedding_service.embedding_version
                 ),
             })
@@ -381,7 +470,10 @@ class RetrievalService:
             df = len(doc_list)
             idf_dict[tok] = max(0.1, math.log(1.0 + (N - df + 0.5) / (df + 0.5)))
 
-        matrix = np.array(vecs, dtype=np.float32) if vecs else np.zeros((0, dim), dtype=np.float32)
+        if keep_vectors:
+            matrix = np.array(vecs, dtype=np.float32) if vecs else np.zeros((0, dim), dtype=np.float32)
+        else:
+            matrix = np.zeros((N, 0), dtype=np.float32)  # rows = chunks, no vectors held
         built = (chunks_meta, matrix, dict(token_to_indices), dict(tech_to_indices), doc_lengths_arr,
                  avg_len, idf_dict)
         with self._cache_lock:
@@ -389,6 +481,7 @@ class RetrievalService:
                 return built
             self._cache_chunks = chunks_meta
             self._cache_matrix = matrix
+            self._cache_backend = backend
             self._cache_token_index = built[2]
             self._cache_tech_id_index = built[3]
             self._cache_sorted_tokens = sorted(token_to_indices)
@@ -417,8 +510,24 @@ class RetrievalService:
             if not force and cached is not None and now - cached[-1] < CACHE_VALIDATION_INTERVAL_SECONDS:
                 return cached[:-1]
 
+        backend = dense_backends.dense_backend()
+        keep_vectors = backend == dense_backends.MEMORY
+        sidecar_signature = self._sidecar_signature(db, profile_key)
+        if not force and sidecar_signature is not None:
+            with self._cache_lock:
+                cached = self._profile_caches.get(profile_key)
+                source = self._profile_sources.get(profile_key)
+                if (cached is not None and source is not None and source[0] is base[0]
+                        and source[1] == sidecar_signature and source[2] == backend
+                        and self._cache_chunks is base[0]):
+                    # Unchanged since the matrix was built: extend its validity instead of reloading it.
+                    self._profile_caches[profile_key] = (*cached[:-1], now)
+                    return cached[:-1]
+
+        # pgvector backends score vectors in PostgreSQL: load compatibility metadata only (no 1024-d arrays).
+        vector_column = ChunkEmbedding.embedding if keep_vectors else ChunkEmbedding.dimensions
         profile_rows = db.query(
-            ChunkEmbedding.chunk_id, ChunkEmbedding.embedding, ChunkEmbedding.dimensions,
+            ChunkEmbedding.chunk_id, vector_column, ChunkEmbedding.dimensions,
             ChunkEmbedding.model_name, ChunkEmbedding.model_revision, ChunkEmbedding.embedding_version,
             ChunkEmbedding.preprocessing,
         ).filter(
@@ -430,14 +539,20 @@ class RetrievalService:
         index_by_chunk = {item["chunk_id"]: idx for idx, item in enumerate(meta)}
         for item in meta:
             item["embedding_compatible"] = False
-        matrix = np.zeros((len(meta), dim), dtype=np.float32)
+        matrix = np.zeros((len(meta), dim if keep_vectors else 0), dtype=np.float32)
         compatible_count = 0
         for chunk_id, raw_vector, dimensions, model_name, revision, embedding_version, preprocessing in profile_rows:
             idx = index_by_chunk.get(chunk_id)
-            if idx is None or dimensions != dim or len(raw_vector) != dim:
+            if idx is None or dimensions != dim:
                 continue
             if (model_name != profile.model or revision != profile.revision or embedding_version != profile.version
                     or preprocessing != profile.preprocessing):
+                continue
+            if not keep_vectors:
+                meta[idx]["embedding_compatible"] = True
+                compatible_count += 1
+                continue
+            if len(raw_vector) != dim:
                 continue
             vector = np.asarray(raw_vector, dtype=np.float32)
             if not np.isfinite(vector).all():
@@ -448,6 +563,11 @@ class RetrievalService:
             matrix[idx] = vector / norm
             meta[idx]["embedding_compatible"] = True
             compatible_count += 1
+        with self._cache_lock:
+            self._profile_coverage[profile_key] = {
+                "compatible": compatible_count, "indexed_chunks": len(meta),
+                "missing_or_incompatible": len(meta) - compatible_count,
+            }
         if compatible_count < len(meta):
             logger.warning(
                 "Embedding profile %s is incomplete: %d vectors for %d chunks; dense retrieval skips missing rows.",
@@ -464,6 +584,7 @@ class RetrievalService:
                 and self._cache_chunks is base[0]
             ):  # do not install a profile matrix built from an index replaced meanwhile
                 self._profile_caches[profile_key] = profile_cache
+                self._profile_sources[profile_key] = (base[0], sidecar_signature, backend)
                 stale_keys = [
                     key for key in self._query_result_cache
                     if len(key) > 4 and key[4] == profile_key
@@ -543,6 +664,75 @@ class RetrievalService:
 
         return [vectors[q] for q in processed_queries], hits
 
+    def _query_vectors_or_fallback(self, profile_key: str, queries: List[str]):
+        """Query vectors, or (None, 0) when a fallback scope permits lexical-only retrieval.
+
+        Outside such a scope every failure propagates (chat fails loudly). Inside it, a transient overload or
+        timeout is retried once after a short pause; a remaining failure is recorded on the scope's tracker
+        and counted, so the caller can label its output as degraded."""
+        tracker = _LEXICAL_FALLBACK.get()
+        try:
+            vectors, hits = self._get_query_vectors(profile_key, queries)
+        except Exception as exc:
+            if tracker is None:
+                raise
+            from backend.app.services.embedding_scheduler import EmbeddingUnavailable
+            if isinstance(exc, EmbeddingUnavailable):
+                time.sleep(0.5)
+                try:
+                    vectors, hits = self._get_query_vectors(profile_key, queries)
+                    tracker.dense_searches += 1
+                    return vectors, hits
+                except Exception as retry_exc:
+                    exc = retry_exc
+            tracker.lexical_only_searches += 1
+            tracker.failure_types.append(type(exc).__name__)
+            with _DEGRADED_LOCK:
+                _DEGRADED_COUNTS[type(exc).__name__] += 1
+            logger.warning("Dense retrieval unavailable; lexical-only evidence for this search (%s).",
+                           type(exc).__name__)
+            return None, 0
+        if tracker is not None:
+            tracker.dense_searches += 1
+        return vectors, hits
+
+    def _chunk_positions(self, profile_key: str, cached_meta: List[Dict[str, Any]]) -> Dict[str, int]:
+        with self._cache_lock:
+            entry = self._positions.get(profile_key)
+            if entry is not None and entry[0] is cached_meta:
+                return entry[1]
+        positions = {meta["chunk_id"]: idx for idx, meta in enumerate(cached_meta)}
+        with self._cache_lock:
+            self._positions[profile_key] = (cached_meta, positions)
+        return positions
+
+    def _database_dense(self, db: Session, profile_key: str, query_vector: np.ndarray,
+                        cached_meta: List[Dict[str, Any]], allowed_groups: Optional[FrozenSet[str]],
+                        document_filter: Optional[str], k: int):
+        """Dense scores from PostgreSQL: (sims, known mask, fill callback for candidates of other channels).
+
+        Chunks absent from this process's index (added since it was built) are ignored, as with the memory
+        backend. The caller intersects `known` with the in-memory eligibility mask (authoritative access check).
+        """
+        positions = self._chunk_positions(profile_key, cached_meta)
+        limit = max(int(getattr(settings, "RAG_PGVECTOR_CANDIDATES", 200)), max(60, k * 4))
+        sims = np.zeros(len(cached_meta), dtype=np.float32)
+        known = np.zeros(len(cached_meta), dtype=bool)
+        for chunk_id, similarity in dense_backends.nearest(
+                db, profile_key, query_vector, limit=limit, allowed_groups=allowed_groups,
+                document_filter=document_filter):
+            idx = positions.get(chunk_id)
+            if idx is not None:
+                sims[idx] = similarity
+                known[idx] = True
+
+        def fill(indices: List[int]) -> Dict[int, float]:
+            wanted = [cached_meta[idx]["chunk_id"] for idx in indices if not known[idx]]
+            found = dense_backends.similarities_for(db, profile_key, query_vector, wanted)
+            return {positions[chunk_id]: value for chunk_id, value in found.items() if chunk_id in positions}
+
+        return sims, known, fill
+
     def hybrid_search(
         self,
         db: Session,
@@ -602,17 +792,8 @@ class RetrievalService:
 
         t_embed = time.perf_counter()
         emb_hits = 0
-        try:
-            vectors, emb_hits = self._get_query_vectors(profile_key, [processed_query])
-            query_vector = vectors[0]
-        except Exception as exc:
-            if not _LEXICAL_FALLBACK.get():
-                raise
-            query_vector = None
-            logger.info(
-                "Using lexical retrieval after query-embedding failure (%s).",
-                type(exc).__name__,
-            )
+        vectors, emb_hits = self._query_vectors_or_fallback(profile_key, [processed_query])
+        query_vector = vectors[0] if vectors is not None else None
         embed_ms = (time.perf_counter() - t_embed) * 1000.0
 
         t_cache = time.perf_counter()
@@ -683,18 +864,26 @@ class RetrievalService:
                 count=len(cached_meta),
             )
             t_dense = time.perf_counter()
-            sims = cached_matrix @ query_vector
+            fill_sims = None
+            if dense_backends.uses_database():
+                sims, known, fill_sims = self._database_dense(
+                    db, profile_key, query_vector, cached_meta, allowed_groups, document_filter, k)
+                dense_eligible &= known
+            else:
+                sims = cached_matrix @ query_vector
             dense_ms = (time.perf_counter() - t_dense) * 1000.0
         else:
             # Lexical-only fallback: BM25 and exact-identifier channels remain active.
             dense_eligible = np.zeros(len(cached_meta), dtype=bool)
             sims = np.zeros(len(cached_meta), dtype=np.float32)
+            fill_sims = None
             dense_ms = 0.0
 
         results, stage_ms = self._rank_and_fuse_single(
             processed_query=processed_query,
             k=k,
             sims=sims,
+            fill_sims=fill_sims,
             eligible=eligible,
             dense_eligible=dense_eligible,
             cached_meta=cached_meta,
@@ -793,16 +982,7 @@ class RetrievalService:
         unique_misses = list(miss_positions.keys())
         t_embed = time.perf_counter()
         emb_hits = 0
-        try:
-            vectors, emb_hits = self._get_query_vectors(profile_key, unique_misses)
-        except Exception as exc:
-            if not _LEXICAL_FALLBACK.get():
-                raise
-            vectors = None
-            logger.info(
-                "Using lexical retrieval in batch_hybrid_search after query-embedding failure (%s).",
-                type(exc).__name__,
-            )
+        vectors, emb_hits = self._query_vectors_or_fallback(profile_key, unique_misses)
         embed_ms = (time.perf_counter() - t_embed) * 1000.0
 
         t_cache = time.perf_counter()
@@ -846,11 +1026,23 @@ class RetrievalService:
             )
             t_dense = time.perf_counter()
             q_matrix = np.vstack(vectors)
-            sims_matrix = cached_matrix @ q_matrix.T
+            column_eligible: List[np.ndarray] = []
+            column_fill: List[Optional[Callable]] = []
+            if dense_backends.uses_database():
+                sims_matrix = np.zeros((len(cached_meta), len(unique_misses)), dtype=np.float32)
+                for col_idx in range(len(unique_misses)):
+                    column, known, fill = self._database_dense(
+                        db, profile_key, q_matrix[col_idx], cached_meta, allowed_groups, document_filter, k)
+                    sims_matrix[:, col_idx] = column
+                    column_eligible.append(dense_eligible & known)
+                    column_fill.append(fill)
+            else:
+                sims_matrix = cached_matrix @ q_matrix.T
             dense_ms = (time.perf_counter() - t_dense) * 1000.0
         else:
             dense_eligible = np.zeros(len(cached_meta), dtype=bool)
             sims_matrix = np.zeros((len(cached_meta), len(unique_misses)), dtype=np.float32)
+            column_eligible, column_fill = [], []
             dense_ms = 0.0
 
         bm25_total_ms = 0.0
@@ -862,8 +1054,9 @@ class RetrievalService:
                 processed_query=pq,
                 k=k,
                 sims=sims_matrix[:, col_idx],
+                fill_sims=column_fill[col_idx] if column_fill else None,
                 eligible=eligible,
-                dense_eligible=dense_eligible,
+                dense_eligible=column_eligible[col_idx] if column_eligible else dense_eligible,
                 cached_meta=cached_meta,
                 token_index=token_index,
                 tech_index=tech_index,
@@ -921,6 +1114,7 @@ class RetrievalService:
         sims: np.ndarray,
         eligible: np.ndarray,
         dense_eligible: np.ndarray,
+        fill_sims: Optional[Callable[[List[int]], Dict[int, float]]] = None,
         cached_meta: List[Dict[str, Any]],
         token_index: Dict[str, List[int]],
         tech_index: Dict[str, List[int]],
@@ -1059,6 +1253,16 @@ class RetrievalService:
             rrf_fused_scores[idx] = score
 
         sorted_candidates = sorted(rrf_fused_scores.items(), key=lambda x: (-x[1], x[0]))
+
+        if fill_sims is not None:
+            # Database dense backends return only their top candidates. Candidates found by the other channels
+            # still need their exact cosine for the calibrated score (the memory backend has every value).
+            t_fill = time.perf_counter()
+            missing = [idx for idx in all_candidate_indices
+                       if idx not in vec_rank_map and cached_meta[idx]["embedding_compatible"]]
+            for idx, value in fill_sims(missing).items():
+                normalized_sims[idx] = min(1.0, max(0.0, value))
+            dense_select_ms += (time.perf_counter() - t_fill) * 1000.0
 
         # NEAR-DUPLICATE SUPPRESSION & CALIBRATED SCORES
         results: List[Dict[str, Any]] = []

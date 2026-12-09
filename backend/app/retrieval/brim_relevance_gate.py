@@ -13,6 +13,7 @@ import re
 import json
 import hashlib
 import logging
+import threading
 import numpy as np
 from pathlib import Path
 from typing import Dict, Any, List, Set, Tuple, Optional
@@ -115,16 +116,41 @@ FALSE_POSITIVE_INDICATORS = {
 }
 
 
+class AnchorEmbeddingsUnavailable(RuntimeError):
+    """The gate's anchor embeddings could not be computed; chunks must not be judged without them."""
+
+
 class BRIMRelevanceGate:
     def __init__(self):
         self.identifier_index: Dict[str, Any] = {}
         self.identifier_set: Set[str] = set()
         self.index_hash: str = ""
         self.index_count: int = 0
-        self.anchor_embeddings: Optional[np.ndarray] = None
+        # Anchors are embedded on first use, not at import (audit M-6): the repository feature that uses this
+        # gate is off by default, and importing backend.app.retrieval used to load MiniLM in every process.
+        self._anchors: Optional[np.ndarray] = None
+        self._anchor_error: Optional[str] = None
+        self._anchor_lock = threading.Lock()
         self.calibrated_threshold: float = settings.REPO_GATE_CALIBRATED_THRESHOLD
         self._load_identifier_index()
-        self._init_anchor_embeddings()
+
+    @property
+    def anchor_embeddings(self) -> np.ndarray:
+        if self._anchors is None:
+            with self._anchor_lock:
+                if self._anchors is None:
+                    self._init_anchor_embeddings()
+        if self._anchors is None:
+            raise AnchorEmbeddingsUnavailable(self._anchor_error or "anchor embeddings are not initialised")
+        return self._anchors
+
+    @anchor_embeddings.setter
+    def anchor_embeddings(self, value: Optional[np.ndarray]) -> None:
+        self._anchors = value
+
+    def status(self) -> Dict[str, Any]:
+        state = "ready" if self._anchors is not None else ("failed" if self._anchor_error else "not_loaded")
+        return {"identifiers": self.index_count, "anchors": state, "anchor_error": self._anchor_error}
 
     def _load_identifier_index(self):
         """Loads and verifies the 638-identifier index from corpus_identifier_index.json."""
@@ -150,18 +176,26 @@ class BRIMRelevanceGate:
         )
 
     def _init_anchor_embeddings(self):
-        """Embeds verified SAP BRIM anchor passages into the 384-dimensional space."""
+        """Embeds verified SAP BRIM anchor passages into the 384-dimensional space.
+
+        A failure is recorded and raised. It is never replaced with zero vectors, which made every anchor
+        similarity 0 and silently dropped every repository chunk."""
         try:
             vectors = embedding_service.embed_batch(VERIFIED_BRIM_ANCHORS)
             arr = np.array(vectors, dtype=np.float32)
-            # Ensure unit normalization for cosine similarity
+            if arr.shape != (len(VERIFIED_BRIM_ANCHORS), settings.EMBEDDING_DIM) or not np.isfinite(arr).all():
+                raise ValueError(f"anchor embeddings have shape {arr.shape}")
             norms = np.linalg.norm(arr, axis=1, keepdims=True)
-            norms[norms == 0] = 1.0
-            self.anchor_embeddings = arr / norms
+            if np.any(norms <= 0):
+                raise ValueError("an anchor embedding is a zero vector")
+            self._anchors = arr / norms
+            self._anchor_error = None
             logger.info(f"Initialized {len(VERIFIED_BRIM_ANCHORS)} verified SAP BRIM anchor embeddings.")
         except Exception as e:
-            logger.error(f"Failed to initialize anchor embeddings: {e}")
-            self.anchor_embeddings = np.zeros((len(VERIFIED_BRIM_ANCHORS), settings.EMBEDDING_DIM), dtype=np.float32)
+            self._anchor_error = type(e).__name__
+            logger.error("Failed to initialize BRIM anchor embeddings (%s); repository chunks cannot be gated.",
+                         type(e).__name__)
+            raise AnchorEmbeddingsUnavailable(self._anchor_error) from e
 
     def check_identifier_matches(self, text: str) -> List[str]:
         """
@@ -235,7 +269,8 @@ class BRIMRelevanceGate:
         Computes maximum cosine similarity between candidate text embedding
         and the verified SAP BRIM anchor set in 384-dim space.
         """
-        if self.anchor_embeddings is None or self.anchor_embeddings.shape[0] == 0:
+        anchors = self.anchor_embeddings  # raises AnchorEmbeddingsUnavailable instead of scoring 0
+        if anchors.shape[0] == 0:
             return 0.0
 
         vec = embedding_service.embed_text(text)
@@ -246,7 +281,7 @@ class BRIMRelevanceGate:
         else:
             return 0.0
 
-        sims = self.anchor_embeddings @ vec_arr
+        sims = anchors @ vec_arr
         max_sim = float(np.max(sims))
         return round(max(0.0, min(1.0, max_sim)), 4)
 

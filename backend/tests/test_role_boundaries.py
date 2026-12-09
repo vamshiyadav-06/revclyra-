@@ -42,6 +42,7 @@ SUPER_ADMIN_ROUTES = [
     ("POST", "/api/admin/individual-users", {}),
     ("PATCH", f"/api/admin/users/{X}/status", {"is_active": False}),
     ("GET", "/api/rag-inspect/system-config", None),
+    ("GET", "/api/rag-inspect/embedding-coverage", None),
     ("GET", "/api/rag-inspect/documents", None),
     ("POST", "/api/rag-inspect/similarity-search", {"query": "posting area"}),
 ]

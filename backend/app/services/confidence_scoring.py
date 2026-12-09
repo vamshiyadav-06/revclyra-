@@ -22,6 +22,7 @@ import logging
 from typing import Any, Dict, List, Optional, Sequence
 
 from backend.app.config import settings
+from backend.app.services.retrieval_thresholds import retrieval_threshold
 from backend.app.retrieval.source_registry import hostname_matches
 from backend.app.security.log_safety import privacy_fingerprint
 
@@ -199,8 +200,8 @@ def build_report(
         "weights": weights,
         "thresholds": {
             "answer_grounding": settings.ANSWER_GROUNDING_THRESHOLD,
-            "internal_evidence": settings.INTERNAL_EVIDENCE_THRESHOLD,
-            "document_match": settings.DOCUMENT_MATCH_THRESHOLD,
+            "internal_evidence": retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD"),
+            "document_match": retrieval_threshold("DOCUMENT_MATCH_THRESHOLD"),
             "critical_failure_cap": cap,
         },
         "grounding_score": verification.get("grounding_score"),

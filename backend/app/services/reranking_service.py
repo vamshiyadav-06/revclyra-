@@ -1,6 +1,7 @@
 import re
 from typing import List, Dict, Any, Tuple
 from backend.app.config import settings
+from backend.app.services.retrieval_thresholds import retrieval_threshold
 from backend.app.services.rag_stages import identifier_lookup
 from backend.app.services.query_terms import BASE_STOP_WORDS, contains_exact_word, query_tokens
 from backend.app.services.sap_technical_patterns import (
@@ -45,7 +46,7 @@ class RerankingService:
             return [], 0.0, False
 
         n = top_n or settings.RERANK_TOP_K
-        thresh = threshold or settings.SIMILARITY_THRESHOLD
+        thresh = threshold or retrieval_threshold("SIMILARITY_THRESHOLD")
         query_lower = query.lower()
         query_tokens = self._extract_query_tokens(query)
         query_tech_ids = extract_query_sap_identifiers(query)

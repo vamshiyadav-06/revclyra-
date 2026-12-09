@@ -588,14 +588,18 @@ def _run_section(db, user: User, chat_id: str, snapshot: Dict[str, Any], section
     verification: Dict[str, Any] = {"verification_status": "not_applicable"}
     citations, web_sources = [], []
     release_by_ref = {}
+    retrieval_mode: Dict[str, Any] = {"mode": "not_applicable"}
     if section["technical"]:
         evidence_query = section.get("retrieval_query") or section["purpose"]
         if correction:
             evidence_query += " SAP Help supported product releases and prerequisites"
         try:
-            with strict_grounding(True), lexical_fallback_on_embedding_error():
-                result = rag_service.process_query(db, evidence_query, chat_history=[], user=user, attachments=None,
-                                                   chat_id=chat_id, include_internal_release_metadata=True)
+            with strict_grounding(True), lexical_fallback_on_embedding_error() as tracker:
+                try:
+                    result = rag_service.process_query(db, evidence_query, chat_history=[], user=user, attachments=None,
+                                                       chat_id=chat_id, include_internal_release_metadata=True)
+                finally:
+                    retrieval_mode = tracker.to_dict()
         except Exception as exc:
             logger.warning("RFP section evidence unavailable section=%s type=%s", section["id"], type(exc).__name__)
             # A failed retrieval can leave the shared SQLAlchemy transaction unusable.
@@ -610,6 +614,11 @@ def _run_section(db, user: User, chat_id: str, snapshot: Dict[str, Any], section
         invalid = markers - {str(item["evidence_id"]) for item in evidence}
         if invalid:
             failures.append({"claim": "Technical evidence references", "reason": "Invalid evidence markers"})
+        if retrieval_mode.get("mode") in ("lexical_only", "partially_lexical"):
+            # Audit M-7: evidence gathered without dense retrieval is never presented as fully grounded.
+            failures.append({"claim": "Retrieval mode",
+                             "reason": "Semantic (dense) retrieval was unavailable; evidence comes from keyword search "
+                                       "only. Regenerate this section when the embedding service is healthy."})
         if not markers - invalid or result.get("verification_status") not in {"verified", "partial"}:
             failures.append({"claim": "Technical evidence", "reason": "Verified cited evidence unavailable"})
         else:
@@ -655,6 +664,7 @@ def _run_section(db, user: User, chat_id: str, snapshot: Dict[str, Any], section
         "verification_status": ("partial" if accepted else "unverified") if failures else verification.get("verification_status"),
         "verification_failures": failures,
         "rag_verification_status": result.get("verification_status") if section["technical"] else "not_applicable",
+        "retrieval_mode": retrieval_mode,
     }
 
 
@@ -727,7 +737,11 @@ def _combined_quality(snapshot: Dict[str, Any], plan: Dict[str, Any], sections: 
                                 "verified" if verified == len(technical_sections) and not grounding_issues else
                                 "partial" if verified or partial else "unverified"),
                                "technical_sections": len(technical_sections), "verified_sections": verified,
-                               "unsupported_claims": grounding_issues},
+                               "unsupported_claims": grounding_issues,
+                               # Sections whose evidence was gathered without dense retrieval (audit M-7).
+                               "degraded_retrieval_sections": sorted(
+                                   section_id for section_id, section in sections.items()
+                                   if (section.get("retrieval_mode") or {}).get("mode") in ("lexical_only", "partially_lexical"))},
         "unsupported_claims": review.get("issues", []),
         "internal_consistency": {"summary": review.get("consistency_summary", "Review unavailable"),
                                  "status": "requires_manual_review" if consistency_issues else review_default,

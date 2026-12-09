@@ -112,7 +112,66 @@ def validate_snapshot(directory: Path):
             raise MissingModelFiles("Required embedding module directory missing.")
 
 
-def resolve_snapshot(model: str, *, revision=None, allow_remote=True):
+class ModelIntegrityError(RuntimeError):
+    """A snapshot file exists but does not match its committed SHA-256 manifest (corrupt or substituted)."""
+
+
+INTEGRITY_MODES = ("off", "standard", "full")
+# "standard" hashes every manifest file below this size (configs, tokenizers) and checks the size of larger
+# weight files; "full" hashes everything (used at image build time and on demand).
+_STANDARD_HASH_LIMIT = 64 * 1024 * 1024
+
+
+def load_manifest(path) -> dict:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if data.get("schema") != 1 or not isinstance(data.get("files"), dict) or not data["files"]:
+        raise ValueError("Invalid embedding model manifest.")
+    return data
+
+
+def manifest_sha256(path) -> str:
+    """Identity of a committed manifest (line endings normalised so Windows checkouts agree)."""
+    import hashlib
+
+    return hashlib.sha256(Path(path).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def verify_snapshot_integrity(snapshot: Path, manifest: dict, mode: str = "standard") -> dict:
+    """Check snapshot files against a committed manifest. Raises on any missing or mismatching file."""
+    if mode not in INTEGRITY_MODES:
+        raise ValueError(f"Unknown embedding integrity mode {mode!r}.")
+    if mode == "off":
+        return {"status": "skipped", "mode": mode, "files": 0}
+    hashed = 0
+    for name, expected in sorted(manifest["files"].items()):
+        path = _relative_file(Path(snapshot), name)
+        if not path.is_file():
+            raise MissingModelFiles(f"Required embedding artifact missing: {name}")
+        size = path.stat().st_size
+        if size != int(expected["size"]):
+            raise ModelIntegrityError(f"Embedding artifact {name} has an unexpected size.")
+        if mode == "full" or size <= _STANDARD_HASH_LIMIT:
+            if _sha256(path) != expected["sha256"]:
+                raise ModelIntegrityError(f"Embedding artifact {name} failed its SHA-256 check.")
+            hashed += 1
+    return {
+        "status": "verified" if hashed == len(manifest["files"]) else "verified_sizes_and_small_files",
+        "mode": mode, "files": len(manifest["files"]), "hashed_files": hashed,
+        "revision": manifest.get("revision"),
+    }
+
+
+def resolve_snapshot(model: str, *, revision=None, allow_remote=True, manifest: dict | None = None):
     from huggingface_hub import constants, snapshot_download, try_to_load_from_cache
 
     cache_dir = os.getenv("SENTENCE_TRANSFORMERS_HOME") or None
@@ -135,19 +194,27 @@ def resolve_snapshot(model: str, *, revision=None, allow_remote=True):
         if is_local or not allow_remote or offline:
             raise MissingModelFiles("Required embedding files unavailable locally; remote download is disabled.") from None
         logger.info("Downloading missing embedding snapshot artifacts for %s at %s", repo, revision or "cached/default revision")
-        # Snapshot download lists real repo files, so nonexistent optional configs
-        # are never requested. Exclude alternate runtimes and documentation assets.
+        if manifest is not None:
+            # Pinned profile: fetch exactly the files the committed manifest names, nothing else (no unused
+            # duplicate weights, ColBERT/sparse heads, ONNX or OpenVINO exports).
+            allow, ignore = sorted(manifest["files"]), None
+        else:
+            # Snapshot download lists real repo files, so nonexistent optional configs
+            # are never requested. Exclude alternate runtimes and documentation assets.
+            allow = ["*.json", "*.txt", "*.model", "*.safetensors", "*.bin", "*.pt"]
+            ignore = ["onnx/*", "openvino/*", "imgs/*"]
         snapshot = Path(snapshot_download(
-            repo, revision=revision, cache_dir=cache_dir,
-            allow_patterns=["*.json", "*.txt", "*.model", "*.safetensors", "*.bin", "*.pt"],
-            ignore_patterns=["onnx/*", "openvino/*", "imgs/*"],
+            repo, revision=revision, cache_dir=cache_dir, allow_patterns=allow, ignore_patterns=ignore,
         ))
         validate_snapshot(snapshot)
     return snapshot
 
 
-def load_sentence_transformer(model: str, *, revision=None, device=None, allow_remote=True):
-    snapshot = resolve_snapshot(model, revision=revision, allow_remote=allow_remote)
+def load_sentence_transformer(model: str, *, revision=None, device=None, allow_remote=True,
+                              manifest: dict | None = None, integrity_mode: str = "off"):
+    snapshot = resolve_snapshot(model, revision=revision, allow_remote=allow_remote, manifest=manifest)
+    if manifest is not None:
+        verify_snapshot_integrity(snapshot, manifest, integrity_mode)
     from sentence_transformers import SentenceTransformer
     # Never let an optional config lookup or model-card discovery reach the Hub.
     return SentenceTransformer(str(snapshot), revision=revision, device=device, local_files_only=True)

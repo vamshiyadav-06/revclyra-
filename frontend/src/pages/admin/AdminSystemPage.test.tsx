@@ -84,3 +84,68 @@ describe('System configuration page', () => {
     expect(render()).toContain('aria-label="Loading configuration"');
   });
 });
+
+describe('Live embedding runtime panel', () => {
+  const runtime = {
+    embedding: {
+      configured: { dense_profile: 'bge_m3', dense_runtime: 'pytorch' },
+      models: [
+        {
+          role: 'dense', profile: 'bge_m3', model: 'BAAI/bge-m3', revision: '5617a9f61b028005a4858fdac845db406aefb181',
+          runtime: 'pytorch', device: 'cpu', precision: 'fp32', state: 'ready' as const, observed_dimensions: 1024,
+          load_seconds: 7.04, integrity: { status: 'verified_sizes_and_small_files' },
+        },
+        {
+          role: 'base', profile: 'minilm', model: 'sentence-transformers/all-MiniLM-L6-v2', revision: null,
+          runtime: 'pytorch', state: 'failed' as const, error: 'MissingModelFiles: tokenizer',
+        },
+      ],
+      required_ready: false,
+      required_states: { base: 'failed', dense: 'ready' },
+      schedulers: {
+        'bge_m3:pytorch': {
+          name: 'bge_m3:pytorch', queue: { interactive: 3, bulk: 1, active_texts: 2 },
+          counters: { rejected_interactive: 2, timeouts_interactive: 1 },
+          encode_ms: { p50: 180, p95: 240, p99: 250, samples: 40 }, queue_wait_ms: {}, last_error: null,
+        },
+      },
+    },
+    retrieval: {
+      dense_backend: 'memory', index_ready: true,
+      index_coverage: { indexed_chunks: 100, base_compatible: 100,
+        profiles: { bge_m3: { compatible: 90, indexed_chunks: 100, missing_or_incompatible: 10 } } },
+      degraded_lexical_only_searches: { EmbeddingTimeout: 2 },
+      base_chunk_vectors_used_for_ranking: false,
+    },
+    features: {
+      relevance_gate: { enabled: false, anchors: 'not_loaded', anchor_error: null },
+      cross_encoder: { enabled: true, state: 'failed', error: 'OSError' },
+    },
+  };
+  const html = render(config({ retrieval_embedding: { profile: 'bge_m3', model: 'BAAI/bge-m3', dimensions: 1024 }, runtime }));
+  const copy = text(html);
+
+  it('shows loaded models from runtime state, including failures, not configuration echoes', () => {
+    expect(copy).toContain('Live embedding runtime');
+    expect(copy).toContain('Not ready (base: failed, dense: ready)');
+    expect(copy).toContain('BAAI/bge-m3@5617a9f6 · pytorch cpu fp32 · 1024-d · loaded in 7.0 s');
+    expect(copy).toContain('sentence-transformers/all-MiniLM-L6-v2@unpinned');
+    expect(copy).toContain('MissingModelFiles: tokenizer');
+  });
+
+  it('reports queueing, coverage gaps, lexical fallbacks and optional feature readiness', () => {
+    expect(copy).toContain('3 · 1 · 240 ms · 2 · 1');
+    expect(copy).toContain('90 of 100');
+    expect(copy).toContain('10 missing or incompatible');
+    expect(copy).toContain('2 searches ran without dense retrieval');
+    expect(copy).toContain('Cross-encoder rerank Enabled · failed');
+  });
+
+  it('explains that base chunk vectors are not used for ranking under a dense profile', () => {
+    expect(copy).toContain('kept for rollback, not used for ranking');
+  });
+
+  it('omits the panel for backends that do not report runtime state', () => {
+    expect(render(config())).not.toContain('Live embedding runtime');
+  });
+});

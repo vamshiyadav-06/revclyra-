@@ -62,6 +62,9 @@ settings.REGISTRATION_ENABLED = True
 # No background index rebuilds racing the tests that ingest, delete or patch retrieval; tests of the
 # warm-up enable it explicitly.
 settings.RETRIEVAL_CACHE_WARMUP = False
+# Likewise no background embedding-model preload at app startup (TestClient runs the lifespan); tests of the
+# preload and readiness enable it explicitly.
+settings.EMBEDDING_PRELOAD = False
 
 # No in-process ingestion worker threads polling the test database; tests of the worker start one explicitly.
 settings.INGESTION_WORKER_MODE = "off"

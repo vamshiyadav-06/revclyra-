@@ -5,6 +5,7 @@ from sqlalchemy.orm import relationship
 from backend.app.database import Base
 from backend.app.models.chunk import EmbeddingVector
 from backend.app.config import settings
+from backend.app.services.embedding_profiles import canonical_model_id
 
 class Message(Base):
     __tablename__ = "messages"
@@ -41,5 +42,5 @@ class Message(Base):
 @event.listens_for(Message, "before_update")
 def set_embedding_provenance(_mapper, _connection, message):
     if message.embedding is not None:
-        message.embedding_model = settings.EMBEDDING_MODEL
+        message.embedding_model = canonical_model_id(settings.EMBEDDING_MODEL)
         message.embedding_version = settings.EMBEDDING_VERSION

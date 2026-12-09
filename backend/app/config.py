@@ -149,6 +149,10 @@ class Settings(BaseSettings):
     INGESTION_PHASE3_METADATA_CACHE_ENABLED: bool = os.getenv("INGESTION_PHASE3_METADATA_CACHE_ENABLED", "True").lower() in ("true", "1", "yes")
     INGESTION_PHASE3_INCREMENTAL_ENABLED: bool = os.getenv("INGESTION_PHASE3_INCREMENTAL_ENABLED", "True").lower() in ("true", "1", "yes")
     INGESTION_EXTRACTION_VERSION: str = os.getenv("INGESTION_EXTRACTION_VERSION", "1")
+    # What a completed document whose dense-profile sidecar vectors are missing/stale gets on "Process all":
+    # "backfill" (default) keeps its extraction, chunks and base vectors and leaves the sidecar rows to
+    # backend/scripts/backfill_embedding_profile.py; "reingest" restores the old full re-processing.
+    INGESTION_PROFILE_CHANGE_ACTION: str = os.getenv("INGESTION_PROFILE_CHANGE_ACTION", "backfill").strip().lower()
     INGESTION_CHUNK_SIZE: int = int(os.getenv("INGESTION_CHUNK_SIZE", "1200"))
     INGESTION_CHUNK_OVERLAP: int = int(os.getenv("INGESTION_CHUNK_OVERLAP", "200"))
     # Phase 6B: Opt-in structure-aware token-bounded chunking (disabled by default).
@@ -264,6 +268,36 @@ class Settings(BaseSettings):
     # Dense retrieval can be switched independently of the legacy chunk/message vectors.
     # Candidate profiles read from the additive chunk_embeddings sidecar table.
     RAG_DENSE_EMBEDDING_PROFILE: str = os.getenv("RAG_DENSE_EMBEDDING_PROFILE", "minilm")
+    # Explicit inference runtimes (backend/app/services/embedding_runtime.py). "pytorch" = Sentence Transformers
+    # on PyTorch CPU FP32; "onnx_fp32" = ONNX Runtime on an export of the same pinned weights, accepted only for
+    # profiles whose parity with stored vectors has been measured. Installing a package never changes these.
+    EMBEDDING_RUNTIME: str = os.getenv("EMBEDDING_RUNTIME", "pytorch")
+    RAG_DENSE_EMBEDDING_RUNTIME: str = os.getenv("RAG_DENSE_EMBEDDING_RUNTIME", "pytorch")
+    # Directory holding exported ONNX artefacts (<profile>@<revision>/ with onnx_manifest.json).
+    EMBEDDING_ONNX_DIR: str = os.getenv("EMBEDDING_ONNX_DIR", "")
+    EMBEDDING_ONNX_THREADS: int = int(os.getenv("EMBEDDING_ONNX_THREADS", "0"))
+    # Model artefact verification against committed SHA-256 manifests before loading:
+    # off | standard (sizes + hashes of files <= 64 MB) | full (hash every file; slower start).
+    EMBEDDING_INTEGRITY_CHECK: str = os.getenv("EMBEDDING_INTEGRITY_CHECK", "standard").strip().lower()
+    # Bounded embedding inference (embedding_scheduler.py). False restores the previous per-model lock.
+    EMBEDDING_SCHEDULER_ENABLED: bool = os.getenv("EMBEDDING_SCHEDULER_ENABLED", "True").lower() in ("true", "1", "yes")
+    EMBEDDING_MAX_QUEUED_QUERIES: int = int(os.getenv("EMBEDDING_MAX_QUEUED_QUERIES", "32"))
+    EMBEDDING_MAX_QUEUED_BULK: int = int(os.getenv("EMBEDDING_MAX_QUEUED_BULK", "8"))
+    EMBEDDING_QUERY_MAX_BATCH: int = int(os.getenv("EMBEDDING_QUERY_MAX_BATCH", "16"))
+    EMBEDDING_BULK_SLICE: int = int(os.getenv("EMBEDDING_BULK_SLICE", "4"))
+    EMBEDDING_QUERY_TIMEOUT_SECONDS: float = float(os.getenv("EMBEDDING_QUERY_TIMEOUT_SECONDS", "15"))
+    EMBEDDING_BULK_TIMEOUT_SECONDS: float = float(os.getenv("EMBEDDING_BULK_TIMEOUT_SECONDS", "900"))
+    # Load and warm the required embedding models in the background at startup; /health/ready reports
+    # not-ready until they are loaded, so the first question no longer pays the ~7 s BGE-M3 cold load.
+    EMBEDDING_PRELOAD: bool = os.getenv("EMBEDDING_PRELOAD", "True").lower() in ("true", "1", "yes")
+    # Dense candidate backend: "memory" (in-process exact NumPy, default), "pgvector_exact" or "pgvector_hnsw"
+    # (PostgreSQL-side search with the same access filters; see docs/PGVECTOR_RETRIEVAL_MIGRATION.md).
+    RAG_DENSE_BACKEND: str = os.getenv("RAG_DENSE_BACKEND", "memory").strip().lower()
+    RAG_PGVECTOR_CANDIDATES: int = int(os.getenv("RAG_PGVECTOR_CANDIDATES", "200"))
+    RAG_PGVECTOR_EF_SEARCH: int = int(os.getenv("RAG_PGVECTOR_EF_SEARCH", "100"))
+    # Per-profile retrieval thresholds as JSON, e.g. {"bge_m3": {"SIMILARITY_THRESHOLD": 0.55}}. A profile or
+    # name that is not listed uses the global value. See docs/SAP_BRIM_RETRIEVAL_ACCURACY_REPORT.md.
+    RAG_PROFILE_THRESHOLDS: str = os.getenv("RAG_PROFILE_THRESHOLDS", "")
     TOP_K: int = int(os.getenv("TOP_K", "50"))
     RERANK_TOP_K: int = int(os.getenv("RERANK_TOP_K", "4"))
     # Build the in-memory chunk index at startup and shortly after documents change, in a background

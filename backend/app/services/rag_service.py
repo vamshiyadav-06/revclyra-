@@ -8,6 +8,7 @@ from typing import Dict, Any, List, Generator, Optional, Set
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
+from backend.app.services.retrieval_thresholds import retrieval_threshold
 from backend.app.services.company_info import COMPANY_ANSWER, is_company_question
 from backend.app.services.identity_service import analyzed_identity, classify_identity, identity_payload
 from backend.app.core.product_identity import PRODUCT
@@ -539,7 +540,7 @@ class RAGService:
                 min((row["score"] for row in aspect_results), default=0.0),
             )
             data["should_trigger_tavily"] = any(
-                row["score"] < settings.INTERNAL_EVIDENCE_THRESHOLD or row["evidence_count"] == 0
+                row["score"] < retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD") or row["evidence_count"] == 0
                 for row in aspect_results
             ) or data["should_trigger_tavily"]
             data["reason"] = "Per-part evidence assessment: " + "; ".join(
@@ -577,7 +578,7 @@ class RAGService:
             remaining = MAX_CORRECTIVE_QUERIES - len(queried)
             weak_confidence = bool(confidence_data.get("should_trigger_tavily")) or float(
                 confidence_data.get("confidence", 0.0) or 0.0
-            ) < settings.INTERNAL_EVIDENCE_THRESHOLD
+            ) < retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD")
             pending = [
                 q for q in corrective_queries(
                     query, assessment.missing, max_queries=remaining, first_round=first_round,
@@ -1008,7 +1009,7 @@ class RAGService:
     def _should_auto_compare(document_match_score: float, confidence_data: Dict[str, Any]) -> bool:
         """Weak document evidence may trigger the GitHub/web comparator, but only when an operator has
         explicitly enabled an extra source (AUDIT_REPORT F-49); the default flags never do."""
-        threshold = float(getattr(settings, "DOCUMENT_MATCH_THRESHOLD", 0.80))
+        threshold = retrieval_threshold("DOCUMENT_MATCH_THRESHOLD")
         sources_enabled = bool(
             getattr(settings, "REPO_SOURCE_ENABLED", False) or getattr(settings, "MULTI_SOURCE_COMPARE_ENABLED", False)
         )
@@ -1028,7 +1029,7 @@ class RAGService:
             getattr(settings, "AUTO_MULTI_SOURCE_FALLBACK", True)
             and getattr(settings, "WEB_FALLBACK_ENABLED", True)
             and (
-                float(document_match_score) < float(getattr(settings, "DOCUMENT_MATCH_THRESHOLD", 0.80))
+                float(document_match_score) < retrieval_threshold("DOCUMENT_MATCH_THRESHOLD")
                 or confidence_data.get("should_trigger_tavily", False)
             )
         )
@@ -2638,7 +2639,7 @@ class RAGService:
             "source_type": selected_source_type,
             "grounding_score": final_grounding_score,
             "grounded_score": final_grounding_score,
-            "is_in_rag_pipeline": internal_conf >= settings.INTERNAL_EVIDENCE_THRESHOLD,
+            "is_in_rag_pipeline": internal_conf >= retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD"),
             "kb_score": round(document_match_score, 4),
             "web_score": round(max((c["calibrated_relevance_score"] for c in comp_result.get("all_candidates", []) if c["source_type"] == "web"), default=0.0), 4) if comp_result else round(selected_quality, 4) if should_trigger_tavily else 0.0,
             "winning_score": round(selected_quality, 4),

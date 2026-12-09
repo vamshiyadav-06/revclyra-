@@ -22,6 +22,7 @@ def test_retrieval_embedding_reports_the_active_dense_profile(monkeypatch):
 
     assert config["retrieval_embedding"] == {
         "profile": "bge_small_en_v1_5", "model": "BAAI/bge-small-en-v1.5", "dimensions": 384,
+        "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a", "runtime": "pytorch",
     }
     # The base model is still reported: chunk, chat-memory and relevance-gate vectors use it.
     assert config["embedding_model"] == "all-MiniLM-L6-v2"
@@ -32,7 +33,19 @@ def test_retrieval_embedding_minilm_profile_uses_the_base_model(monkeypatch):
     monkeypatch.setattr(settings, "EMBEDDING_MODEL", "base-model-x")
     monkeypatch.setattr(settings, "EMBEDDING_DIM", 512)
 
-    assert _config()["retrieval_embedding"] == {"profile": "minilm", "model": "base-model-x", "dimensions": 512}
+    # Reported canonically (a bare name resolves to the sentence-transformers namespace, audit H-3).
+    assert _config()["retrieval_embedding"] == {
+        "profile": "minilm", "model": "sentence-transformers/base-model-x", "dimensions": 512,
+        "revision": None, "runtime": "pytorch"}  # unregistered base model: no pinned revision to report
+
+
+def test_registered_base_model_reports_its_pinned_revision(monkeypatch):
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "minilm")
+    monkeypatch.setattr(settings, "EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+
+    reported = _config()["retrieval_embedding"]
+    assert reported["model"] == "sentence-transformers/all-MiniLM-L6-v2"
+    assert reported["revision"] == "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
 
 
 def test_unknown_dense_profile_does_not_break_the_page(monkeypatch):

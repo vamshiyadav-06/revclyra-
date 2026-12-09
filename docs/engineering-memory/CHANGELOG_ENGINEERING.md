@@ -1,3 +1,28 @@
+## 2026-12-09 - Embedding and retrieval production remediation (uncommitted)
+
+Implemented the findings of `docs/EMBEDDING_ARCHITECTURE_PRODUCTION_AUDIT.md`:
+- canonical model identity with alias matching (H-3);
+- explicit `pytorch`/`onnx_fp32` runtimes with FastEmbed removed (H-4);
+- MiniLM pinned to `1110a243…` and SHA-256 manifests with integrity modes (M-1, M-3);
+- bounded `InferenceScheduler` with micro-batching, overload and timeouts (H-1);
+- startup preload and `/health/ready` (M-4);
+- `ep=` dropped from the processing signature, with sidecar backfill as the default (M-2);
+- RFP lexical-fallback retry and degraded flag (M-7);
+- coverage and runtime diagnostics on the admin page (M-8, L-3);
+- lazy relevance-gate anchors (M-6);
+- profile-cache revalidation by sidecar signature (N-1).
+
+New:
+- ONNX FP32 export and benchmark tooling. Parity was measured for both profiles (min cosine 0.9999998, top-10 overlap 1.0), so `onnx_fp32` is accepted, opt-in.
+- `RAG_DENSE_BACKEND` memory / pgvector_exact / pgvector_hnsw, with access filters in SQL plus the in-memory mask; `manage_dense_index.py`; postgres `shm_size`.
+- Per-profile thresholds `RAG_PROFILE_THRESHOLDS` (no values changed).
+- SAP BRIM identifier eval set and runners.
+- Registry corrections (FKKINV_REV_S is a tcode; COMM_PRODUCT is a table; FKKINV_MA, FPR1 and COMMPR01 added).
+- Guard: `object_type_conflict` and the purpose-verb check.
+- Read-only `audit_kb_identifiers.py`.
+
+Ten docs were written or completed under `docs/` (see `PRODUCTION_READINESS_FINAL_REPORT.md`). No migration, no re-embedding, no vector deletion. Verification is recorded in NEXT_SESSION.
+
 ## 2026-12-07 - Fix filelock dependency-security CI failure
 
 Reproduced the strict audit failure against filelock 4.2.8 (30 advisories including the four reported CVEs). Enforced filelock>=4.3.0, regenerated the full constrained Linux/Python 3.12 CPU lock and added a security-floor regression. All 123 updated production pins audit clean with CI's pip-audit 2.10.0; 55 dependency/deployment tests, real hash-checked wheel installation and locking/consumer smoke pass. Kept every other release and the audit policy; updated regeneration guidance. Full Linux image/backend suite and deployed runtime remain outside this verification.

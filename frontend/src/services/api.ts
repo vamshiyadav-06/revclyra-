@@ -1052,12 +1052,70 @@ export interface AnswerModelStep {
   last_resort: boolean;
 }
 
+/** One loaded (or failed) embedding model as the backend process reports it, not as configured. */
+export interface EmbeddingModelStatus {
+  role?: string;
+  profile?: string;
+  model?: string;
+  revision?: string | null;
+  runtime?: string;
+  device?: string;
+  precision?: string;
+  state: 'not_loaded' | 'loading' | 'ready' | 'failed';
+  error?: string | null;
+  expected_dimensions?: number;
+  loaded_dimensions?: number | null;
+  observed_dimensions?: number;
+  load_seconds?: number;
+  threads?: number | null;
+  integrity?: { status: string; mode?: string; reason?: string };
+}
+
+export interface EmbeddingSchedulerStatus {
+  name: string;
+  queue: { interactive: number; bulk: number; active_texts: number };
+  counters: Record<string, number>;
+  encode_ms: { p50: number | null; p95: number | null; p99: number | null; samples: number };
+  queue_wait_ms: Record<string, { p50: number | null; p95: number | null; p99: number | null; samples: number }>;
+  last_error: string | null;
+}
+
+export interface RuntimeDiagnostics {
+  embedding: {
+    configured: Record<string, string | boolean>;
+    models: EmbeddingModelStatus[];
+    required_ready: boolean;
+    required_states: Record<string, string>;
+    schedulers: Record<string, EmbeddingSchedulerStatus>;
+  };
+  retrieval: {
+    dense_backend: string;
+    index_ready: boolean;
+    index_coverage: {
+      indexed_chunks: number | null;
+      base_compatible: number | null;
+      profiles: Record<string, { compatible: number; indexed_chunks: number; missing_or_incompatible: number }>;
+    };
+    degraded_lexical_only_searches: Record<string, number>;
+    base_chunk_vectors_used_for_ranking: boolean;
+  };
+  features: Record<string, { state?: string; anchors?: string; enabled?: boolean; error?: string | null; anchor_error?: string | null }>;
+}
+
 export interface SystemConfig {
-  /** Base model: stored chunk vectors, chat memory and the relevance gate. */
+  /** Base model: chat memory and the 384-d base chunk column (ranking only under the minilm profile). */
   embedding_model: string;
   embedding_dim: number;
   /** The model that embeds queries for dense retrieval; model/dimensions are null for an unknown profile. */
-  retrieval_embedding: { profile: string; model: string | null; dimensions: number | null };
+  retrieval_embedding: {
+    profile: string;
+    model: string | null;
+    dimensions: number | null;
+    revision?: string | null;
+    runtime?: string;
+  };
+  /** Actual runtime state of this backend process (absent from older backends). */
+  runtime?: RuntimeDiagnostics;
   llm_provider: string;
   llm_model: string;
   /** The models a first answer attempt tries, in order. */
