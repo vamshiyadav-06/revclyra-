@@ -129,6 +129,32 @@ def test_mixed_question_preserves_technical_portion_and_multiple_identity_intent
     assert len(decision.intents) == 3 and not decision.remainder
 
 
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Who are you and what can RevClyra do?",
+        "What is RevClyra and what can it do?",
+        "What does RevClyra do?",
+        "How can RevClyra help me?",
+    ],
+)
+def test_capability_clause_naming_the_product_is_answered_as_capabilities(question):
+    # Live 2026-12-10: "what can RevClyra do" fell into the remainder, was re-queried, and the
+    # answer repeated the introduction instead of listing capabilities.
+    decision = classify_identity(question)
+    assert I.PRODUCT_CAPABILITIES in decision.intents
+    assert not decision.remainder
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["What is SAP CI and what can it do?", "What can it do?"],
+)
+def test_capability_wording_about_other_subjects_stays_out_of_identity(question):
+    decision = classify_identity(question)
+    assert decision is None or I.PRODUCT_CAPABILITIES not in decision.intents
+
+
 def test_capabilities_follow_request_availability():
     decision = IdentityDecision((I.PRODUCT_CAPABILITIES,))
     assert "discover and review RFP requirements" not in identity_answer(

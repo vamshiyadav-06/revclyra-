@@ -27,17 +27,21 @@ export const LoginPage: React.FC = () => {
       .then(({ registration_enabled }) => {
         if (!active) return;
         setRegistrationEnabled(registration_enabled);
-        if (registration_enabled && searchParams.get('mode') === 'register') setMode('register');
       })
       .catch(() => { if (active) setRegistrationEnabled(false); });
     return () => { active = false; };
   }, []);
 
-  useEffect(() => {
-    const urlMode = searchParams.get('mode');
+  // ?mode=login|register selects the form; register only once sign-up is known to be open.
+  // (Adjusted during render when the URL or the sign-up status changes, not in an effect.)
+  const urlMode = searchParams.get('mode');
+  const modeKey = `${urlMode}|${registrationEnabled}`;
+  const [appliedModeKey, setAppliedModeKey] = useState<string | null>(null);
+  if (appliedModeKey !== modeKey) {
+    setAppliedModeKey(modeKey);
     if (urlMode === 'login') setMode('login');
     if (registrationEnabled && urlMode === 'register') setMode('register');
-  }, [searchParams, registrationEnabled]);
+  }
 
   const [name, setName] = useState('');
   const { email, setEmail, password, setPassword, unlockKey, setUnlockKey, unlockRequired,

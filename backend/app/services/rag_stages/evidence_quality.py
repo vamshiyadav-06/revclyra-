@@ -11,7 +11,6 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Set
 
-from backend.app.config import settings
 from backend.app.services.retrieval_thresholds import retrieval_threshold
 from backend.app.services.context_packing_service import ContextPackingService, context_packing_service
 from backend.app.services.sap_identifier_validator import passage_text

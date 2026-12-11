@@ -2,7 +2,7 @@ import React from 'react';
 import { Zap } from 'lucide-react';
 import type { TokenUsage } from '../../types';
 import { TOKEN_ESTIMATE_NOTE, formatTokenCost } from './tokenSavings';
-import { TOKEN_ALLOWANCE, refillText, type TokenWallet } from './TokenBalance';
+import { TOKEN_ALLOWANCE, refillText, type TokenWallet } from './tokenWallet';
 
 interface TokenMeterBadgeProps {
   /** True while the answer streams. */

@@ -69,7 +69,6 @@ def _documents(limit):
 
 
 def measure(args) -> int:
-    from backend.app.config import settings
     from backend.app.services.embedding_profiles import RUNTIME_ONNX_FP32, RUNTIME_PYTORCH, get_profile
     from backend.app.services.embedding_runtime import load_encoder
     from backend.app.services.embedding_scheduler import INTERACTIVE, InferenceScheduler, SchedulerConfig

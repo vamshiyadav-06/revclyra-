@@ -65,6 +65,9 @@ settings.RETRIEVAL_CACHE_WARMUP = False
 # Likewise no background embedding-model preload at app startup (TestClient runs the lifespan); tests of the
 # preload and readiness enable it explicitly.
 settings.EMBEDDING_PRELOAD = False
+# The documented default dense profile, whatever a developer's .env selects for local evaluation (for example
+# bge_m3); tests of other profiles set it explicitly. test_conftest_settings_isolation.py pins this.
+settings.RAG_DENSE_EMBEDDING_PROFILE = "minilm"
 
 # No in-process ingestion worker threads polling the test database; tests of the worker start one explicitly.
 settings.INGESTION_WORKER_MODE = "off"

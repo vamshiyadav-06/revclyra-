@@ -286,7 +286,7 @@ Modified application paths:
 
 * APIs: `messages.py`, `rag.py`, `shared.py`, `organisations.py`.
 * Identity/routing: `company_info.py` (compatibility imports), `intent_analyzer.py`, `query_router.py`, `rag_service.py`.
-* Generation/providers: `llm_service.py`, `grounded_generator_service.py`, `provider_clients.py`, `query_rewriter.py`, `image_vision_service.py`, `prompts/grounded_answer.txt`.
+* Generation/providers: `llm_service.py`, `provider_clients.py`, `query_rewriter.py`, `image_vision_service.py`, `prompts/grounded_answer.txt`.
 * Public output/export: `public_payload.py`, `document_generator.py`, `rfp_generation_service.py`, `rag_stages/claim_policy.py`, `rag_stages/thin_evidence.py`.
 * Frontend: `pages/LandingPage.tsx` and its test correct the developer name without layout changes.
 

@@ -1,5 +1,5 @@
 import { formatBytes, formatDate } from '../services/displayFormat';
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useEffectEvent, useRef } from 'react';
 import {
   Database,
   FileText,
@@ -55,7 +55,8 @@ import { useRefreshSpinner } from '../components/ui/useRefreshSpinner';
 import { AdminCardHeader } from '../components/admin/shell/AdminCardHeader';
 import { AdminTile } from '../components/admin/shell/AdminTile';
 import { notifyAdminDataChanged } from '../components/admin/shell/adminEvents';
-import { IngestionProgressPanel, shouldShowIngestionPanel } from '../components/admin/IngestionProgressPanel';
+import { IngestionProgressPanel } from '../components/admin/IngestionProgressPanel';
+import { shouldShowIngestionPanel } from '../components/admin/ingestionProgress';
 
 const SELECTED_PREVIEW_LIMIT = 60;
 
@@ -137,9 +138,14 @@ export const DocumentManagementPage: React.FC = () => {
   };
 
   // Load documents
-  const fetchDocuments = async (tab = activeTab, search = searchQuery, silent = false) => {
+  const fetchDocuments = (tab = activeTab, search = searchQuery, silent = false) => {
     if (!silent) setLoading(true);
     else setIsRefreshing(true);
+    return loadDocuments(tab, search);
+  };
+
+  // The request itself; state changes only after it settles (the caller sets the loading flag).
+  const loadDocuments = async (tab: typeof activeTab, search: string) => {
     try {
       const data = await apiGetDocuments({
         status: tab,
@@ -158,9 +164,19 @@ export const DocumentManagementPage: React.FC = () => {
     }
   };
 
+  // A tab change reloads with the search currently applied (the search box itself applies on submit).
+  // The tab buttons set the loading flag; the first load starts with it set.
+  const loadTab = useEffectEvent((tab: typeof activeTab) => {
+    void loadDocuments(tab, searchQuery);
+  });
   useEffect(() => {
-    fetchDocuments(activeTab, searchQuery);
+    loadTab(activeTab);
   }, [activeTab]);
+
+  // Live progress refreshes the list the admin is looking at now, not the one open when the stream connected.
+  const refreshListed = useEffectEvent(() => {
+    fetchDocuments(activeTab, searchQuery, true);
+  });
 
   // Initial fetch of processing status and live SSE subscription
   useEffect(() => {
@@ -180,12 +196,12 @@ export const DocumentManagementPage: React.FC = () => {
         if (newProgress.is_processing || newProgress.is_paused) {
           sawActiveRunRef.current = true;
           // If actively processing, periodically sync document table
-          fetchDocuments(activeTab, searchQuery, true);
+          refreshListed();
         } else if (newProgress.summary && sawActiveRunRef.current) {
           // Finished!
           sawActiveRunRef.current = false;
           setShowSummaryModal(true);
-          fetchDocuments(activeTab, searchQuery, true);
+          refreshListed();
           notifyAdminDataChanged(); // BRIM folders and the dashboard reload their figures
         }
       },
@@ -408,13 +424,16 @@ export const DocumentManagementPage: React.FC = () => {
   };
 
   // Bulk selection: drop ticks for rows no longer listed (tab change, search, deletion, refresh).
-  useEffect(() => {
+  // (Adjusted during render when the list changes, not in an effect.)
+  const [selectionListedFor, setSelectionListedFor] = useState(documents);
+  if (selectionListedFor !== documents) {
+    setSelectionListedFor(documents);
     setSelectedDocIds((prev) => {
       const listed = new Set(documents.map((d) => d.id));
       const kept = [...prev].filter((id) => listed.has(id));
       return kept.length === prev.size ? prev : new Set(kept);
     });
-  }, [documents]);
+  }
 
   const selectedDocs = documents.filter((d) => selectedDocIds.has(d.id));
   const allListedSelected = documents.length > 0 && selectedDocs.length === documents.length;
@@ -827,7 +846,10 @@ export const DocumentManagementPage: React.FC = () => {
               ).map((tab) => (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => {
+                    if (tab.id !== activeTab) setLoading(true);
+                    setActiveTab(tab.id);
+                  }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
                     activeTab === tab.id
                       ? 'bg-selected text-ink shadow-xs'

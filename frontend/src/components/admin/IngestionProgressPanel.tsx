@@ -1,29 +1,18 @@
 import React from 'react';
 import { Pause, Play, Square, Terminal, UploadCloud } from 'lucide-react';
 import type { ProcessingProgress } from '../../types';
+import { formatDuration } from './ingestionProgress';
 
 /**
  * Live ingestion-queue panel of the Super Admin "Documents & ingestion" page: overall and per-document progress,
  * Pause / Resume / Cancel, adding new uploads to the running job, worker and throttling notes, and live logs.
  */
 
-export const formatDuration = (seconds?: number | null): string | null => {
-  if (seconds === null || seconds === undefined || seconds < 0) return null;
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}s`;
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours} h ${minutes % 60} min`;
-};
-
-export const THROTTLE_TEXT: Record<string, string> = {
+const THROTTLE_TEXT: Record<string, string> = {
   LOW_MEMORY: 'Free memory is low, so one document is processed at a time.',
   HIGH_CPU: 'The server CPU is busy, so one document is processed at a time.',
   CHAT_BUSY: 'Pausing briefly between pages while chat answers are generated.',
 };
-
-export const shouldShowIngestionPanel = (progress: ProcessingProgress): boolean =>
-  Boolean((progress.is_processing || progress.is_paused || (progress.total_selected > 0 && progress.overall_progress_pct < 100 && progress.job_status !== 'cancelled')));
 
 export interface IngestionProgressPanelProps {
   progress: ProcessingProgress;

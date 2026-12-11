@@ -1,4 +1,5 @@
-"""Reference answers may extend prose but cannot invent executable SAP transactions."""
+"""Reference answers may extend prose but cannot invent executable SAP transactions, nor present a registry
+object of another SAP module (an SD table such as VBRK) as part of SAP BRIM / Convergent Invoicing."""
 import re
 
 from backend.app.services.answer_guard import apply_guard
@@ -22,7 +23,7 @@ def guard_transaction_claims(query, answer, passages):
                     validation_text = 'transaction ' + candidate.upper() + ' ' + validation_text
             for check in sap_identifier_validator.validate_sentence(validation_text, passages, query=query):
                 transaction = check.identifier_type == 'transaction' or check.claim_type == 'operation'
-                if transaction and check.status not in {'verified', 'qualified'}:
+                if (transaction and check.status not in {'verified', 'qualified'}) or check.status == 'component_conflict':
                     failures.append({'claim': sentence, 'identifier': check.identifier, 'status': check.status})
     if not failures:
         return {'answer': answer, 'applied': False, 'removed_claims': []}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, ArrowRight, Lock } from 'lucide-react';
-import { RevealButton, usePasswordReveal } from '../../components/ui/PasswordReveal';
+import { RevealButton } from '../../components/ui/PasswordReveal';
+import { usePasswordReveal } from '../../hooks/usePasswordReveal';
 import { useNavigate } from 'react-router-dom';
 import { PageMeta } from '../../components/ui/PageMeta';
 import { OrgAuthLayout } from '../../components/organisation/OrgAuthLayout';

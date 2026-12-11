@@ -61,7 +61,8 @@ _SLOTS = {
     F.AFFILIATION: r"\b(?:official sap|sap product|sap endorsement|sap owns|endorsed by sap|affiliat)\w*",
     F.MODEL: r"\b(?:are you (?:chatgpt|gemini|claude)|your (?:ai |language )?model|which .{0,12}model .{0,20}you|(?:name is|you are) (?:chatgpt|gemini|claude))\b",
     F.SUPPORT: r"\b(?:how .{0,15}(?:use|interact|contact)|support contact|help using|settings)\b",
-    F.CAPABILITIES: r"\b(?:your capabilities|your features|what (?:can|do) you do|what else .{0,10}can do|how can you help)\b",
+    # "it" only reaches this slot when fields_for's gate already found a self-reference or product context.
+    F.CAPABILITIES: r"\b(?:your capabilities|your features|what (?:can|do|does) (?:you|revclyra|it) do|what else .{0,10}can do|how can (?:you|revclyra) help)\b",
     F.COMPANY: r"\b(?:your company|about clyptus|what is clyptus|what does clyptus|headquarters|company services|your company.s awards|certifications|partnerships)\b",
     F.OVERVIEW: r"\b(?:more about (?:you|yourself|revclyra)|describe yourself|detailed .{0,10}(?:product|overview)|about yourself|your purpose|what are you for)\b",
 }

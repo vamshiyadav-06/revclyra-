@@ -281,12 +281,17 @@ services:
     networks:
       internal:
         ipv4_address: ${WEB_IP:-172.29.250.10}
+      # Published ports and ACME certificate issuance need a routed network; the backend never joins it.
+      edge: {}
     logging: *default-logging
 
 # One dedicated subnet with a fixed address for Caddy. Give each stack on the same host (production,
 # staging) its own PROXY_SUBNET / WEB_IP pair, because Docker rejects overlapping subnets.
 networks:
+  # Caddy <-> backend only. Internal, so the backend has no direct route to the internet; its outbound
+  # requests must go through the allowlisting egress proxy.
   internal:
+    internal: true
     ipam:
       config:
         - subnet: ${PROXY_SUBNET:-172.29.250.0/24}
@@ -302,6 +307,8 @@ networks:
     internal: true
   # The egress proxy's own outbound connection.
   egress: {}
+  # Caddy's public side: published ports 80/443 and ACME.
+  edge: {}
 
 volumes:
   pgdata:

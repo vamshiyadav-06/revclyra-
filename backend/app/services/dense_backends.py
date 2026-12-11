@@ -112,7 +112,7 @@ def _source(profile: EmbeddingProfile) -> Tuple[str, str, Dict]:
 
 
 def _filters(allowed_groups: Optional[FrozenSet[str]], document_filter: Optional[str], params: Dict) -> str:
-    clauses = []
+    clauses = ["d.kb_state = 'active'"]  # staged, superseded and rolled-back documents are never retrieved
     if allowed_groups is not None:  # None = administrator (every document), as in security.access
         params["groups"] = sorted(allowed_groups)
         clauses.append("d.allowed_groups && CAST(:groups AS varchar[])")

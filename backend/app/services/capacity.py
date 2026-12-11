@@ -203,6 +203,9 @@ def answer_capacity(endpoint: Callable) -> Callable:
     @functools.wraps(endpoint)
     def wrapper(*args, **kwargs):
         owner = getattr(kwargs.get("current_user"), "id", None)
+        # The sign-in check left a read transaction open; a queued request must not pin that connection while it
+        # waits for a slot, or the queue exhausts the pool before the running answers can save.
+        release_request_connection(kwargs.get("db"))
         try:
             ticket = answer_bulkhead.acquire(owner)
         except CapacityExceeded as exc:

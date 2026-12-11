@@ -38,6 +38,8 @@ from backend.app.api.shared import router as shared_router
 from backend.app.api.organisations import router as organisations_router
 from backend.app.api.admin_organisations import router as admin_organisations_router
 from backend.app.api.document_discovery import router as document_discovery_router
+from backend.app.api.knowledge_intel import router as knowledge_intel_router
+from backend.app.api.notifications import router as notifications_router
 
 from backend.app.logging_config import setup_logging
 from backend.app.ingestion.worker import ensure_embedded_worker, stop_embedded_worker
@@ -85,8 +87,18 @@ async def lifespan(app: FastAPI):
             ensure_embedded_worker()
         except Exception as exc:
             logger.error("[INGESTION] Embedded ingestion worker not started (%s)", type(exc).__name__)
+    if settings.KI_ENABLED:
+        # Knowledge Intelligence scheduler: every process starts one; the database lease lets only one work.
+        try:
+            from backend.app.services.knowledge_intel.monitor import ensure_monitor
+            ensure_monitor()
+        except Exception as exc:
+            logger.error("[KNOWLEDGE] Knowledge monitor not started (%s)", type(exc).__name__)
     logger.info("[SERVER] SAP BRIM AI backend ready to accept requests.")
     yield
+    if settings.KI_ENABLED:
+        from backend.app.services.knowledge_intel.monitor import stop_monitor
+        await asyncio.to_thread(stop_monitor, 10.0)
     logger.info("[SERVER] Shutting down SAP BRIM AI backend.")
     # Running ingestion tasks stop at their next page segment and return to the queue with their checkpoint.
     await asyncio.to_thread(stop_embedded_worker, 10.0)
@@ -272,6 +284,8 @@ app.include_router(shared_router, prefix=settings.API_V1_STR)
 app.include_router(organisations_router, prefix=settings.API_V1_STR)
 app.include_router(admin_organisations_router, prefix=settings.API_V1_STR)
 app.include_router(document_discovery_router, prefix=settings.API_V1_STR)
+app.include_router(knowledge_intel_router, prefix=settings.API_V1_STR)
+app.include_router(notifications_router, prefix=settings.API_V1_STR)
 
 @app.get("/", tags=["Info"])
 def root():

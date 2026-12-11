@@ -2,7 +2,7 @@
 
 Incident response and disaster recovery runbook: [docs/INCIDENT_RESPONSE_AND_RECOVERY.md](docs/INCIDENT_RESPONSE_AND_RECOVERY.md).
 
-Architecture review and verified deployment limits: [docs/PRODUCTION_READINESS_REVIEW_2026-12-04.md](docs/PRODUCTION_READINESS_REVIEW_2026-12-04.md). The production deploy script requires a reviewed clean Git tree, uses a unique image tag for each build, and holds a host `flock` lock across the deployment. Review and approve the pending changes before committing; no commit or deployment is performed by this review. Keep previous image tags for rollback.
+Verified deployment limits and open production gates: [docs/PRODUCTION_VERIFICATION_2026-12-04.md](docs/PRODUCTION_VERIFICATION_2026-12-04.md) and [docs/PRODUCTION_READINESS_FINAL_REPORT.md](docs/PRODUCTION_READINESS_FINAL_REPORT.md). The production deploy script requires a reviewed clean Git tree, uses a unique image tag for each build, and holds a host `flock` lock across the deployment. Review and approve the pending changes before committing; no commit or deployment is performed by this review. Keep previous image tags for rollback.
 
 How to run Clyptus.AI (SAP BRIM Knowledge Assistant) on a Linux server with Docker, with HTTPS on your own domain.
 

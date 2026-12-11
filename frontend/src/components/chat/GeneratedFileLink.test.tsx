@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../../services/api', () => ({ apiDownloadGeneratedFile: vi.fn() }));
 
 import { AnswerMarkdown } from './AnswerMarkdown';
-import { generatedFileId } from './GeneratedFileLink';
+import { generatedFileId } from './messageUtils';
 
 const ID = 'a'.repeat(32);
 

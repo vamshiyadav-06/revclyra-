@@ -1,17 +1,10 @@
 import uuid
-from unittest.mock import patch
 
 from backend.app.database import SessionLocal, init_db
 from backend.app.services.retrieval_service import retrieval_service
-from backend.app.schemas.grounded_generation import (
-    ContextPackingResult
-)
 from backend.app.services.context_packing_service import (
     ContextPackingService,
     context_packing_service
-)
-from backend.app.services.grounded_generator_service import (
-    GroundedGeneratorService
 )
 
 
@@ -132,57 +125,8 @@ def test_context_packing_dynamic_budget_scaling():
 
 
 # ==============================================================================
-# STEP 1 TESTS: GENERATION CONTRACT & PARSER CORRECTIONS
+# STEP 1 TESTS: IDENTIFIER GAPS
 # ==============================================================================
-
-def test_generation_contract_loads_system_prompt_with_glossary_and_premise_rule():
-    """Verify system prompt contains fixed glossary, premise correction rule, and identifier rule."""
-    generator = GroundedGeneratorService()
-    prompt = generator.load_system_prompt()
-    assert "FIXED ACRONYM GLOSSARY" in prompt
-    assert "PREMISE CORRECTION RULE" in prompt
-    assert "CRITICAL IDENTIFIER RULE" in prompt
-    assert "calculations" in prompt
-
-
-def test_strip_reasoning_and_preamble_before_json_parsing():
-    """Verify <think> reasoning blocks and introductory preambles are stripped cleanly."""
-    generator = GroundedGeneratorService()
-
-    raw_model_response = (
-        "Here is the requested SAP analysis:\n\n"
-        "<think>\n"
-        "Let me examine chunk-101. The transaction is FPC1 in Convergent Invoicing.\n"
-        "We should format the output conforming to the GroundedAnswerResponse schema.\n"
-        "</think>\n"
-        "```json\n"
-        "{\n"
-        '  "summary": "Convergent Invoicing aggregates billable items into billing documents.",\n'
-        '  "sections": [{"title": "CI Overview", "module": "CI"}],\n'
-        '  "claims": [{\n'
-        '    "claim_id": "c1",\n'
-        '    "text": "FPC1 executes invoicing of billable items.",\n'
-        '    "citations": ["chunk-101"],\n'
-        '    "identifiers_used": ["FPC1"],\n'
-        '    "module": "CI",\n'
-        '    "support": "direct"\n'
-        "  }],\n"
-        '  "calculations": [],\n'
-        '  "premise_correction": null,\n'
-        '  "gaps": [],\n'
-        '  "next_questions": ["What is FPC0 used for?"]\n'
-        "}\n"
-        "```\n"
-    )
-
-    stripped = generator.strip_reasoning_and_preamble(raw_model_response)
-    assert "<think>" not in stripped
-    assert stripped.startswith("{")
-    assert stripped.endswith("}")
-
-    validated = generator._parse_and_validate(raw_model_response)
-    assert validated.summary == "Convergent Invoicing aggregates billable items into billing documents."
-    assert validated.claims[0].identifiers_used == ["FPC1"]
 
 
 def test_contract_gaps_cannot_contain_identifiers_absent_from_context():
@@ -207,25 +151,6 @@ def test_contract_gaps_cannot_contain_identifiers_absent_from_context():
         if tid not in known_tech_ids
     ]
     assert len(valid_ids) == 0
-
-
-def test_rate_limit_backoff_handling():
-    """Verify 429 errors trigger backoff retries and report rate_limited status on exhaustion."""
-    generator = GroundedGeneratorService()
-    generator.max_rate_limit_retries = 2
-    generator.base_backoff_sec = 0.01  # Fast backoff for test
-
-    with patch.object(generator, "_call_fixed_generator_with_backoff", return_value=(None, "rate_limited")):
-        packing = ContextPackingResult(
-            packed_chunks=[],
-            packed_text="[c1 | official_sap | SOM | som.pdf | 1]\nText",
-            is_insufficient=False,
-            top_score=0.85
-        )
-        res = generator.generate_grounded_answer("How does SOM work?", packing)
-        assert res["status"] == "rate_limited"
-        assert res["answer_response"].is_abstention is True
-        assert "Rate limit" in res["answer_response"].abstention_reason
 
 
 # ==============================================================================

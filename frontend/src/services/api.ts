@@ -1582,3 +1582,185 @@ export const apiMfaConfirm = (password: string, code: string): Promise<{ enabled
   orgRequest('/auth/mfa/confirm', 'Could not confirm authenticator.', { method: 'POST', body: { current_password: password, code } });
 export const apiMfaDisable = (password: string, code: string): Promise<{ enabled: boolean; session: AuthTokenResponse }> =>
   orgRequest('/auth/mfa/disable', 'Could not disable authenticator.', { method: 'POST', body: { current_password: password, code } });
+
+// ---- Knowledge Intelligence & notifications ----------------------------------------------------------------------
+
+export interface AppNotification {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  created_at: string;
+  read: boolean;
+  snoozed: boolean;
+  /** Administrators only. */
+  update_id?: string;
+  /** Administrators only: an approval request that still waits for a decision. */
+  actionable?: boolean;
+}
+
+export interface KnowledgeCheck {
+  name: string;
+  passed: boolean | null;
+  mandatory: boolean;
+  detail?: unknown;
+}
+
+export interface KnowledgeUpdateSummary {
+  id: string;
+  ref: string;
+  source: { id: string; key: string; name: string } | null;
+  title: string;
+  classification: string;
+  state: string;
+  state_changed_at: string | null;
+  fingerprint: string;
+  sap_product: string | null;
+  sap_modules: string[];
+  sap_release: string | null;
+  published_at: string | null;
+  detected_at: string | null;
+  relevance: number;
+  requires_expert: boolean;
+  expires_at: string | null;
+  progress: number;
+  error_code: string | null;
+  approved_via: string | null;
+  approved_at: string | null;
+  version_id: string | null;
+  awaiting_decision: boolean;
+}
+
+export interface KnowledgeUpdateDetail extends KnowledgeUpdateSummary {
+  summary: string;
+  canonical_url: string | null;
+  item_key: string;
+  analysis: Record<string, unknown> & { conflicts?: { identifier: string; claim: string }[]; unverified_identifiers?: string[] };
+  evaluation: { checks?: KnowledgeCheck[]; quarantine_reason?: string; expert_confirmed_by?: string };
+  events: { from: string | null; to: string; actor_type: string; channel: string; at: string | null }[];
+}
+
+export interface KnowledgeSourceInfo {
+  id: string;
+  key: string;
+  name: string;
+  product_category: string;
+  official_location: string | null;
+  access_mechanism: string;
+  connector_available: boolean;
+  authorization_status: string;
+  permissions: Record<'discover' | 'collect' | 'store' | 'embed' | 'redistribute' | 'train', boolean>;
+  usage_notes: string | null;
+  allowed_groups: string[];
+  config: { urls?: string[]; sender_addresses?: string[] };
+  enabled: boolean;
+  sync_interval_hours: number;
+  status: string;
+  last_checked_at: string | null;
+  last_success_at: string | null;
+  last_change_at: string | null;
+  next_check_at: string | null;
+  consecutive_failures: number;
+  last_error_code: string | null;
+  pending_updates: number;
+  last_published_at: string | null;
+  freshness: string;
+}
+
+export interface KnowledgeStatus {
+  enabled: boolean;
+  monitor: { running_here: boolean; active: boolean; paused: boolean; last_tick_at: string | null;
+    last_tick_error: string | null; tick_seconds: number; next_source_check_at: string | null };
+  email: { provider: string; configured: boolean; status: string | null; checked_at: string | null;
+    last_poll_at: string | null; recipients: number; mode: string; reply_authentication_configured: boolean;
+    sender_is_recipient: boolean; recipients_without_admin: number; queued: number; undeliverable: number };
+  counts: Record<string, number>;
+  knowledge_version: { number: number; kind: string; created_at: string | null } | null;
+  sources: KnowledgeSourceInfo[];
+  resources: { answers: { active: number; waiting: number; limit: number }; approval_expiry_hours: number;
+    max_sources_per_tick: number };
+}
+
+export interface KnowledgeVersionInfo {
+  id: string;
+  number: number;
+  kind: string;
+  update_ref: string | null;
+  sap_modules: string[];
+  approved_via: string | null;
+  chunks_added: number;
+  chunks_retired: number;
+  created_at: string | null;
+  rolled_back_at: string | null;
+  can_roll_back: boolean;
+  checks: { name: string; passed: boolean | null }[];
+}
+
+export interface EmailHistory {
+  outbox: { id: string; kind: string; recipient: string; subject: string; status: string; attempts: number;
+    last_error_code: string | null; update_ref: string | null; created_at: string | null; sent_at: string | null }[];
+  inbound: { id: string; sender: string | null; command: string | null; outcome: string; reason: string | null;
+    update_ref: string | null; received_at: string | null }[];
+}
+
+/** JSON request to an authenticated endpoint; errors carry the server's short code (e.g. REVISION_CHANGED). */
+const jsonRequest = async <T>(path: string, init: RequestInit = {}, fallback = 'The request failed.'): Promise<T> => {
+  const isForm = typeof FormData !== 'undefined' && init.body instanceof FormData;
+  const resp = await authFetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: { ...(init.body && !isForm ? { 'Content-Type': 'application/json' } : {}), ...authHeaders(), ...(init.headers || {}) },
+  });
+  if (!resp.ok) {
+    const errorData = await resp.json().catch(() => ({}));
+    throw new Error(typeof errorData.detail === 'string' ? errorData.detail : fallback);
+  }
+  return resp.json() as Promise<T>;
+};
+
+const KI = '/admin/knowledge-intel';
+
+export const apiListNotifications = () =>
+  jsonRequest<{ items: AppNotification[]; unread: number }>('/notifications', {}, 'Could not load notifications');
+export const apiNotificationAction = (id: string, action: 'read' | 'dismiss' | 'snooze', minutes?: number) =>
+  jsonRequest<{ ok: boolean }>(`/notifications/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST',
+    body: action === 'snooze' ? JSON.stringify({ minutes: minutes ?? 1440 }) : undefined,
+  });
+export const apiReadAllNotifications = () => jsonRequest<{ marked: number }>('/notifications/read-all', { method: 'POST' });
+
+export const apiKnowledgeStatus = () => jsonRequest<KnowledgeStatus>(`${KI}/status`, {}, 'Could not load the monitoring status');
+export const apiKnowledgeUpdates = (state?: string) =>
+  jsonRequest<KnowledgeUpdateSummary[]>(`${KI}/updates${state ? `?state=${encodeURIComponent(state)}` : ''}`);
+export const apiKnowledgeUpdate = (key: string) =>
+  jsonRequest<KnowledgeUpdateDetail>(`${KI}/updates/${encodeURIComponent(key)}`, {}, 'Could not load the update');
+export const apiKnowledgeDecision = (key: string, decision: string, fingerprint: string, note?: string) =>
+  jsonRequest<{ changed: boolean; update: KnowledgeUpdateSummary }>(`${KI}/updates/${encodeURIComponent(key)}/decision`, {
+    method: 'POST',
+    body: JSON.stringify({ decision, fingerprint, note }),
+  });
+export const apiKnowledgeVersions = () => jsonRequest<KnowledgeVersionInfo[]>(`${KI}/versions`);
+export const apiKnowledgeRollback = (versionId: string) =>
+  jsonRequest<{ version: number }>(`${KI}/versions/${encodeURIComponent(versionId)}/rollback`, {
+    method: 'POST',
+    body: JSON.stringify({ confirm: true }),
+  });
+export const apiKnowledgeSources = () => jsonRequest<KnowledgeSourceInfo[]>(`${KI}/sources`);
+export const apiKnowledgeSaveSource = (id: string | null, body: Record<string, unknown>) =>
+  jsonRequest<KnowledgeSourceInfo>(id ? `${KI}/sources/${encodeURIComponent(id)}` : `${KI}/sources`, {
+    method: id ? 'PATCH' : 'POST',
+    body: JSON.stringify(body),
+  });
+export const apiKnowledgeSyncSource = (id: string) =>
+  jsonRequest<Record<string, unknown>>(`${KI}/sources/${encodeURIComponent(id)}/sync`, { method: 'POST' });
+export const apiKnowledgeSyncAll = () => jsonRequest<{ scheduled: number }>(`${KI}/sync`, { method: 'POST' });
+export const apiKnowledgeUpload = (sourceId: string, file: File, release?: string) => {
+  const form = new FormData();
+  form.append('file', file);
+  if (release) form.append('release', release);
+  return jsonRequest<{ outcome: string; update: KnowledgeUpdateSummary | null }>(
+    `${KI}/sources/${encodeURIComponent(sourceId)}/upload`, { method: 'POST', body: form });
+};
+export const apiKnowledgeMonitor = (action: 'pause' | 'resume') =>
+  jsonRequest<{ paused: boolean }>(`${KI}/${action}`, { method: 'POST' });
+export const apiKnowledgeTestEmail = () => jsonRequest<{ queued: boolean }>(`${KI}/email/test`, { method: 'POST' });
+export const apiKnowledgeEmailHistory = () => jsonRequest<EmailHistory>(`${KI}/email/history`);

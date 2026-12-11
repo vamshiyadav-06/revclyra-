@@ -4,7 +4,6 @@ fastapi>=0.110.0
 uvicorn[standard]>=0.28.0
 pydantic[email]>=2.6.0
 pydantic-settings>=2.2.0
-python-dotenv>=1.0.0
 sqlalchemy>=2.0.28
 alembic>=1.13.0
 psycopg2-binary>=2.9.9
@@ -24,12 +23,11 @@ google-generativeai>=0.8.0
 httpx>=0.27.0
 # Shared production rate limits/login lockout storage (`REDIS_URL`).
 limits[redis]>=5.8.0,<6
-requests>=2.31.0
 tavily-python>=0.3.0
 pypdf>=4.1.0
 PyMuPDF>=1.24.0
 python-docx>=1.1.0
-# Reading web pages and uploaded HTML (document_extractor.html_to_text; the lxml parser is already pulled in)
+# Reading web pages and uploaded HTML (document_extractor.html_to_text)
 beautifulsoup4>=4.12.0
 # Generated downloads (documents the assistant creates): PowerPoint, Excel, and Markdown parsing for all formats
 python-pptx>=1.0.2
@@ -42,3 +40,10 @@ onnxruntime>=1.24.0
 # where they used to appear only as transitive dependencies (audit INF-06).
 numpy>=1.26
 PyYAML>=6.0
+# Also imported directly but previously reached only through other packages: MFA secret encryption
+# (security/mfa.py; was via google-auth), parser process limits (parser_isolation.py; was via pymupdf)
+# and DOCX/HTML XML parsing (document_extractor.py; via python-docx). requests was declared but never
+# imported; it stays in the lock as a transitive dependency.
+cryptography>=42.0.0
+psutil>=5.9.0
+lxml>=5.0.0

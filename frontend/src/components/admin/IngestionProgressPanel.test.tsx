@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { ProcessingProgress } from '../../types';
-import { IngestionProgressPanel, formatDuration, shouldShowIngestionPanel } from './IngestionProgressPanel';
+import { IngestionProgressPanel } from './IngestionProgressPanel';
+import { formatDuration, shouldShowIngestionPanel } from './ingestionProgress';
 
 const base: ProcessingProgress = {
   is_processing: true,

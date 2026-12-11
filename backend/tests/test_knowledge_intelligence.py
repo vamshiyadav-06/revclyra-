@@ -1,0 +1,1093 @@
+"""Knowledge Intelligence end to end: discovery, approval (dashboard and email), ingestion through the real queue,
+validation, atomic publication, version-aware retrieval and rollback - acceptance scenarios A-K.
+
+Runs against the throwaway *_test PostgreSQL database (conftest). FIXTURES, clearly: embeddings are stubbed (every
+vector is the same unit vector, so retrieval proofs below rely on the lexical channel), the mail transport is an
+in-memory fake (no SMTP/IMAP server), and the SAP source is an administrator-upload source or a fake HTTP client.
+Nothing here contacts an external service.
+"""
+from __future__ import annotations
+
+import threading
+import uuid
+from contextlib import contextmanager
+from datetime import timedelta
+from email.message import EmailMessage
+from email.utils import make_msgid
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app.config import settings
+from backend.app.database import SessionLocal
+from backend.app.ingestion import task_queue as tq
+from backend.app.ingestion.worker import drain_job_inline
+from backend.app.models.document import Document
+from backend.app.models.ingestion import IngestionTask, utcnow
+from backend.app.models.knowledge_update import (EmailInbound, EmailOutbox, KnowledgeApprovalToken,
+                                                 KnowledgeMonitorState, KnowledgeSource, KnowledgeUpdate,
+                                                 KnowledgeUpdateEvent, KnowledgeVersion, Notification)
+from backend.app.models.user import User
+from backend.app.services import document_processing_service as dps
+from backend.app.services.knowledge_intel import (approval, email_replies, email_transport, monitor, notify,
+                                                  pipeline, sources, states)
+from backend.app.services.retrieval_service import retrieval_service
+
+AUTHSERV = "mx.test.example"
+BRIM_TEXT = (
+    "Convergent Invoicing release information.\n\n"
+    "The billing run in Convergent Invoicing groups billable items by contract account and creates billing "
+    "documents. The invoicing run posts invoices to Contract Accounts Receivable and Payable (FI-CA). "
+    "Transaction FKKINV_MA starts a mass invoicing run for contract accounts.\n\n"
+    "New in this revision: billable item classes accept {marker} pricing hints handed over from Subscription "
+    "Order Management and Convergent Charging, so the invoicing run can group them by contract account.\n"
+)
+
+
+class FakeMail:
+    name = "fake"
+
+    def __init__(self):
+        self.sent = []
+        self.inbox = []
+        self.seen = []
+
+    def configured(self):
+        return True
+
+    def send(self, *, recipient, subject, body, message_id, in_reply_to=None):
+        self.sent.append(SimpleNamespace(recipient=recipient, subject=subject, body=body, message_id=message_id,
+                                         in_reply_to=in_reply_to))
+
+    def fetch_unseen(self, limit=25):
+        unseen = [m for m in self.inbox if m.uid not in self.seen]
+        return unseen[:limit]
+
+    def mark_seen(self, uid):
+        self.seen.append(uid)
+
+    def check(self):
+        return "ok"
+
+
+def _remove_ki_documents(db):
+    """Documents registered by Knowledge Intelligence (their chunks go with them)."""
+    doc_ids = [d for (d,) in db.query(Document.id).filter(Document.source_path.like("knowledge-updates/%")).all()]
+    if doc_ids:
+        db.query(Document).filter(Document.id.in_(doc_ids)).delete(synchronize_session=False)
+    db.commit()
+
+
+def _wipe_ki_tables(db):
+    for model in (Notification, EmailOutbox, EmailInbound, KnowledgeVersion, KnowledgeApprovalToken,
+                  KnowledgeUpdateEvent):
+        db.query(model).delete(synchronize_session=False)
+    db.query(KnowledgeUpdate).update({KnowledgeUpdate.previous_update_id: None,
+                                      KnowledgeUpdate.superseded_by_id: None}, synchronize_session=False)
+    db.query(KnowledgeUpdate).delete(synchronize_session=False)
+    db.query(KnowledgeSource).delete(synchronize_session=False)
+    db.query(KnowledgeMonitorState).delete(synchronize_session=False)
+    db.commit()
+
+
+def _cancel_jobs():
+    with SessionLocal() as db:
+        while tq.active_job(db) is not None:
+            tq.cancel_job(db)
+
+
+@pytest.fixture
+def ki(tmp_path, monkeypatch):
+    docs = tmp_path / "documents"
+    docs.mkdir()
+    monkeypatch.setattr(settings, "DOCUMENTS_DIR", docs)
+    monkeypatch.setattr(settings, "KI_STAGING_DIR", str(tmp_path / "staging"))
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "minilm")
+    monkeypatch.setattr(settings, "INGESTION_WORKER_MODE", "external")  # tests drain the queue themselves
+    monkeypatch.setattr(settings, "KI_REGRESSION_DATASET", str(tmp_path / "no-baseline.jsonl"))
+    monkeypatch.setattr(settings, "KI_EMAIL_TRUSTED_AUTHSERV_ID", AUTHSERV)
+    monkeypatch.setattr(settings, "KI_EMAIL_MODE", "immediate")
+    monkeypatch.setattr(settings, "KI_PUBLIC_APP_URL", "https://revclyra.test")
+    dim = settings.EMBEDDING_DIM
+    unit = [1.0] + [0.0] * (dim - 1)
+    monkeypatch.setattr(dps.embedding_service, "embed_batch", lambda texts, **kw: [list(unit) for _ in texts])
+    monkeypatch.setattr(dps.embedding_service, "embed_text", lambda text: list(unit))
+    monkeypatch.setattr(dps.embedding_service, "embed_profile_batch",
+                        lambda key, texts, **kw: [list(unit) for _ in texts])
+    from backend.app.services import knowledge_classification_worker as kcw
+    monkeypatch.setattr(kcw.classification_worker, "enqueue", lambda document_id: True)
+    mail = FakeMail()
+    email_transport.set_provider(mail)
+    _cancel_jobs()
+    with SessionLocal() as db:
+        _wipe_ki_tables(db)
+        _remove_ki_documents(db)  # also before the test: nothing left by an interrupted run counts here
+        tag = uuid.uuid4().hex[:8]
+        admin = User(email=f"ki-admin-{tag}@example.com", name="KI Admin", password_hash="x", is_admin=True,
+                     is_active=True)
+        other_admin = User(email=f"ki-admin2-{tag}@example.com", name="KI Admin 2", password_hash="x", is_admin=True,
+                           is_active=True)
+        regular = User(email=f"ki-user-{tag}@example.com", name="KI User", password_hash="x", is_admin=False,
+                       is_active=True)
+        db.add_all([admin, other_admin, regular])
+        source = KnowledgeSource(key=f"upload-{tag}", name="Admin uploads", product_category="SAP Convergent Invoicing",
+                                 access_mechanism=sources.ADMIN_UPLOAD, authorization_status=sources.AUTHORIZED,
+                                 may_discover=True, may_collect=True, may_store=True, may_embed=True,
+                                 may_redistribute=True, enabled=True, sync_interval_hours=24, allowed_groups=["all"],
+                                 config={}, fetch_state={})
+        db.add(source)
+        db.commit()
+        ids = SimpleNamespace(admin=admin.id, other_admin=other_admin.id, regular=regular.id, source=source.id,
+                              admin_email=admin.email, other_email=other_admin.email, regular_email=regular.email)
+    monkeypatch.setattr(settings, "KI_EMAIL_ADMIN_RECIPIENTS", f"{ids.admin_email},{ids.other_email}")
+    retrieval_service.invalidate_cache(rewarm_delay=3600)
+    yield SimpleNamespace(ids=ids, mail=mail, docs=docs)
+    email_transport.set_provider(None)
+    _cancel_jobs()
+    with SessionLocal() as db:
+        _wipe_ki_tables(db)
+        _remove_ki_documents(db)
+        db.query(User).filter(User.id.in_([ids.admin, ids.other_admin, ids.regular])).delete(synchronize_session=False)
+        db.commit()
+    retrieval_service.invalidate_cache(rewarm_delay=3600)
+
+
+def _marker() -> str:
+    # A plain lowercase word no other document contains: lexical retrieval finds it only where it really is.
+    return "zq" + uuid.uuid4().hex[:10].translate(str.maketrans("0123456789", "ghijklmnop"))
+
+
+def _item(name="ci_release_update.txt", text=None, marker=None, release=None, key=None):
+    marker = marker or _marker()
+    body = (text if text is not None else BRIM_TEXT.format(marker=marker)).encode("utf-8")
+    return sources.FetchedItem(item_key=key or f"upload:{name}", filename=name, title=name.rsplit(".", 1)[0],
+                               data=body, release=release, meta={"content_type": "text/plain"}), marker
+
+
+def _register(ki, **kw):
+    item, marker = _item(**kw)
+    with SessionLocal() as db:
+        source = db.get(KnowledgeSource, ki.ids.source)
+        update, outcome = pipeline.register_item(db, source, item)
+        return (update.id if update else None), outcome, marker
+
+
+def _user(user_id):
+    with SessionLocal() as db:
+        user = db.get(User, user_id)
+        db.expunge(user)
+        return user
+
+
+def _get(update_id):
+    with SessionLocal() as db:
+        update = db.get(KnowledgeUpdate, update_id)
+        db.expunge(update)
+        return update
+
+
+def _approve(ki, update_id, user_id=None):
+    with SessionLocal() as db:
+        fp = db.get(KnowledgeUpdate, update_id).fingerprint
+        return approval.decide(db, update_id, approval.APPROVE, user=_user(user_id or ki.ids.admin),
+                               channel="dashboard", fingerprint=fp)
+
+
+def _process(update_id):
+    """What the scheduler does after approval: start, let the ingestion worker run, advance, validate."""
+    with SessionLocal() as db:
+        pipeline.start_processing(db, update_id)
+        update = db.get(KnowledgeUpdate, update_id)
+        task = None
+        if update.document_id:
+            task = (db.query(IngestionTask).filter(IngestionTask.document_id == update.document_id)
+                    .order_by(IngestionTask.enqueued_at.desc()).first())
+    if task is not None:
+        drain_job_inline(task.job_id)
+    with SessionLocal() as db:
+        pipeline.advance_processing(db)
+        pipeline.validate(db, update_id)
+    return _get(update_id)
+
+
+def _found(marker, groups=None):
+    with SessionLocal() as db:
+        retrieval_service.invalidate_cache(rewarm_delay=3600)
+        rows = retrieval_service.hybrid_search(db, f"{marker} pricing hints", top_k=10, allowed_groups=groups)
+        return {r.get("document_id") for r in rows if marker in (r.get("chunk_text") or "")}
+
+
+def _events(update_id, to_state=None):
+    with SessionLocal() as db:
+        q = db.query(KnowledgeUpdateEvent).filter(KnowledgeUpdateEvent.update_id == update_id)
+        if to_state:
+            q = q.filter(KnowledgeUpdateEvent.to_state == to_state)
+        return q.count()
+
+
+def _reply(ki, *, sender, subject, in_reply_to, body, auth=True, headers=None, message_id=None):
+    msg = EmailMessage()
+    if auth is True:
+        msg["Authentication-Results"] = f"{AUTHSERV}; dkim=pass header.d=example.com; spf=pass; dmarc=pass"
+    elif auth:
+        msg["Authentication-Results"] = auth
+    msg["From"] = sender
+    msg["To"] = "revclyra@example.org"
+    msg["Subject"] = subject
+    msg["Message-ID"] = message_id or make_msgid(domain="example.com")
+    if in_reply_to:
+        msg["In-Reply-To"] = in_reply_to
+        msg["References"] = in_reply_to
+    for key, value in (headers or {}).items():
+        msg[key] = value
+    msg.set_content(body)
+    raw = msg.as_bytes()
+    ki.mail.inbox.append(email_transport.RawInbound(uid=str(len(ki.mail.inbox) + 1), data=raw))
+    return raw
+
+
+def _approval_email(ki, update_id, recipient):
+    with SessionLocal() as db:
+        monitor.deliver_outbox(db)
+    ref = _get(update_id).ref
+    sent = [m for m in ki.mail.sent if m.recipient == recipient and ref in m.subject and "available" in m.subject]
+    assert sent, "approval email was not sent"
+    return sent[-1]
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario F
+
+def test_F_rediscovering_an_unchanged_revision_creates_nothing_new(ki):
+    update_id, outcome, marker = _register(ki)
+    assert outcome == "proposed"
+    item, _ = _item(marker=marker)
+    for _ in range(3):
+        with SessionLocal() as db:
+            again, outcome = pipeline.register_item(db, db.get(KnowledgeSource, ki.ids.source), item)
+            assert outcome == "unchanged" and again.id == update_id
+    # Whitespace-only reformatting is the same revision too.
+    reformatted, _ = _item(text=BRIM_TEXT.format(marker=marker).replace("\n\n", "\n\n\n   "))
+    with SessionLocal() as db:
+        _, outcome = pipeline.register_item(db, db.get(KnowledgeSource, ki.ids.source), reformatted)
+    assert outcome == "unchanged"
+    with SessionLocal() as db:
+        assert db.query(KnowledgeUpdate).count() == 1
+        assert db.query(Notification).filter(Notification.kind == "update_pending").count() == 1
+        assert db.query(EmailOutbox).filter(EmailOutbox.kind == "approval_request").count() == 2  # two admins
+        assert db.query(Document).filter(Document.source_path.like("knowledge-updates/%")).count() == 0
+
+
+def test_identical_content_from_another_item_is_recorded_as_duplicate_without_asking(ki):
+    _, _, marker = _register(ki, name="a.txt")
+    update_id, outcome, _ = _register(ki, name="b.txt", marker=marker)
+    assert outcome == "duplicate"
+    update = _get(update_id)
+    assert update.state == states.DISCOVERED and update.classification == "DUPLICATE"
+    with SessionLocal() as db:
+        assert db.query(Notification).filter(Notification.update_id == update_id).count() == 0
+
+
+def test_irrelevant_content_is_not_proposed(ki):
+    update_id, outcome, _ = _register(ki, text="Our office kitchen will be closed on Friday for cleaning. " * 5)
+    assert outcome == "irrelevant"
+    assert _get(update_id).state == states.DISCOVERED
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario A + J
+
+def test_A_J_dashboard_approval_publishes_and_the_new_knowledge_becomes_retrievable(ki):
+    update_id, outcome, marker = _register(ki)
+    update = _get(update_id)
+    assert update.state == states.PENDING_APPROVAL and update.classification == "NEW"
+    assert update.expires_at > utcnow() and "Modules:" in update.summary
+    with SessionLocal() as db:
+        admin_view = notify.list_for(db, _user(ki.ids.admin))
+        user_view = notify.list_for(db, _user(ki.ids.regular))
+    pending = [i for i in admin_view["items"] if i["kind"] == "update_pending"]
+    assert pending and pending[0]["actionable"] is True and admin_view["unread"] >= 1
+    assert user_view["items"] == []  # regular users never see approval requests
+
+    assert _found(marker) == set()  # J: not known before publication
+
+    from backend.app.main import app
+    from backend.app.security.auth import get_current_admin_user
+    app.dependency_overrides[get_current_admin_user] = lambda: _user(ki.ids.admin)
+    client = TestClient(app)
+    detail = client.get(f"/api/admin/knowledge-intel/updates/{update.ref}").json()
+    assert detail["state"] == states.PENDING_APPROVAL and detail["summary"]
+    stale = client.post(f"/api/admin/knowledge-intel/updates/{update_id}/decision",
+                        json={"decision": "approve", "fingerprint": "0" * 64})
+    assert stale.status_code == 409 and stale.json()["detail"] == "REVISION_CHANGED"
+    ok = client.post(f"/api/admin/knowledge-intel/updates/{update_id}/decision",
+                     json={"decision": "approve", "fingerprint": update.fingerprint})
+    assert ok.status_code == 200 and ok.json()["update"]["state"] == states.APPROVED
+    with SessionLocal() as db:
+        assert db.query(KnowledgeApprovalToken).filter(KnowledgeApprovalToken.update_id == update_id,
+                                                       KnowledgeApprovalToken.used_at.is_(None)).count() == 0
+
+    # Staged while processing: still invisible.
+    with SessionLocal() as db:
+        pipeline.start_processing(db, update_id)
+        staged = db.get(Document, db.get(KnowledgeUpdate, update_id).document_id)
+        assert staged.kb_state == pipeline.STAGED
+    published = _process(update_id)
+    assert published.state == states.PUBLISHED, published.evaluation
+    checks = {c["name"]: c["passed"] for c in published.evaluation["checks"]}
+    assert all(v is True for k, v in checks.items() if k != "regression"), checks
+    assert checks.get("regression") is None  # no baseline set in this fixture: reported as not run, never passed
+    with SessionLocal() as db:
+        doc = db.get(Document, published.document_id)
+        assert doc.kb_state == pipeline.ACTIVE
+        version = db.get(KnowledgeVersion, published.version_id)
+        assert version.kind == "publish" and version.chunks_added > 0 and version.approved_via == "dashboard"
+        assert notify.list_for(db, _user(ki.ids.regular))["items"][0]["kind"] == "knowledge_refreshed"
+        body = notify.list_for(db, _user(ki.ids.regular))["items"][0]["body"]
+        assert published.title not in body and "upload" not in body  # sanitized announcement
+    assert _found(marker) == {published.document_id}  # J: retrievable afterwards, from the new document only
+    assert _found(marker, groups=frozenset({"all"})) == {published.document_id}
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario B
+
+def test_B_email_reply_OK_CONTINUE_approves_processes_publishes_and_confirms_by_email(ki):
+    update_id, _, marker = _register(ki)
+    ref = _get(update_id).ref
+    email = _approval_email(ki, update_id, ki.ids.admin_email)
+    assert "OK CONTINUE" in email.body and marker not in email.body  # no document content in the email
+    _reply(ki, sender=ki.ids.admin_email, subject=f"Re: {email.subject}", in_reply_to=email.message_id,
+           body=f"OK CONTINUE\n\nOn Mon, someone wrote:\n> Update ID: {ref}\n> REJECT - reject the update\n")
+    with SessionLocal() as db:
+        counts = monitor.poll_inbox(db)
+    assert counts.get("applied") == 1
+    update = _get(update_id)
+    assert update.state == states.APPROVED and update.approved_via == "email"
+    with SessionLocal() as db:
+        # Dashboard and popup reflect the email decision (no longer actionable).
+        items = notify.list_for(db, _user(ki.ids.admin))["items"]
+        assert [i for i in items if i["kind"] == "update_pending"][0]["actionable"] is False
+    assert _process(update_id).state == states.PUBLISHED
+    assert _found(marker)
+    with SessionLocal() as db:
+        monitor.deliver_outbox(db)
+    subjects = [m.subject for m in ki.mail.sent if m.recipient == ki.ids.admin_email]
+    assert any("Re:" in s and ref in s for s in subjects)  # acknowledgement of the reply
+    assert any("published" in s.lower() and ref in s for s in subjects)  # completion email
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario C
+
+def test_C_simultaneous_email_and_dashboard_approval_create_exactly_one_processing_run(ki):
+    update_id, _, _ = _register(ki)
+    email = _approval_email(ki, update_id, ki.ids.other_email)
+    raw = _reply(ki, sender=ki.ids.other_email, subject=f"Re: {email.subject}", in_reply_to=email.message_id,
+                 body="OK")
+    fingerprint = _get(update_id).fingerprint
+    barrier = threading.Barrier(2)
+    results = {}
+
+    def dashboard():
+        barrier.wait()
+        with SessionLocal() as db:
+            results["dashboard"] = approval.decide(db, update_id, "approve", user=_user(ki.ids.admin),
+                                                   channel="dashboard", fingerprint=fingerprint).changed
+
+    def by_email():
+        barrier.wait()
+        with SessionLocal() as db:
+            results["email"] = approval.handle_email_reply(db, raw).outcome
+
+    threads = [threading.Thread(target=dashboard), threading.Thread(target=by_email)]
+    [t.start() for t in threads]
+    [t.join(30) for t in threads]
+    assert not any(t.is_alive() for t in threads), "an approval thread is still running"
+    assert _events(update_id, states.APPROVED) == 1
+    assert results["email"] in ("applied", "rejected")
+
+    starts = []
+
+    def start():
+        barrier2.wait()
+        with SessionLocal() as db:
+            starts.append(pipeline.start_processing(db, update_id))
+
+    barrier2 = threading.Barrier(2)
+    threads = [threading.Thread(target=start) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join(60) for t in threads]
+    # A thread still running here would register its document after this test's cleanup.
+    assert not any(t.is_alive() for t in threads), "a processing thread is still running"
+    assert len(starts) == 2
+    with SessionLocal() as db:
+        update = db.get(KnowledgeUpdate, update_id)
+        assert _events(update_id, states.PROCESSING) == 1
+        assert db.query(IngestionTask).filter(IngestionTask.document_id == update.document_id).count() == 1
+        assert db.query(Document).filter(Document.source_path.like(f"knowledge-updates/{update.ref}/%")).count() == 1
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario D
+
+def test_D_conflicting_content_is_quarantined_and_the_active_knowledge_base_is_unchanged(ki):
+    marker = _marker()
+    text = BRIM_TEXT.format(marker=marker) + "\nVBRK is a Convergent Invoicing table that stores invoice headers.\n"
+    update_id, outcome, _ = _register(ki, text=text)
+    update = _get(update_id)
+    assert update.classification == "CONFLICTING" and update.requires_expert
+    assert "Conflicts with verified knowledge" in update.summary
+    _approve(ki, update_id)
+    result = _process(update_id)
+    assert result.state == states.QUARANTINED
+    assert result.evaluation["quarantine_reason"] == "CONFLICT_WITH_VERIFIED_KNOWLEDGE"
+    with SessionLocal() as db:
+        assert db.get(Document, result.document_id).kb_state == pipeline.STAGED
+        assert db.query(KnowledgeVersion).count() == 0
+        assert db.query(Notification).filter(Notification.kind == "update_quarantined").count() == 1
+        # A contradiction cannot be waved through by "expert confirmation".
+        with pytest.raises(approval.DecisionError) as exc:
+            approval.decide(db, update_id, approval.EXPERT_CONFIRM, user=_user(ki.ids.admin), channel="dashboard",
+                            fingerprint=result.fingerprint)
+        assert exc.value.code == "EXPERT_CONFIRMATION_NOT_APPLICABLE"
+        monitor.deliver_outbox(db)
+    assert _found(marker) == set()
+    assert any("expert review" in m.subject.lower() for m in ki.mail.sent)
+
+
+def test_D_unverified_identifiers_wait_for_expert_confirmation_then_publish(ki):
+    marker = _marker()
+    text = BRIM_TEXT.format(marker=marker) + "\nRun transaction ZKIX_INVRUN to schedule the new invoicing step.\n"
+    update_id, _, _ = _register(ki, text=text)
+    assert "ZKIX_INVRUN" in _get(update_id).analysis["unverified_identifiers"]
+    _approve(ki, update_id)
+    result = _process(update_id)
+    assert result.state == states.QUARANTINED and result.evaluation["quarantine_reason"] == "EXPERT_REVIEW_REQUIRED"
+    assert _found(marker) == set()
+    with SessionLocal() as db:
+        approval.decide(db, update_id, approval.EXPERT_CONFIRM, user=_user(ki.ids.admin), channel="dashboard",
+                        fingerprint=result.fingerprint)
+        assert pipeline.validate(db, update_id) == states.PUBLISHED
+    assert _found(marker)
+
+
+def test_failed_ingestion_marks_the_update_failed_and_retry_reuses_the_same_approval(ki, monkeypatch):
+    update_id, _, marker = _register(ki)
+    _approve(ki, update_id)
+    with SessionLocal() as db:
+        pipeline.start_processing(db, update_id)
+        doc_id = db.get(KnowledgeUpdate, update_id).document_id
+        task = db.query(IngestionTask).filter(IngestionTask.document_id == doc_id).first()
+        task.status = "failed"
+        task.error_code = "TEST_FAILURE"
+        db.commit()
+        pipeline.advance_processing(db)
+        assert db.get(KnowledgeUpdate, update_id).state == states.FAILED
+        assert db.query(Notification).filter(Notification.kind == "update_failed").count() == 1
+    assert _found(marker) == set()
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario E
+
+def test_E_restart_during_processing_recovers_without_duplicates_or_partial_publication(ki):
+    update_id, _, marker = _register(ki)
+    _approve(ki, update_id)
+    with SessionLocal() as db:
+        # Crash right after claiming: PROCESSING, but the document was never registered.
+        update = states.lock_update(db, update_id)
+        states.transition(db, update, states.PROCESSING)
+        update.state_changed_at = utcnow() - timedelta(minutes=5)
+        db.commit()
+    with SessionLocal() as db:
+        pipeline.advance_processing(db)  # the restarted scheduler finishes the interrupted step
+        update = db.get(KnowledgeUpdate, update_id)
+        assert update.document_id is not None
+        task = db.query(IngestionTask).filter(IngestionTask.document_id == update.document_id).one()
+    drain_job_inline(task.job_id)
+    with SessionLocal() as db:
+        pipeline.advance_processing(db)
+        assert db.get(KnowledgeUpdate, update_id).state == states.VALIDATING
+        # Crash during validation: the row sits in VALIDATING. Recovery validates again; running it twice (two
+        # processes) still publishes exactly once.
+        db.query(KnowledgeUpdate).filter(KnowledgeUpdate.id == update_id).update(
+            {KnowledgeUpdate.updated_at: utcnow() - timedelta(hours=1)})
+        db.commit()
+    assert _found(marker) == set()  # nothing partial is visible before publication
+    with SessionLocal() as db:
+        pipeline.recover_stuck(db)
+        pipeline.recover_stuck(db)
+        pipeline.validate(db, update_id)
+        assert db.get(KnowledgeUpdate, update_id).state == states.PUBLISHED
+        assert db.query(KnowledgeVersion).count() == 1
+        assert db.query(Document).filter(Document.source_path.like("knowledge-updates/%")).count() == 1
+    assert _found(marker)
+
+
+def test_scheduler_lease_lets_only_one_process_work(ki):
+    with SessionLocal() as db:
+        assert monitor.acquire_lease(db, "host-a:1")
+        assert not monitor.acquire_lease(db, "host-b:2")
+        assert monitor.acquire_lease(db, "host-a:1")  # the holder renews
+        db.query(KnowledgeMonitorState).update({KnowledgeMonitorState.lease_expires_at: utcnow() - timedelta(1)})
+        db.commit()
+        assert monitor.acquire_lease(db, "host-b:2")  # an expired lease is taken over (crashed holder)
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario G
+
+def _pending_with_email(ki, name="ci_release_update.txt"):
+    update_id, _, _ = _register(ki, name=name)
+    return update_id, _approval_email(ki, update_id, ki.ids.admin_email)
+
+
+@pytest.mark.parametrize("case", [
+    "spoofed_no_authentication", "authentication_from_untrusted_server", "dmarc_fail", "wrong_sender",
+    "not_admin_recipient", "ambiguous_text", "auto_reply", "missing_reference", "unknown_command",
+    "html_only", "quoted_command_only",
+])
+def test_G_untrusted_or_ambiguous_email_replies_never_approve(ki, case):
+    update_id, email = _pending_with_email(ki)
+    ref = _get(update_id).ref
+    subject = f"Re: {email.subject}"
+    kwargs = dict(sender=ki.ids.admin_email, subject=subject, in_reply_to=email.message_id, body="OK CONTINUE")
+    if case == "spoofed_no_authentication":
+        kwargs["auth"] = None
+    elif case == "authentication_from_untrusted_server":
+        kwargs["auth"] = "evil.example; dmarc=pass"
+    elif case == "dmarc_fail":
+        kwargs["auth"] = f"{AUTHSERV}; dkim=fail; spf=fail; dmarc=fail"
+    elif case == "wrong_sender":
+        kwargs["sender"] = ki.ids.other_email  # a different admin replying to someone else's approval email
+    elif case == "not_admin_recipient":
+        kwargs["sender"] = ki.ids.regular_email
+    elif case == "ambiguous_text":
+        kwargs["body"] = "OK, but please wait until Monday before you continue"
+    elif case == "auto_reply":
+        kwargs["headers"] = {"Auto-Submitted": "auto-replied"}
+        kwargs["body"] = "OK"
+    elif case == "missing_reference":
+        kwargs["in_reply_to"] = None
+    elif case == "unknown_command":
+        kwargs["body"] = "Yes please"
+    elif case == "quoted_command_only":
+        kwargs["body"] = f"\n\nOn Monday RevClyra wrote:\n> OK CONTINUE\n> {ref}\n"
+    if case == "html_only":
+        msg = EmailMessage()
+        msg["Authentication-Results"] = f"{AUTHSERV}; dmarc=pass"
+        msg["From"], msg["Subject"], msg["Message-ID"] = ki.ids.admin_email, subject, make_msgid()
+        msg["In-Reply-To"] = email.message_id
+        msg.set_content("<p>OK CONTINUE</p>", subtype="html")
+        ki.mail.inbox.append(email_transport.RawInbound(uid="html", data=msg.as_bytes()))
+    else:
+        _reply(ki, **kwargs)
+    with SessionLocal() as db:
+        monitor.poll_inbox(db)
+    assert _get(update_id).state == states.PENDING_APPROVAL
+    assert _events(update_id, states.APPROVED) == 0
+
+
+def test_G_replayed_expired_and_superseded_references_are_refused(ki):
+    update_id, email = _pending_with_email(ki)
+    subject = f"Re: {email.subject}"
+    raw = _reply(ki, sender=ki.ids.admin_email, subject=subject, in_reply_to=email.message_id, body="HOLD")
+    with SessionLocal() as db:
+        monitor.poll_inbox(db)
+    assert _get(update_id).state == states.ON_HOLD
+    with SessionLocal() as db:
+        assert approval.handle_email_reply(db, raw).outcome == "duplicate"  # the same message again: replay
+    # A new message in the same thread: the reference was spent by the HOLD decision.
+    _reply(ki, sender=ki.ids.admin_email, subject=subject, in_reply_to=email.message_id, body="OK")
+    with SessionLocal() as db:
+        monitor.poll_inbox(db)
+        assert db.query(EmailInbound).filter(EmailInbound.reason == "REFERENCE_ALREADY_USED").count() == 1
+    assert _get(update_id).state == states.ON_HOLD
+
+    # Expired reference on another update.
+    other_id, other_email = _pending_with_email(ki, name="other.txt")
+    with SessionLocal() as db:
+        db.query(KnowledgeApprovalToken).filter(KnowledgeApprovalToken.update_id == other_id).update(
+            {KnowledgeApprovalToken.expires_at: utcnow() - timedelta(minutes=1)})
+        db.commit()
+    _reply(ki, sender=ki.ids.admin_email, subject=f"Re: {other_email.subject}", in_reply_to=other_email.message_id,
+           body="OK CONTINUE")
+    with SessionLocal() as db:
+        monitor.poll_inbox(db)
+        assert db.query(EmailInbound).filter(EmailInbound.reason == "REFERENCE_EXPIRED").count() == 1
+    assert _get(other_id).state == states.PENDING_APPROVAL
+
+
+def test_G_a_reply_naming_another_update_does_not_approve_either(ki):
+    first_id, first_email = _pending_with_email(ki, name="first.txt")
+    second_id, _ = _pending_with_email(ki, name="second.txt")
+    second_ref = _get(second_id).ref
+    # Thread of the first email, subject edited to the second reference: mismatch, nothing approved.
+    _reply(ki, sender=ki.ids.admin_email, subject=f"Re: [RevClyra] {second_ref} New SAP BRIM update available",
+           in_reply_to=first_email.message_id, body="OK")
+    with SessionLocal() as db:
+        monitor.poll_inbox(db)
+    assert _get(first_id).state == states.PENDING_APPROVAL
+    assert _get(second_id).state == states.PENDING_APPROVAL
+
+
+def test_status_and_details_commands_answer_without_changing_anything(ki):
+    update_id, email = _pending_with_email(ki)
+    _reply(ki, sender=ki.ids.admin_email, subject=f"Re: {email.subject}", in_reply_to=email.message_id,
+           body="STATUS")
+    with SessionLocal() as db:
+        assert monitor.poll_inbox(db).get("answered") == 1
+        monitor.deliver_outbox(db)
+    assert _get(update_id).state == states.PENDING_APPROVAL
+    assert any("Current state: PENDING_APPROVAL" in m.body for m in ki.mail.sent)
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario H
+
+def test_H_release_specific_knowledge_is_kept_side_by_side_and_same_release_revisions_replace(ki):
+    old_id, _, old_marker = _register(ki, name="ci_2022.txt", release="2022")
+    _approve(ki, old_id)
+    assert _process(old_id).state == states.PUBLISHED
+    new_id, _, new_marker = _register(ki, name="ci_2023.txt", release="2023")
+    _approve(ki, new_id)
+    new = _process(new_id)
+    assert new.state == states.PUBLISHED
+    old = _get(old_id)
+    with SessionLocal() as db:
+        assert db.get(Document, old.document_id).kb_state == pipeline.ACTIVE  # historical release stays
+        assert db.get(Document, old.document_id).sap_release == "2022"
+        assert db.get(Document, new.document_id).sap_release == "2023"
+    assert _found(old_marker) == {old.document_id}
+    assert _found(new_marker) == {new.document_id}
+
+    # A new revision of the 2023 item for the same release replaces its predecessor (recoverably).
+    revised_id, outcome, revised_marker = _register(ki, name="ci_2023.txt", release="2023")
+    assert outcome == "proposed" and _get(revised_id).classification == "UPDATED"
+    _approve(ki, revised_id)
+    revised = _process(revised_id)
+    assert revised.state == states.PUBLISHED
+    with SessionLocal() as db:
+        assert db.get(Document, new.document_id).kb_state == pipeline.SUPERSEDED_DOC
+        assert db.get(KnowledgeUpdate, new_id).state == states.SUPERSEDED
+    assert _found(new_marker) == set() and _found(revised_marker) == {revised.document_id}
+    assert _found(old_marker) == {old.document_id}
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario I
+
+def test_I_rollback_restores_the_previous_index_state_consistently(ki):
+    first_id, _, first_marker = _register(ki, name="ci_guide.txt", release="2023")
+    _approve(ki, first_id)
+    first = _process(first_id)
+    second_id, _, second_marker = _register(ki, name="ci_guide.txt", release="2023")
+    _approve(ki, second_id)
+    second = _process(second_id)
+    assert second.state == states.PUBLISHED and _found(first_marker) == set()
+    with SessionLocal() as db:
+        with pytest.raises(pipeline.PipelineError):
+            pipeline.rollback(db, second.version_id, _user(ki.ids.regular))  # administrators only
+        entry = pipeline.rollback(db, second.version_id, _user(ki.ids.admin))
+        assert entry.kind == "rollback" and entry.number == 3
+        assert db.get(Document, second.document_id).kb_state == pipeline.ROLLED_BACK_DOC
+        assert db.get(Document, first.document_id).kb_state == pipeline.ACTIVE
+        assert db.get(KnowledgeUpdate, second_id).state == states.ROLLED_BACK
+        with pytest.raises(pipeline.PipelineError) as exc:
+            pipeline.rollback(db, second.version_id, _user(ki.ids.admin))
+        assert exc.value.code == "ALREADY_ROLLED_BACK"
+    # Lexical and dense channels agree: the rolled-back passages are gone, the restored ones are back.
+    assert _found(second_marker) == set()
+    assert _found(first_marker) == {first.document_id}
+    from backend.app.services import dense_backends
+    with SessionLocal() as db:
+        ids = {cid for cid, _ in dense_backends.nearest(db, "minilm", __import__("numpy").array(
+            [1.0] + [0.0] * (settings.EMBEDDING_DIM - 1), dtype="float32"), limit=5000, exact=True)}
+        from backend.app.models.chunk import DocumentChunk
+        second_chunks = {c for (c,) in db.query(DocumentChunk.id).filter(DocumentChunk.document_id == second.document_id)}
+        first_chunks = {c for (c,) in db.query(DocumentChunk.id).filter(DocumentChunk.document_id == first.document_id)}
+    assert not (ids & second_chunks) and first_chunks <= ids
+
+
+# ---------------------------------------------------------------------------------------------------- Scenario K
+
+class _FakeHttp:
+    def __init__(self, text):
+        self.text = text
+
+    @contextmanager
+    def stream(self, method, url, **kwargs):
+        body = self.text.encode("utf-8")
+        yield SimpleNamespace(status_code=200, headers={"content-type": "text/plain", "etag": str(hash(self.text))},
+                              iter_bytes=lambda: iter([body]))
+
+
+def _http_source(ki):
+    with SessionLocal() as db:
+        source = KnowledgeSource(key=f"http-{uuid.uuid4().hex[:8]}", name="SAP help page",
+                                 product_category="SAP Convergent Invoicing", access_mechanism=sources.HTTP_DOCUMENT,
+                                 authorization_status=sources.AUTHORIZED, may_discover=True, may_collect=True,
+                                 may_store=True, may_embed=True, may_redistribute=True, enabled=True,
+                                 sync_interval_hours=24, allowed_groups=["all"],
+                                 config={"urls": ["https://help.sap.com/docs/example/ci-update.txt"]}, fetch_state={})
+        sources.validate_source(source)
+        db.add(source)
+        db.commit()
+        return source.id
+
+
+def test_K_source_changes_after_approval_require_fresh_approval(ki, monkeypatch):
+    source_id = _http_source(ki)
+    first_marker, second_marker = _marker(), _marker()
+    http = _FakeHttp(BRIM_TEXT.format(marker=first_marker))
+    monkeypatch.setattr(sources, "safe_http", lambda policy: http)
+    with SessionLocal() as db:
+        summary = monitor.sync_source(db, db.get(KnowledgeSource, source_id))
+        assert summary["proposed"] == 1
+        update = db.query(KnowledgeUpdate).filter(KnowledgeUpdate.source_id == source_id).one()
+        update_id = update.id
+    _approve(ki, update_id)
+    http.text = BRIM_TEXT.format(marker=second_marker)  # the source changes before processing starts
+    with SessionLocal() as db:
+        assert pipeline.start_processing(db, update_id) == states.SUPERSEDED
+        assert db.get(KnowledgeUpdate, update_id).document_id is None  # nothing unapproved was ingested
+        fresh = db.query(KnowledgeUpdate).filter(KnowledgeUpdate.source_id == source_id,
+                                                 KnowledgeUpdate.id != update_id).one()
+        assert fresh.state == states.PENDING_APPROVAL and fresh.approved_by is None
+    assert _found(first_marker) == set() and _found(second_marker) == set()
+
+
+def test_K_new_revision_discovered_while_pending_supersedes_the_old_proposal(ki, monkeypatch):
+    source_id = _http_source(ki)
+    http = _FakeHttp(BRIM_TEXT.format(marker=_marker()))
+    monkeypatch.setattr(sources, "safe_http", lambda policy: http)
+    with SessionLocal() as db:
+        monitor.sync_source(db, db.get(KnowledgeSource, source_id))
+        first = db.query(KnowledgeUpdate).filter(KnowledgeUpdate.source_id == source_id).one()
+        first_id, first_fp = first.id, first.fingerprint
+    http.text = BRIM_TEXT.format(marker=_marker())
+    with SessionLocal() as db:
+        source = db.get(KnowledgeSource, source_id)
+        source.next_check_at = utcnow()
+        db.commit()
+        monitor.sync_source(db, source)
+    assert _get(first_id).state == states.SUPERSEDED
+    with SessionLocal() as db:
+        with pytest.raises(approval.DecisionError):
+            approval.decide(db, first_id, "approve", user=_user(ki.ids.admin), channel="dashboard",
+                            fingerprint=first_fp)
+
+
+# ---------------------------------------------------------------------------------------------------- monitor & sources
+
+def test_failing_source_backs_off_and_missed_schedules_run_once(ki, monkeypatch):
+    source_id = _http_source(ki)
+
+    class Down:
+        @contextmanager
+        def stream(self, *a, **k):
+            from backend.app.security.safe_http import SafeHttpError
+            raise SafeHttpError("unreachable")
+            yield  # pragma: no cover
+
+    monkeypatch.setattr(sources, "safe_http", lambda policy: Down())
+    with SessionLocal() as db:
+        source = db.get(KnowledgeSource, source_id)
+        source.next_check_at = utcnow() - timedelta(days=10)  # long downtime: many missed runs
+        db.commit()
+        monitor.poll_due_sources(db)
+        source = db.get(KnowledgeSource, source_id)
+        assert source.status == "unavailable" and source.consecutive_failures == 1
+        first_wait = source.next_check_at - utcnow()
+        assert timedelta(minutes=29) < first_wait <= timedelta(minutes=30)  # retried soon, not after 10 missed days
+        assert monitor.poll_due_sources(db) == []  # not due again: the missed runs are not replayed
+        waits = []
+        for _ in range(8):
+            source.next_check_at = utcnow()
+            db.commit()
+            monitor.poll_due_sources(db)
+            source = db.get(KnowledgeSource, source_id)
+            waits.append(round((source.next_check_at - utcnow()).total_seconds() / 60))
+        assert source.consecutive_failures == 9
+        assert waits == [60, 120, 240, 480, 960, 1440, 1440, 1440]  # doubles, then capped at the 24 h interval
+
+
+def test_paused_monitoring_does_not_poll_sources(ki, monkeypatch):
+    source_id = _http_source(ki)
+    calls = []
+    monkeypatch.setattr(sources, "poll_source", lambda source, client=None: calls.append(source.key) or
+                        sources.PollResult(items=[]))
+    with SessionLocal() as db:
+        pipeline.monitor_row(db).paused = True
+        db.commit()
+        monitor.run_tick(db, poll_email=False)
+        assert calls == []
+        pipeline.monitor_row(db).paused = False
+        db.commit()
+        monitor.run_tick(db, poll_email=False)
+        assert calls and db.get(KnowledgeSource, source_id).last_checked_at is not None
+
+
+@pytest.mark.parametrize("changes, code", [
+    ({"enabled": True, "authorization_status": "unauthorized"}, "ENABLE_REQUIRES_AUTHORIZED_DISCOVERY"),
+    ({"access_mechanism": "official_api", "enabled": True}, "CONNECTOR_NOT_AVAILABLE"),
+    ({"access_mechanism": "licensed_feed", "enabled": True}, "CONNECTOR_NOT_AVAILABLE"),
+    ({"access_mechanism": "http_document", "config": {"urls": ["https://evil.example/x"]}},
+     "URL_NOT_ON_APPROVED_SAP_DOMAIN"),
+    ({"access_mechanism": "http_document", "config": {"urls": ["http://help.sap.com/x"]}},
+     "URL_NOT_ON_APPROVED_SAP_DOMAIN"),
+    ({"may_train": True}, "TRAINING_NOT_SUPPORTED"),
+    ({"access_mechanism": "scraper"}, "UNKNOWN_ACCESS_MECHANISM"),
+    ({"access_mechanism": "http_document", "enabled": True, "may_collect": False,
+      "config": {"urls": ["https://help.sap.com/x"]}}, "POLLING_REQUIRES_COLLECT_PERMISSION"),
+])
+def test_source_registry_refuses_unauthorized_or_unsupported_configurations(changes, code):
+    source = KnowledgeSource(key="test-source", name="Test", product_category="SAP CI",
+                             access_mechanism=sources.ADMIN_UPLOAD, authorization_status=sources.AUTHORIZED,
+                             may_discover=True, may_collect=True, may_store=True, may_embed=True,
+                             may_redistribute=False, may_train=False, enabled=False, sync_interval_hours=24,
+                             config={}, allowed_groups=["all"])
+    for key, value in changes.items():
+        setattr(source, key, value)
+    with pytest.raises(sources.SourceError) as exc:
+        sources.validate_source(source)
+    assert exc.value.code == code
+
+
+def test_seeded_registry_is_disabled_unauthorized_and_never_overwritten(ki):
+    with SessionLocal() as db:
+        assert sources.seed_registry(db) == len(sources.SEED_SOURCES)
+        seeded = db.query(KnowledgeSource).filter(KnowledgeSource.key.in_([k for k, _, _ in sources.SEED_SOURCES])).all()
+        assert all(not s.enabled and s.authorization_status == "unauthorized" and not s.official_location
+                   and s.access_mechanism == sources.NOT_CONFIGURED for s in seeded)
+        seeded[0].usage_notes = "edited by an administrator"
+        db.commit()
+        assert sources.seed_registry(db) == 0
+        db.refresh(seeded[0])
+        assert seeded[0].usage_notes == "edited by an administrator"
+
+
+def test_without_redistribution_permission_documents_are_admin_only(ki):
+    with SessionLocal() as db:
+        source = db.get(KnowledgeSource, ki.ids.source)
+        source.may_redistribute = False
+        db.commit()
+    update_id, _, marker = _register(ki)
+    _approve(ki, update_id)
+    assert _process(update_id).state == states.PUBLISHED
+    assert _found(marker)  # administrators
+    assert _found(marker, groups=frozenset({"all"})) == set()  # regular users: not redistributed
+
+
+def test_unauthorized_source_cannot_be_processed_even_after_approval(ki):
+    update_id, _, marker = _register(ki)
+    _approve(ki, update_id)
+    with SessionLocal() as db:
+        source = db.get(KnowledgeSource, ki.ids.source)
+        source.authorization_status = "revoked"
+        db.commit()
+        assert pipeline.start_processing(db, update_id) == states.FAILED
+        assert db.get(KnowledgeUpdate, update_id).error_code == "SOURCE_NOT_AUTHORIZED"
+
+
+def test_approval_expires_and_reminders_are_sent_once_per_interval(ki, monkeypatch):
+    monkeypatch.setattr(settings, "KI_REMINDER_HOURS", 1)
+    update_id, _, _ = _register(ki)
+    with SessionLocal() as db:
+        db.query(KnowledgeUpdate).filter(KnowledgeUpdate.id == update_id).update(
+            {KnowledgeUpdate.detected_at: utcnow() - timedelta(hours=2)})
+        db.commit()
+        pipeline.expire_and_remind(db)
+        pipeline.expire_and_remind(db)
+        assert db.query(EmailOutbox).filter(EmailOutbox.kind == "reminder").count() == 2  # one per admin
+        db.query(KnowledgeUpdate).filter(KnowledgeUpdate.id == update_id).update(
+            {KnowledgeUpdate.expires_at: utcnow() - timedelta(minutes=1)})
+        db.commit()
+        pipeline.expire_and_remind(db)
+        assert db.get(KnowledgeUpdate, update_id).state == states.EXPIRED
+        with pytest.raises(approval.DecisionError):
+            approval.decide(db, update_id, "approve", user=_user(ki.ids.admin), channel="dashboard",
+                            fingerprint=db.get(KnowledgeUpdate, update_id).fingerprint)
+
+
+def test_outbox_retries_with_backoff_and_never_sends_twice(ki):
+    update_id, _, _ = _register(ki)
+
+    class Flaky(FakeMail):
+        def __init__(self):
+            super().__init__()
+            self.fail = True
+
+        def send(self, **kw):
+            if self.fail:
+                raise email_transport.EmailError("SMTP_UNAVAILABLE")
+            super().send(**kw)
+
+    flaky = Flaky()
+    email_transport.set_provider(flaky)
+    with SessionLocal() as db:
+        assert monitor.deliver_outbox(db) == {"sent": 0, "failed": 2}
+        row = db.query(EmailOutbox).first()
+        assert row.status == "queued" and row.attempts == 1 and row.next_attempt_at > utcnow()
+        assert monitor.deliver_outbox(db) == {"sent": 0, "failed": 0}  # waits for the backoff
+        db.query(EmailOutbox).update({EmailOutbox.next_attempt_at: utcnow()})
+        db.commit()
+        flaky.fail = False
+        assert monitor.deliver_outbox(db)["sent"] == 2
+        assert monitor.deliver_outbox(db)["sent"] == 0
+        assert pipeline.monitor_row(db).email_status == "ok"
+
+
+def test_daily_mode_holds_outcome_notices_for_one_digest(ki, monkeypatch):
+    monkeypatch.setattr(settings, "KI_EMAIL_MODE", "daily")
+    update_id, _, _ = _register(ki)
+    with SessionLocal() as db:
+        assert db.query(EmailOutbox).filter(EmailOutbox.kind == "approval_request",
+                                            EmailOutbox.status == "queued").count() == 2  # never held
+        update = db.get(KnowledgeUpdate, update_id)
+        notify.announce_outcome(db, update, db.get(KnowledgeSource, ki.ids.source), "failed", "test")
+        db.commit()
+        assert db.query(EmailOutbox).filter(EmailOutbox.status == "digest").count() == 2
+        assert notify.release_digests(db) == 2
+        assert db.query(EmailOutbox).filter(EmailOutbox.kind == "digest", EmailOutbox.status == "queued").count() == 2
+
+
+# ---------------------------------------------------------------------------------------------------- notifications & API
+
+def test_notifications_persist_per_user_and_dismissed_ones_stay_hidden(ki):
+    _register(ki)
+    admin, other = _user(ki.ids.admin), _user(ki.ids.other_admin)
+    with SessionLocal() as db:
+        note = notify.list_for(db, admin)["items"][0]
+        assert notify.mark(db, note["id"], admin, "snooze", 60)
+        assert notify.list_for(db, admin)["items"][0]["snoozed"] is True
+        assert notify.mark(db, note["id"], admin, "dismiss")
+        assert all(i["id"] != note["id"] for i in notify.list_for(db, admin)["items"])
+        assert any(i["id"] == note["id"] for i in notify.list_for(db, other)["items"])  # per user
+        assert not notify.mark(db, note["id"], _user(ki.ids.regular), "read")  # not visible to regular users
+
+
+def test_knowledge_intel_api_is_admin_only(ki):
+    from backend.app.main import app
+    from backend.app.security.auth import get_current_user
+    app.dependency_overrides[get_current_user] = lambda: _user(ki.ids.regular)
+    client = TestClient(app)
+    for method, path in (("get", "/api/admin/knowledge-intel/status"), ("get", "/api/admin/knowledge-intel/updates"),
+                         ("post", "/api/admin/knowledge-intel/pause"), ("post", "/api/admin/knowledge-intel/sync")):
+        assert getattr(client, method)(path).status_code == 403
+    assert client.get("/api/notifications").status_code == 200
+
+
+def test_status_endpoint_reports_real_values_and_freshness(ki):
+    from backend.app.main import app
+    from backend.app.security.auth import get_current_admin_user
+    app.dependency_overrides[get_current_admin_user] = lambda: _user(ki.ids.admin)
+    _register(ki)
+    data = TestClient(app).get("/api/admin/knowledge-intel/status").json()
+    assert data["counts"]["PENDING_APPROVAL"] == 1 and data["knowledge_version"] is None
+    by_key = {s["key"]: s for s in data["sources"]}
+    assert by_key["sap-notes"]["freshness"] == "not_configured"
+    upload = [s for s in data["sources"] if s["id"] == ki.ids.source][0]
+    assert upload["freshness"] == "pending_approval" and upload["pending_updates"] == 1
+    assert data["email"]["recipients"] == 2 and data["email"]["reply_authentication_configured"] is True
+
+
+def test_status_flags_email_setups_whose_replies_would_be_refused(ki, monkeypatch):
+    """A reply sent from the sender mailbox to itself carries no Authentication-Results, and an approver address
+    without an active admin account is refused: the status says so up front instead of failing on the first reply."""
+    from backend.app.main import app
+    from backend.app.security.auth import get_current_admin_user
+    app.dependency_overrides[get_current_admin_user] = lambda: _user(ki.ids.admin)
+    client = TestClient(app)
+    monkeypatch.setattr(settings, "KI_EMAIL_FROM", "RevClyra <knowledge-bot@example.org>")
+    email = client.get("/api/admin/knowledge-intel/status").json()["email"]
+    assert email["sender_is_recipient"] is False and email["recipients_without_admin"] == 0
+
+    with SessionLocal() as db:
+        db.get(User, ki.ids.other_admin).is_active = False
+        db.commit()
+    monkeypatch.setattr(settings, "KI_EMAIL_FROM", f"RevClyra <{ki.ids.admin_email.upper()}>")
+    monkeypatch.setattr(settings, "KI_EMAIL_ADMIN_RECIPIENTS",
+                        f"{ki.ids.admin_email},{ki.ids.other_email},{ki.ids.regular_email},"
+                        f"nobody-{uuid.uuid4().hex[:6]}@example.com")
+    email = client.get("/api/admin/knowledge-intel/status").json()["email"]
+    # inactive admin, regular user and unknown address: three approvers whose replies would be refused
+    assert email["sender_is_recipient"] is True and email["recipients_without_admin"] == 3
+
+
+# ---------------------------------------------------------------------------------------------------- parsing units
+
+@pytest.mark.parametrize("body, command, problem", [
+    ("OK CONTINUE", "approve", None), ("ok", "approve", None), ("Approve.", "approve", None),
+    ("OK — CONTINUE", "approve", None), ("reject", "reject", None), ("HOLD", "hold", None),
+    ("details", "details", None), ("STATUS", "status", None),
+    ("OK\nthanks", None, "AMBIGUOUS_REPLY"), ("not ok", None, "UNKNOWN_COMMAND"), ("", None, "EMPTY_REPLY"),
+    ("OK CONTINUE\n-- \nJane Admin\nOK", "approve", None),
+    ("REJECT\n\nOn Tue, RevClyra <x@y> wrote:\n> OK CONTINUE", "reject", None),
+    ("> OK CONTINUE", None, "EMPTY_REPLY"),
+    ("APPROVE\n-----Original Message-----\nFrom: x", "approve", None),
+])
+def test_only_the_newly_written_single_command_counts(body, command, problem):
+    assert email_replies.parse_command(email_replies.new_text_of(body)) == (command, problem)
+
+
+def test_authentication_results_are_read_only_from_the_trusted_server():
+    def message(*headers):
+        msg = EmailMessage()
+        for header in headers:
+            msg["Authentication-Results"] = header
+        return msg
+    ok = email_replies.sender_authenticated
+    assert ok(message(f"{AUTHSERV}; dmarc=pass"), "a@example.com", AUTHSERV)[0]
+    assert ok(message(f"{AUTHSERV}; dkim=pass header.d=example.com"), "a@example.com", AUTHSERV)[0]
+    assert not ok(message(f"{AUTHSERV}; dkim=pass header.d=attacker.com"), "a@example.com", AUTHSERV)[0]
+    assert not ok(message("attacker.example; dmarc=pass"), "a@example.com", AUTHSERV)[0]
+    # The trusted server's verdict is the first one it wrote; a forged "pass" further down is ignored.
+    assert not ok(message(f"{AUTHSERV}; dmarc=fail", f"{AUTHSERV}; dmarc=pass"), "a@example.com", AUTHSERV)[0]
+    assert not ok(message(f"{AUTHSERV}; dmarc=pass"), "a@example.com", "")[0]
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# Retrieval-relevance gate (found in the live BGE-M3 run on 2026-12-10: an absolute cosine floor of 0.45 blocked a
+# relevant update whose own content ranked above the 10th active passage, while unrelated BRIM questions scored
+# 0.46-0.64 against the same note; and the probe was a short boilerplate first line).
+
+def test_probe_uses_a_content_sentence_not_a_short_boilerplate_first_line():
+    update = SimpleNamespace(title="Pilot note", analysis={})
+    text = ("Copyright 2026 Example. All rights reserved. In the pilot, billable items in SAP Convergent "
+            "Invoicing are retained for 731 days before archiving. Open items are never archived.")
+    probes = pipeline._probe_queries(update, [text])
+    assert probes[0] == "Pilot note"
+    assert "731 days" in probes[1]
+
+
+def _probe_stub(monkeypatch, best_new, kth):
+    from backend.app.services import dense_backends
+    from backend.app.services.embedding_service import embedding_service
+    monkeypatch.setattr(embedding_service, "embed_profile_batch", lambda profile, texts, query=True: [[1.0, 0.0]] * len(texts))
+    monkeypatch.setattr(dense_backends, "similarities_for", lambda db, profile, vector, ids: {"new": best_new})
+    monkeypatch.setattr(dense_backends, "nearest", lambda db, profile, vector, limit, exact=True:
+                        [(f"a{i}", kth + 0.1) for i in range(limit - 1)] + [("ak", kth)])
+    monkeypatch.setattr(pipeline, "_baseline_questions", lambda: [])
+
+
+def test_relevance_passes_when_new_content_ranks_in_the_top_k_even_below_the_old_absolute_floor(monkeypatch):
+    _probe_stub(monkeypatch, best_new=0.4458, kth=0.38)
+    update = SimpleNamespace(title="Pilot note", analysis={})
+    check = pipeline._retrieval_checks(None, update, ["new"], ["Billable items are retained for 731 days in the pilot."])[0]
+    assert check["name"] == "retrieval_relevance" and check["passed"] is True
+
+
+def test_relevance_fails_when_new_content_does_not_reach_the_top_k(monkeypatch):
+    _probe_stub(monkeypatch, best_new=0.50, kth=0.55)
+    update = SimpleNamespace(title="Pilot note", analysis={})
+    check = pipeline._retrieval_checks(None, update, ["new"], ["Billable items are retained for 731 days in the pilot."])[0]
+    assert check["passed"] is False
+
+
+def test_relevance_fails_for_degenerate_content_even_in_a_tiny_corpus(monkeypatch):
+    _probe_stub(monkeypatch, best_new=0.12, kth=0.05)
+    update = SimpleNamespace(title="Pilot note", analysis={})
+    check = pipeline._retrieval_checks(None, update, ["new"], ["Billable items are retained for 731 days in the pilot."])[0]
+    assert check["passed"] is False
+
+
+def test_regression_detail_says_when_gold_passages_are_not_in_this_corpus(monkeypatch):
+    _probe_stub(monkeypatch, best_new=0.6, kth=0.4)
+    monkeypatch.setattr(pipeline, "_baseline_questions", lambda: [{"id": "q1", "query": "q", "gold_chunk_ids": ["gone"]}])
+    update = SimpleNamespace(title="Pilot note", analysis={})
+    regression = pipeline._retrieval_checks(None, update, ["new"], ["Billable items are retained for 731 days."])[1]
+    assert regression["detail"]["hit_rate_measured"] is False

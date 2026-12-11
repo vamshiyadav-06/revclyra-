@@ -83,6 +83,7 @@ export interface DocumentAttachment {
 export type MessageFeedback = 'up' | 'down';
 export type ChatMode = 'sprint' | 'scholar';
 export const DEFAULT_CHAT_MODE: ChatMode = 'scholar';
+export const nextChatMode = (mode: ChatMode): ChatMode => (mode === 'sprint' ? 'scholar' : 'sprint');
 
 /** Token estimates for one answer: what RevClyra used, what a typical AI chatbot would, and the difference. */
 export interface TokenUsage {
