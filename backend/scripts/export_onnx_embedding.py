@@ -113,7 +113,6 @@ def main() -> int:
     parser.add_argument("--opset", type=int, default=18)
     args = parser.parse_args()
 
-    import numpy as np
     import onnx
     import torch
     import transformers

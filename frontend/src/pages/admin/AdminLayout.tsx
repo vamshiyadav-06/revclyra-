@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { Suspense, useEffect, useState } from 'react';
+import { Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { adminChildRoutes } from './adminRoutes';
 import { AdminSidebar } from '../../components/admin/shell/AdminSidebar';
 import { AdminHeader } from '../../components/admin/shell/AdminHeader';
 import { adminPageTitle } from '../../components/admin/shell/adminNav';
@@ -52,9 +53,23 @@ export function AdminLayout() {
       <div className="adm-main">
         <AdminHeader menuOpen={navOpen} onMenu={() => setNavOpen(!navOpen)} />
         <main id="adm-main" className="adm-content" tabIndex={-1}>
-          <Outlet />
+          <Suspense fallback={null}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>
+  );
+}
+
+/**
+ * The whole admin area under App's `/admin/*` route. App loads this module lazily, so the admin pages are a
+ * separate chunk that regular users never download.
+ */
+export function AdminArea() {
+  return (
+    <Routes>
+      <Route element={<AdminLayout />}>{adminChildRoutes()}</Route>
+    </Routes>
   );
 }

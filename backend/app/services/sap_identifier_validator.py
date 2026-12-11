@@ -222,7 +222,7 @@ OPERATION_FAMILIES: Dict[str, re.Pattern] = {
     "maintain": re.compile(r"\b(maintain\w*|chang\w+|edit\w*|modif\w+|updat\w+|adjust\w*)\b"),
     "create": re.compile(r"\b(creat\w+|generat\w+|activat\w+)\b"),
     "display": re.compile(r"\b(display\w*|view\w*|see|show\w*|inspect\w*|identif\w+|listed|listing|monitor\w*|"
-                          r"look\s+up|find|evaluat\w+)\b"),
+                          r"look\s+up|find|evaluat\w+|track\w*|review\w*|investigat\w+|inquir\w+)\b"),
     "post": re.compile(r"\b(post(?:s|ed|ing)?|book(?:s|ed|ing)?)\b"),
     "clear": re.compile(r"\b(clear(?:s|ed|ing)?|settl\w+)\b"),
     "reverse": re.compile(r"\b(revers\w+|cancel\w*|storno\w*)\b"),
@@ -233,6 +233,36 @@ OPERATION_FAMILIES: Dict[str, re.Pattern] = {
     "invoice": re.compile(r"\b(invoic(?:e|es|ed|ing))\b"),
 }
 _RELEASE_VERB = re.compile(r"\breleas\w+\b")
+# Object words that qualify without distinguishing ("reverse a *posted* document" is the document FP08 reverses;
+# a "mass run" and a "mass activity" are the same run). They are not required in the evidence unless nothing
+# else names the object.
+_OBJECT_QUALIFIERS = {"posted", "existing", "specific", "selected", "given", "particular", "relevant",
+                      "corresponding", "respective", "certain"}
+_PROCESS_NOUNS = {"run", "job", "activity", "processing", "execution"}
+# Module scope ("an FI-CA document") is usually stated once per section rather than in every entry; it must
+# appear in the evidence window around the identifier, not necessarily in the same clause.
+_MODULE_SCOPE = {"fi-ca", "fica", "fi-ra", "rar", "som", "brim", "crm", "ecc"}
+# Standard SAP BRIM abbreviations, expanded in both the claim and the evidence.
+_ABBREVIATIONS = {
+    "bit": ("billable", "item"),
+    "cit": ("consumption", "item"),
+    "rai": ("revenue", "accounting", "item"),
+    "bp": ("business", "partner"),
+}
+# "FP08 — Reverse ...", "Purpose - FARR_RAI_MON: ...", "Query intents → FPVA: ...": the identifier labels the text
+# that follows it, up to the next other identifier.
+_ENTRY_SEPARATOR = re.compile(r"\s*[—–:]\s*|\s+-{1,2}\s+")
+_ENTRY_UNIT_SPLIT = re.compile(r"(?<=[.!?])\s+|;|→|->|\|")
+_UNIT_NEGATION = re.compile(r"\b(?:not|never|cannot|no\s+longer|instead\s+of|rather\s+than)\b|n't\b", re.IGNORECASE)
+_ELLIPTIC_OBJECT = re.compile(r"\b(?:one|ones|it|them)\b")
+# "... replaced by FKKINV_MA": the identifier is the successor, not the unavailable object.
+_SUCCESSOR_LEAD = re.compile(
+    r"(?:replaced\s+(?:by|with)|replacement(?:\s+is)?|successor(?:\s+is)?|redirect\w*\s+to|instead\s+use)\s*"
+    r"(?:the\s+)?(?:transaction\s+|t-?code\s+|app\s+)?$",
+    re.IGNORECASE,
+)
+_ENTRY_ID_TYPES = ("transaction", "table", "identifier", "report", "bapi", "function_module")
+_NOMINAL_SUFFIXES = ("al", "als", "ion", "ions", "ment", "ments")
 _BLOCK_NOUN = re.compile(r"\b(block|blocks|lock|locks|restriction|restrictions)\b")
 _INSTRUCTION = re.compile(
     r"\b(use|using|via|run|execute|go\s+to|navigate|call|open|launch|with\s+transaction|in\s+transaction)\b"
@@ -338,11 +368,26 @@ def _operation_family(text: str, anchor: Optional[int] = None) -> Optional[Tuple
     return best
 
 
+def _mask_parentheses(text: str) -> str:
+    """Blank out parenthesised segments (nested ones included), keeping every other offset unchanged."""
+    previous = None
+    while previous != text:
+        previous = text
+        text = re.sub(r"\([^()]*\)", lambda m: " " * len(m.group(0)), text)
+    return text
+
+
 def _object_terms(text: str, verb_match: re.Match, identifiers: Sequence[str]) -> List[str]:
     lowered = text.lower()
     ids = {i.lower() for i in identifiers}
     terms: List[str] = []
-    for tok in _tokens(lowered[verb_match.end():])[:9]:
+    tail = lowered[verb_match.end():]
+    if lowered.count("(", 0, verb_match.start()) > lowered.count(")", 0, verb_match.start()):
+        # The verb is inside a parenthesised title ("FPE3 (Display Document) is used to ..."): its object ends
+        # with the title, so words of the main clause are not read as the title's object.
+        close = tail.find(")")
+        tail = tail[:close] if close >= 0 else tail
+    for tok in _tokens(tail)[:9]:
         if tok in _OBJECT_STOP_AT or tok in ids:
             break
         if tok in _STOP or len(tok) <= 2:
@@ -371,6 +416,8 @@ class EvidenceWindow:
     evidence_id: str
     text: str
     source_type: str
+    # Offset of the mention this window is centred on, inside `text` (-1: unknown, use the first mention).
+    anchor: int = -1
 
 
 def passage_text(passage: Dict[str, Any]) -> str:
@@ -395,18 +442,30 @@ def identifier_windows(identifier: str, passages: Sequence[Dict[str, Any]], radi
             continue
         text = passage_text(passage)
         for m in pattern.finditer(text):
+            start = max(0, m.start() - radius)
             windows.append(EvidenceWindow(
                 passage_index=idx,
                 evidence_id=evidence_id_for(passage, idx),
-                text=text[max(0, m.start() - radius):min(len(text), m.end() + radius)],
+                text=text[start:min(len(text), m.end() + radius)],
                 source_type=str(passage.get("source_type") or ("web" if passage.get("url") else "knowledge_base")),
+                anchor=m.start() - start,
             ))
     return windows
 
 
-def _clause_around(window: str, identifier: str, span: int = 160) -> str:
+def _mention(window: str, identifier: str, anchor: int = -1) -> Optional[re.Match]:
+    """The mention of `identifier` the window is centred on (the first one when the anchor is unknown)."""
+    rx = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(identifier)}(?![A-Za-z0-9_])", re.IGNORECASE)
+    if anchor >= 0:
+        m = rx.match(window, anchor)
+        if m:
+            return m
+    return rx.search(window)
+
+
+def _clause_around(window: str, identifier: str, span: int = 160, anchor: int = -1) -> str:
     """The sentence containing the identifier inside a window (falls back to +/- span chars)."""
-    m = re.search(rf"(?<![A-Za-z0-9_]){re.escape(identifier)}(?![A-Za-z0-9_])", window, re.IGNORECASE)
+    m = _mention(window, identifier, anchor)
     if not m:
         return window
     left = max(window.rfind(". ", 0, m.start()), window.rfind("? ", 0, m.start()), window.rfind("! ", 0, m.start()))
@@ -414,6 +473,65 @@ def _clause_around(window: str, identifier: str, span: int = 160) -> str:
     right_candidates = [i for i in (window.find(". ", m.end()), window.find("? ", m.end())) if i >= 0]
     right = min(right_candidates) + 1 if right_candidates else min(len(window), m.end() + span)
     return window[left:right]
+
+
+def _entry_text(window: str, identifier: str, anchor: int = -1) -> Optional[Tuple[str, str]]:
+    """(title, body) when the mention labels a catalogue entry ("FP08 — Reverse FI-CA document ...",
+    "Purpose - X: ...", "Query intents → X: ..."); the body ends at the next other identifier.
+
+    Catalogue entries put the description in the sentences after the title, which the sentence-bounded clause
+    misses. Text about another identifier is never part of the body."""
+    m = _mention(window, identifier, anchor)
+    if not m:
+        return None
+    sep = _ENTRY_SEPARATOR.match(window, m.end())
+    if not sep or not sep.group(0).strip():
+        return None
+    rest = window[sep.end():sep.end() + 400]
+    target = identifier.upper()
+    for other in extract_identifiers(rest):
+        if other.value != target and other.id_type in _ENTRY_ID_TYPES:
+            rest = rest[:other.start]
+            break
+    title = ""
+    if sep.group(0).strip() != ":":
+        end = len(rest)
+        for stop in (re.search(r"(?<=[.!?])\s", rest), re.search(r"\|", rest),
+                     re.search(rf"(?<![A-Za-z0-9_]){re.escape(identifier)}(?![A-Za-z0-9_])", rest, re.IGNORECASE)):
+            if stop:
+                end = min(end, stop.start())
+        title = rest[:min(end, 100)]
+    return title, rest
+
+
+def _evidence_terms(text: str) -> set:
+    terms = {_norm(t) for t in _tokens(text)}
+    for abbreviation, expansion in _ABBREVIATIONS.items():
+        if abbreviation in terms:
+            terms.update(expansion)
+    return terms
+
+
+def _required_objects(objects: Sequence[str]) -> Tuple[List[str], List[str]]:
+    """(core object words the evidence must name, module-scope words the evidence window must contain)."""
+    expanded: List[str] = []
+    for obj in objects:
+        for term in _ABBREVIATIONS.get(obj, (obj,)):
+            if term not in expanded:
+                expanded.append(term)
+    scope = [o for o in expanded if o in _MODULE_SCOPE]
+    core = [o for o in expanded if o not in _MODULE_SCOPE and o not in _OBJECT_QUALIFIERS and o not in _PROCESS_NOUNS]
+    if not core:
+        # Nothing else names the object: keep the qualifiers rather than accept the verb alone.
+        core = [o for o in expanded if o not in _MODULE_SCOPE]
+    return core, scope
+
+
+def _clean_operation_text(text: str) -> str:
+    """Lower-case clause with negated contrast clauses removed ("(not billing document reversal)")."""
+    clause = re.sub(r"convergent\s+(?:invoicing|charging|mediation)", " ", text.lower())
+    clause = re.sub(r"\(\s*(?:not|no|rather\s+than|instead\s+of)\b[^)]*\)", " ", clause)
+    return re.sub(r"(?:,|;|\bbut)\s+(?:not|never|rather\s+than|instead\s+of)\b[^.]*", " ", clause)
 
 
 def release_context(*texts: str) -> Dict[str, bool]:
@@ -435,7 +553,20 @@ CRITICAL_STATUSES = {
     "unverified_path",
     "object_type_unverified",
     "object_type_conflict",
+    "component_conflict",
 }
+# The sentence places the object in SAP BRIM / Convergent Invoicing (acronyms are matched case-sensitively).
+_BRIM_CONTEXT = re.compile(
+    r"\b(?:CI|CC|SOM|BRIM|FI-CA|FICA|BITs?|CITs?)\b"
+    r"|(?i:\bconvergent\s+(?:invoicing|charging|mediation)\b|\b(?:billable|consumption)\s+items?\b"
+    r"|\binvoicing\s+(?:documents?|runs?|orders?)\b|\bcontract\s+accounts?\b)"
+)
+# Negated or contrasting statements ("CI does not use VBRK", "unlike SD ...") are not misattributions.
+_COMPONENT_CONTRAST = re.compile(
+    r"\b(?:not|never|no\s+longer|instead\s+of|rather\s+than|unlike|whereas|as\s+opposed\s+to|in\s+contrast|"
+    r"versus|vs\.?|compared\s+(?:with|to)|differs?|different\s+from|counterpart|equivalent)\b|n't\b",
+    re.IGNORECASE,
+)
 # "There is no standard transaction code for X": a claim that an object does not exist. Failing to retrieve a code
 # is not proof that it does not exist, so the claim needs evidence that says so.
 _CODE_NOUN = r"(?:transaction(?:\s+codes?)?|t-?codes?|tcodes?|programs?|reports?)"
@@ -522,6 +653,9 @@ class SAPIdentifierValidator:
             conflict = self._registry_type_conflict(clean, ident, limitation)
             if conflict is not None:
                 checks.append(conflict)
+            component_conflict = self._registry_component_conflict(clean, ident, limitation)
+            if component_conflict is not None:
+                checks.append(component_conflict)
             object_type_check = self._check_object_type(clean, ident, passages, limitation)
             if object_type_check is not None:
                 checks.append(object_type_check)
@@ -620,6 +754,30 @@ class SAPIdentifierValidator:
                     f"{ident.value} is a {registered} in the verified SAP object registry, but the answer presents it "
                     f"as a {presented}.", registry_known=True, critical=True)
         return None
+
+    @staticmethod
+    def _registry_component_conflict(sentence: str, ident: Identifier, limitation: bool) -> Optional[TechnicalCheck]:
+        """A registry object of another SAP module (an SD table such as VBRK) presented as part of SAP BRIM / CI.
+
+        Like the object-type conflict this needs no evidence: the registry records the owning module. Only entries
+        with `module_aliases` are checked. A sentence that names the owning module ("SD billing documents (VBRK)",
+        the SD integration), or negates/contrasts the claim, is not a misattribution.
+        """
+        if limitation:
+            return None
+        entity = SAP_TECHNICAL_ENTITIES.get(ident.value.lower()) or {}
+        aliases = entity.get("module_aliases")
+        if not aliases or not _BRIM_CONTEXT.search(sentence) or _COMPONENT_CONTRAST.search(sentence):
+            return None
+        for alias in aliases:
+            flags = 0 if alias.isupper() else re.IGNORECASE
+            if re.search(rf"(?<![A-Za-z0-9]){re.escape(alias)}(?![A-Za-z0-9])", sentence, flags):
+                return None
+        return TechnicalCheck(
+            sentence, ident.value, entity.get("type", "identifier"), "component", "component_conflict",
+            f"{ident.value} belongs to {entity.get('component')} in the verified SAP object registry "
+            f"({entity.get('description')}), but the answer presents it as part of SAP BRIM / Convergent Invoicing.",
+            registry_known=True, critical=True)
 
     @classmethod
     def _check_object_type(cls, sentence: str, ident: Identifier, passages: Sequence[Dict[str, Any]], limitation: bool):
@@ -745,7 +903,10 @@ class SAPIdentifierValidator:
                               sorted({w.evidence_id for w in agrees}))
             return result("availability", "unverified", "Availability/obsolescence claim is not stated by the retrieved evidence.")
 
-        op = _operation_family(sentence, anchor=ident.start)
+        # A parenthesised title ("FPR1 (Create Installment Plan) is used to ...") restates the name; the claim is the
+        # main clause. Its verb wins when there is one (same offsets, so objects are read from the real sentence).
+        op = _operation_family(_mask_parentheses(sentence), anchor=ident.start) or _operation_family(
+            sentence, anchor=ident.start)
         is_instruction = bool(_INSTRUCTION.search(sentence))
         contradiction = self._availability_conflict(sentence, windows, query)
 
@@ -804,8 +965,14 @@ class SAPIdentifierValidator:
                 # Whole verb minus a final "e" (create -> creat...): a short prefix would let "trans" match
                 # "transaction".
                 stem = re.compile(rf"\b{re.escape(verb[:-1] if verb.endswith('e') else verb)}\w*", re.IGNORECASE)
-                clauses = [self._isolate_identifier_row(_clause_around(w.text, lookup, span=220), lookup)
+                clauses = [self._isolate_identifier_row(_clause_around(w.text, lookup, span=220, anchor=w.anchor),
+                                                        lookup)
                            for w in windows]
+                for w in windows:
+                    entry = _entry_text(w.text, lookup, w.anchor)
+                    if entry:
+                        clauses.extend(u for u in _ENTRY_UNIT_SPLIT.split(entry[1])
+                                       if u and not _UNIT_NEGATION.search(u))
                 if not any(stem.search(c) for c in clauses):
                     said = " | ".join(c[:180] for c in clauses[:2])
                     return result("operation", "operation_not_evidenced",
@@ -907,7 +1074,8 @@ class SAPIdentifierValidator:
         best = 0.0
         for w in windows:
             w_text = (
-                SAPIdentifierValidator._isolate_identifier_row(_clause_around(w.text, isolate_for, span=220), isolate_for)
+                SAPIdentifierValidator._isolate_identifier_row(
+                    _clause_around(w.text, isolate_for, span=220, anchor=w.anchor), isolate_for)
                 if isolate_for else w.text
             )
             window_terms = set(content_terms(w_text))
@@ -961,28 +1129,61 @@ class SAPIdentifierValidator:
     @staticmethod
     def _operation_support(identifier: str, family: str, objects: Sequence[str],
                            windows: Sequence[EvidenceWindow]) -> List[EvidenceWindow]:
+        """Windows that document `family` for `identifier` on the claimed object.
+
+        1. The sentence around the mention (isolated from other identifiers) has the operation verb and the object.
+        2. Otherwise, when the mention labels a catalogue entry, one sub-clause of the entry has the verb and the
+           object (title words count as object words). Sub-clauses with a negation never support a claim.
+        Object words are compared after abbreviation expansion; non-distinguishing qualifiers are not required and
+        module scope ("FI-CA") must appear in the window. "FPE3 displays one" takes the object of the preceding
+        conjunct ("FPE2 changes an existing FI-CA document"), never its verb.
+        """
         supported = []
         rx = OPERATION_FAMILIES[family]
-        for w in windows:
-            clause = SAPIdentifierValidator._isolate_identifier_row(
-                _clause_around(w.text, identifier, span=220), identifier
-            ).lower()
-            # Strip negated contrast clauses so "(not billing document reversal)" cannot validate a billing claim.
-            clause = re.sub(r"convergent\s+(?:invoicing|charging|mediation)", " ", clause)
-            clause = re.sub(r"\(\s*(?:not|no|rather\s+than|instead\s+of)\b[^)]*\)", " ", clause)
-            clause = re.sub(r"(?:,|;|\bbut)\s+(?:not|never|rather\s+than|instead\s+of)\b[^.]*", " ", clause)
-            verb_present = bool(rx.search(clause)) or (
-                family == "unblock" and bool(_RELEASE_VERB.search(clause)) and bool(_BLOCK_NOUN.search(clause))
+        core, scope = _required_objects(objects)
+        needed = len(core) if len(core) <= 3 else int(len(core) * 0.75 + 0.5)
+
+        def has_verb(text: str) -> bool:
+            return bool(rx.search(text)) or (
+                family == "unblock" and bool(_RELEASE_VERB.search(text)) and bool(_BLOCK_NOUN.search(text))
             )
-            if not verb_present:
+
+        def has_verb_form(text: str) -> bool:
+            # Entry sub-clauses: a nominalisation ("after the reversal the billing documents ...") names an event,
+            # not the operation performed on the words around it.
+            return any(not m.group(0).endswith(_NOMINAL_SUFFIXES) for m in rx.finditer(text)) or (
+                family == "unblock" and bool(_RELEASE_VERB.search(text)) and bool(_BLOCK_NOUN.search(text))
+            )
+
+        def objects_named(terms: set) -> bool:
+            return not core or sum(1 for o in core if o in terms) >= needed
+
+        for w in windows:
+            if scope and not all(s in _evidence_terms(w.text) for s in scope):
                 continue
-            if objects:
-                clause_terms = {_norm(t) for t in _tokens(clause)}
-                matched = sum(1 for o in objects if o in clause_terms)
-                needed = len(objects) if len(objects) <= 3 else int(len(objects) * 0.75 + 0.5)
-                if matched < needed:
+            raw_clause = _clause_around(w.text, identifier, span=220, anchor=w.anchor)
+            clause = _clean_operation_text(SAPIdentifierValidator._isolate_identifier_row(raw_clause, identifier))
+            if has_verb(clause) and not _UNIT_NEGATION.search(clause):
+                terms = _evidence_terms(clause)
+                if not objects_named(terms) and _ELLIPTIC_OBJECT.search(clause):
+                    mention = _mention(raw_clause, identifier)
+                    before = raw_clause[:mention.start()] if mention else ""
+                    antecedent = re.split(r"[;:]", before.rstrip(" ;,"))[-1]
+                    terms = terms | _evidence_terms(antecedent)
+                if objects_named(terms):
+                    supported.append(w)
                     continue
-            supported.append(w)
+            entry = _entry_text(w.text, identifier, w.anchor)
+            if not entry:
+                continue
+            title_terms = _evidence_terms(entry[0])
+            for unit in _ENTRY_UNIT_SPLIT.split(entry[1]):
+                unit = _clean_operation_text(unit or "")
+                if not unit.strip() or _UNIT_NEGATION.search(unit):
+                    continue
+                if has_verb_form(unit) and objects_named(_evidence_terms(unit) | title_terms):
+                    supported.append(w)
+                    break
         return supported
 
     @staticmethod
@@ -994,7 +1195,15 @@ class SAPIdentifierValidator:
             return []   # claim explicitly restricted to ECC / Business Suite
         if query_scope["ecc"] and not query_scope["s4hana"]:
             return []   # user asked about ECC; S/4HANA unavailability is not a contradiction
-        return [w for w in windows if _AVAILABILITY_NEGATION.search(w.text)]
+        conflicts = []
+        for w in windows:
+            if not _AVAILABILITY_NEGATION.search(w.text):
+                continue
+            # "FKKINV_M is obsolete ... replaced by FKKINV_MA": the mentioned identifier is the successor.
+            if w.anchor >= 0 and _SUCCESSOR_LEAD.search(w.text[max(0, w.anchor - 40):w.anchor]):
+                continue
+            conflicts.append(w)
+        return conflicts
 
     # -- cross-source comparison ---------------------------------------------------------
 

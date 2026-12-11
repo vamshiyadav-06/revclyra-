@@ -59,6 +59,14 @@ def strip_markers(text: str) -> str:
     return re.sub(r"[ \t]+([.,;:!?])", r"\1", cleaned)
 
 
+# A model narrating the citation rule ("[no citation needed - ...]") is not answer content.
+_CITATION_NOTE = re.compile(
+    r"[ \t  ]*\[\s*(?:no\s+citations?\s+(?:needed|required|available)"
+    r"|citations?\s+not\s+(?:needed|required|available))\b[^\]\n]{0,200}\]",
+    re.IGNORECASE,
+)
+
+
 def remove_invalid_markers(text: str, allowed: Set[str]) -> str:
     """Drop marker IDs that do not refer to supplied evidence (never keep an invented citation)."""
     def repl(m: re.Match) -> str:
@@ -67,7 +75,7 @@ def remove_invalid_markers(text: str, allowed: Set[str]) -> str:
             return ""
         lead = " " if m.group(0)[:1].isspace() else ""
         return f"{lead}[{', '.join(kept)}]"
-    return MARKER_PATTERN.sub(repl, text or "")
+    return _CITATION_NOTE.sub("", MARKER_PATTERN.sub(repl, text or ""))
 
 
 class StreamingMarkerStripper:

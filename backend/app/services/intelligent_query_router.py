@@ -26,7 +26,10 @@ class IntelligentQueryRouter:
     """Cheap routing rules; ambiguous intent falls back to the already-run intent analyzer."""
 
     def route(self, original_query: str, rewritten_query: str = "", analysis=None, *, mode: str = "scholar") -> IntelligentRoutingDecision:
-        if not settings.INTELLIGENT_ROUTER_ENABLED:
+        # Sprint has no knowledge base to check a transaction code against, so with the router off it still
+        # applies the t-code/identifier rule (ROUTER_WEB_FOR_TCODES): its web check verifies or withholds the code.
+        sprint_tcode_only = mode == "sprint" and getattr(settings, "ROUTER_WEB_FOR_TCODES", True)
+        if not settings.INTELLIGENT_ROUTER_ENABLED and not sprint_tcode_only:
             return IntelligentRoutingDecision(
                 primary_intent=QueryIntent.GENERAL_SAP_KNOWLEDGE,
                 confidence=1.0,
@@ -66,7 +69,8 @@ class IntelligentQueryRouter:
         # An identifier-only question can still be asking whether a token is a transaction, table,
         # BAPI or another object (e.g. CRMD_ORDER); use the same exact-source check.
         force_tcode_web = (tcode or technical) and getattr(settings, "ROUTER_WEB_FOR_TCODES", True)
-        force_recent_web = recent and getattr(settings, "ROUTER_WEB_FOR_RECENT_INFO", True)
+        force_recent_web = (recent and getattr(settings, "ROUTER_WEB_FOR_RECENT_INFO", True)
+                            and settings.INTELLIGENT_ROUTER_ENABLED)
         requires_web = bool(force_tcode_web or force_recent_web)
         confidence = 0.97 if (tcode or recent) else 0.86 if technical or document_specific else 0.72 if complex_reasoning else 0.68
         reason = (

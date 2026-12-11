@@ -608,6 +608,43 @@ SAP_TECHNICAL_ENTITIES: Dict[str, Dict[str, Any]] = {
         "component": "SAP CRM Product Master (AP-MD-PRO)",
         "description": "Product database table (CLIENT, PRODUCT_GUID); a table, not a transaction.",
         "key_fields": ["CLIENT", "PRODUCT_GUID"]
+    },
+    # SAP SD tables, registered so the guard can recognise them when an answer presents them as SAP BRIM / CI
+    # storage (CI keeps billable items and invoicing documents in its own tables). `module_aliases` name the
+    # owning module; a sentence that names it is about SD (or the SD integration), not a misattribution.
+    # Descriptions and key fields match the ABAP Dictionary short texts (checked 2026-12-10 against
+    # sapdatasheet.org DDIC listings and SAP Community). SAP SME approval: PENDING.
+    "vbrk": {
+        "name": "VBRK",
+        "type": "table",
+        "component": "SAP Sales and Distribution (SD)",
+        "description": "Billing Document: Header Data (SD billing); not a Convergent Invoicing table.",
+        "key_fields": ["MANDT", "VBELN"],
+        "module_aliases": ["SD", "Sales and Distribution"]
+    },
+    "vbrp": {
+        "name": "VBRP",
+        "type": "table",
+        "component": "SAP Sales and Distribution (SD)",
+        "description": "Billing Document: Item Data (SD billing); not a Convergent Invoicing table.",
+        "key_fields": ["MANDT", "VBELN", "POSNR"],
+        "module_aliases": ["SD", "Sales and Distribution"]
+    },
+    "vbak": {
+        "name": "VBAK",
+        "type": "table",
+        "component": "SAP Sales and Distribution (SD)",
+        "description": "Sales Document: Header Data (SD sales orders).",
+        "key_fields": ["MANDT", "VBELN"],
+        "module_aliases": ["SD", "Sales and Distribution"]
+    },
+    "vbap": {
+        "name": "VBAP",
+        "type": "table",
+        "component": "SAP Sales and Distribution (SD)",
+        "description": "Sales Document: Item Data (SD sales orders).",
+        "key_fields": ["MANDT", "VBELN", "POSNR"],
+        "module_aliases": ["SD", "Sales and Distribution"]
     }
 }
 

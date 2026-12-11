@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { CheckCircle2, FileText, Play, RefreshCw, Search, X } from 'lucide-react';
 import { apiGetRAGInspectionDocuments, apiTriggerIngest } from '../../services/api';
 import { AdminCardHeader } from '../../components/admin/shell/AdminCardHeader';
@@ -22,7 +22,7 @@ interface InspectionDoc {
 
 /** Knowledge sources inspector (moved from the former AdminDashboard "Sources" tab; same API calls). */
 export function AdminSourcesPage() {
-  const [sourcesLoading, setSourcesLoading] = useState(false);
+  const [sourcesLoading, setSourcesLoading] = useState(true); // the list loads on mount
   const sourcesSpinner = useRefreshSpinner();
   const [sourcesData, setSourcesData] = useState<{
     summary: any;
@@ -33,22 +33,31 @@ export function AdminSourcesPage() {
   const [ingestTriggering, setIngestTriggering] = useState(false);
   const [ingestNotice, setIngestNotice] = useState<string | null>(null);
 
-  const fetchSources = async () => {
+  // State is only set when the request settles, never synchronously inside the effect that loads it.
+  const fetchSources = () => apiGetRAGInspectionDocuments()
+    .then(
+      (data) => {
+        setSourcesData(data);
+        setSourcesError(null);
+      },
+      (err: unknown) => {
+        console.error('Failed to load internal sources:', err);
+        setSourcesError(err instanceof Error && err.message ? err.message : 'Could not load the knowledge sources.');
+      },
+    )
+    .finally(() => setSourcesLoading(false));
+
+  // User-started reloads show the loading state again.
+  const reloadSources = () => {
     setSourcesLoading(true);
-    try {
-      const data = await apiGetRAGInspectionDocuments();
-      setSourcesData(data);
-      setSourcesError(null);
-    } catch (err: any) {
-      console.error('Failed to load internal sources:', err);
-      setSourcesError(err?.message || 'Could not load the knowledge sources.');
-    } finally {
-      setSourcesLoading(false);
-    }
+    return fetchSources();
   };
 
+  const loadSources = useEffectEvent(() => {
+    void fetchSources();
+  });
   useEffect(() => {
-    fetchSources();
+    loadSources();
   }, []);
 
   const handleTriggerIngest = async () => {
@@ -57,7 +66,7 @@ export function AdminSourcesPage() {
     try {
       const result = await apiTriggerIngest();
       setIngestNotice(`Ingestion completed: ${result.message || 'Knowledge base updated.'}`);
-      fetchSources();
+      void reloadSources();
     } catch (err: any) {
       setIngestNotice(`Ingestion error: ${err.message || 'Operation failed'}`);
     } finally {
@@ -90,7 +99,7 @@ export function AdminSourcesPage() {
             <button
               type="button"
               className="adm-btn"
-              onClick={() => { sourcesSpinner.start(); void fetchSources().finally(sourcesSpinner.stop); }}
+              onClick={() => { sourcesSpinner.start(); void reloadSources().finally(sourcesSpinner.stop); }}
               disabled={sourcesLoading || sourcesSpinner.spinning}
             >
               <RefreshCw size={16} aria-hidden="true" className={sourcesLoading || sourcesSpinner.spinning ? 'animate-spin' : ''} />

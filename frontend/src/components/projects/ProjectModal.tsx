@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import type { Project } from '../../types';
 
@@ -15,10 +15,13 @@ export function ProjectModal({ project, isSaving = false, error, onClose, onSave
   const [description, setDescription] = useState(project?.description ?? '');
   const [validationError, setValidationError] = useState('');
 
-  useEffect(() => {
+  // A different project: start from its values (adjusted during render, not in an effect).
+  const [shownProject, setShownProject] = useState(project);
+  if (shownProject !== project) {
+    setShownProject(project);
     setName(project?.name ?? '');
     setDescription(project?.description ?? '');
-  }, [project]);
+  }
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

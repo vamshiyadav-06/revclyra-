@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { usePasswordReveal } from '../ui/PasswordReveal';
+import { usePasswordReveal } from '../../hooks/usePasswordReveal';
 import { expiredSessionError } from './sessionExpired';
 
 export function useSignInForm(search: URLSearchParams) {

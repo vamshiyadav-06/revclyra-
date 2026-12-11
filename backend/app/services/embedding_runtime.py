@@ -13,7 +13,6 @@ tests treat them alike:
 """
 from __future__ import annotations
 
-import json
 import logging
 import os
 from pathlib import Path
@@ -178,10 +177,3 @@ def _torch_threads() -> Optional[int]:
         return int(torch.get_num_threads())
     except Exception:
         return None
-
-
-def describe_artifact(directory: Path) -> Dict:
-    try:
-        return json.loads((Path(directory) / ONNX_MANIFEST).read_text(encoding="utf-8"))
-    except Exception:
-        return {}

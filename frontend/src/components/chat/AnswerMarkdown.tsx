@@ -2,7 +2,8 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { markHtmlBreaks, remarkHtmlBreaks } from './htmlBreaks';
 import { repairCollapsedMarkdown } from './repairMarkdown';
-import { GeneratedFileLink, generatedFileId } from './GeneratedFileLink';
+import { GeneratedFileLink } from './GeneratedFileLink';
+import { generatedFileId } from './messageUtils';
 
 /**
  * Renders an answer's Markdown the way the chat does: images suppressed (F-10), only http(s)/mailto

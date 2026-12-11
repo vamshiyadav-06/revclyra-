@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Bell, CheckCircle2, ChevronRight, RefreshCw } from 'lucide-react';
-import { apiAdminListLoginLockouts, apiAdminListOrganisations } from '../../../services/api';
+import { Bell, CheckCircle2, ChevronRight, RefreshCw, X } from 'lucide-react';
+import {
+  apiAdminListLoginLockouts,
+  apiAdminListOrganisations,
+  apiListNotifications,
+  apiNotificationAction,
+  type AppNotification,
+} from '../../../services/api';
+import { KnowledgeUpdatePopup } from '../knowledge/KnowledgeUpdatePopup';
 import { buildAttentionItems, countOrganisations } from '../../../pages/admin/adminStats';
 import { onAdminDataChanged } from './adminEvents';
 import { usePopover } from './usePopover';
@@ -11,26 +18,38 @@ interface NotificationSummary {
   requested: number | null;
   locked: number | null;
   failed: boolean;
+  /** Persisted notifications (knowledge updates); the same list on every device of this administrator. */
+  saved: AppNotification[];
 }
+
+/** Persisted notifications are polled while the admin console is open (and on focus or navigation). */
+const POLL_MS = 60_000;
 
 /**
  * Header bell. Lists only things an administrator can act on, computed from existing endpoints:
- * organisation requests awaiting approval and locked accounts. No invented messages.
+ * organisation requests awaiting approval, locked accounts, and persisted knowledge-update notifications.
+ * A new approval request opens the knowledge update popup once. No invented messages.
  */
 export function AdminNotifications() {
   const { pathname } = useLocation();
   const { open, toggle, close, rootRef, buttonRef } = usePopover();
-  const [summary, setSummary] = useState<NotificationSummary>({ loaded: false, requested: null, locked: null, failed: false });
+  const [summary, setSummary] = useState<NotificationSummary>({ loaded: false, requested: null, locked: null, failed: false, saved: [] });
+  const [popupClosed, setPopupClosed] = useState<string | null>(null);
   const mounted = useRef(true);
 
   const load = useCallback(async () => {
-    const [orgs, locks] = await Promise.allSettled([apiAdminListOrganisations(), apiAdminListLoginLockouts()]);
+    const [orgs, locks, saved] = await Promise.allSettled([
+      apiAdminListOrganisations(),
+      apiAdminListLoginLockouts(),
+      apiListNotifications(),
+    ]);
     if (!mounted.current) return;
     setSummary({
       loaded: true,
       requested: orgs.status === 'fulfilled' ? countOrganisations(orgs.value).requested : null,
       locked: locks.status === 'fulfilled' ? locks.value.users.length : null,
-      failed: orgs.status === 'rejected' || locks.status === 'rejected',
+      failed: orgs.status === 'rejected' || locks.status === 'rejected' || saved.status === 'rejected',
+      saved: saved.status === 'fulfilled' ? saved.value.items : [],
     });
   }, []);
 
@@ -50,14 +69,25 @@ export function AdminNotifications() {
     const unsubscribe = onAdminDataChanged(() => void load());
     const onFocus = () => void load();
     window.addEventListener('focus', onFocus);
+    const timer = window.setInterval(() => void load(), POLL_MS);
     return () => {
       unsubscribe();
       window.removeEventListener('focus', onFocus);
+      window.clearInterval(timer);
     };
   }, [load]);
 
+  const act = (id: string, action: 'read' | 'dismiss') => {
+    void apiNotificationAction(id, action).catch(() => undefined).finally(() => void load());
+  };
+
   const items = buildAttentionItems({ requestedOrganisations: summary.requested, lockedAccounts: summary.locked });
-  const total = items.reduce((sum, item) => sum + item.count, 0);
+  const unreadSaved = summary.saved.filter((note) => !note.read).length;
+  const total = items.reduce((sum, item) => sum + item.count, 0) + unreadSaved;
+  // One popup at a time: the newest approval request that is unread, not snoozed and still undecided.
+  const popup = summary.saved.find(
+    (note) => note.kind === 'update_pending' && note.actionable && !note.read && !note.snoozed && note.id !== popupClosed,
+  );
 
   return (
     <div className="adm-popover-root" ref={rootRef}>
@@ -107,11 +137,38 @@ export function AdminNotifications() {
                   ))}
                 </ul>
               )}
-              {items.length === 0 && !summary.failed && (
+              {summary.saved.length > 0 && (
+                <ul className="adm-notice-list" aria-label="Knowledge updates">
+                  {summary.saved.slice(0, 8).map((note) => (
+                    <li key={note.id} className="adm-notice-row">
+                      <Link
+                        to={note.update_id ? `/admin/knowledge?update=${encodeURIComponent(note.update_id)}` : '/admin/knowledge'}
+                        className="adm-notice-item"
+                        onClick={() => {
+                          if (!note.read) act(note.id, 'read');
+                          close();
+                        }}
+                      >
+                        <span className={`adm-dot adm-dot-${note.actionable ? 'warn' : note.read ? 'neutral' : 'brand'}`} aria-hidden="true" />
+                        <span className="adm-notice-text">
+                          <strong>{note.title}</strong>
+                          <span className="adm-notice-sub">{note.body}</span>
+                        </span>
+                        <ChevronRight size={16} aria-hidden="true" />
+                      </Link>
+                      <button type="button" className="adm-icon-btn adm-icon-btn-sm" aria-label={`Dismiss: ${note.title}`}
+                        onClick={() => act(note.id, 'dismiss')}>
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {items.length === 0 && summary.saved.length === 0 && !summary.failed && (
                 <div className="adm-popover-empty">
                   <CheckCircle2 size={22} aria-hidden="true" />
                   <strong>You&rsquo;re all caught up</strong>
-                  <span>No organisation requests or locked accounts need attention.</span>
+                  <span>No organisation requests, locked accounts or knowledge updates need attention.</span>
                 </div>
               )}
               {summary.failed && (
@@ -125,6 +182,16 @@ export function AdminNotifications() {
             </>
           )}
         </div>
+      )}
+      {popup && (
+        <KnowledgeUpdatePopup
+          key={popup.id}
+          notification={popup}
+          onDone={() => {
+            setPopupClosed(popup.id);
+            void load();
+          }}
+        />
       )}
     </div>
   );

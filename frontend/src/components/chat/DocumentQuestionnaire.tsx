@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, FileText, Minimize2, X } from 'lucide-react';
 import {
   apiApproveDocumentDiscovery,
@@ -39,6 +39,9 @@ const quantityUnits: Record<string, string> = {
 const quantityScales = ['units', 'thousand', 'million', 'billion'];
 const statusText = (status: unknown) => typeof status === 'string' ? status.replaceAll('_', ' ') : 'not executed';
 
+const summaryDrafts = (requirements: Record<string, { value: unknown }>): Record<string, string> =>
+  Object.fromEntries(Object.entries(requirements).map(([key, item]) => [key, answerText(item.value)]));
+
 export const DocumentQuestionnaire: React.FC<Props> = ({ session, onChange, onGenerate, onRegenerateSection, preview = false, canAccessVerification = false }) => {
   const [answers, setAnswers] = useState<Record<string, unknown>>({});
   const [otherDrafts, setOtherDrafts] = useState<Record<string, string>>({});
@@ -47,22 +50,29 @@ export const DocumentQuestionnaire: React.FC<Props> = ({ session, onChange, onGe
   const [minimized, setMinimized] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [summaryDraft, setSummaryDraft] = useState<Record<string, string>>({});
+  const [summaryDraft, setSummaryDraft] = useState<Record<string, string>>(() => summaryDrafts(session.requirements));
   const [quantityDrafts, setQuantityDrafts] = useState<Record<string, { amount: string; unit: string; scale: string }>>({});
 
   // Only a new question batch resets progress. A retry or same-batch session refresh
-  // must not send the user back to the first question.
-  useEffect(() => {
+  // must not send the user back to the first question. (Adjusted during render, not in an effect.)
+  const batchIdentity = discoveryBatchIdentity(session.id, session.active_question_batch_id, session.version);
+  const [shownBatch, setShownBatch] = useState(batchIdentity);
+  if (shownBatch !== batchIdentity) {
+    setShownBatch(batchIdentity);
     setAnswers({});
     setOtherDrafts({});
     setQuantityDrafts({});
     setActive(0);
     setReview(false);
-  }, [discoveryBatchIdentity(session.id, session.active_question_batch_id, session.version)]);
+  }
 
-  useEffect(() => {
-    setSummaryDraft(Object.fromEntries(Object.entries(session.requirements).map(([key, item]) => [key, answerText(item.value)])));
-  }, [session.id, session.version]);
+  // A new session version brings new requirement values for the review step.
+  const summaryVersion = `${session.id}:${session.version}`;
+  const [shownSummary, setShownSummary] = useState(summaryVersion);
+  if (shownSummary !== summaryVersion) {
+    setShownSummary(summaryVersion);
+    setSummaryDraft(summaryDrafts(session.requirements));
+  }
 
   const question = session.questions[active];
   const progress = session.questions.length ? `Question ${active + 1} of ${session.questions.length}` : 'Requirements review';

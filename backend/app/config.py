@@ -411,8 +411,6 @@ class Settings(BaseSettings):
     CRITICAL_FAILURE_CONFIDENCE_CAP: float = float(os.getenv("CRITICAL_FAILURE_CONFIDENCE_CAP", "0.49"))
 
     # Generation Contract & Context Packing Flags (Grounded RAG)
-    GROUNDED_GENERATOR_MODEL: str = os.getenv("GROUNDED_GENERATOR_MODEL", "qwen/qwen3.8-27b")
-    GROUNDED_TEMPERATURE: float = float(os.getenv("GROUNDED_TEMPERATURE", "0.15"))
     ANSWER_TEMPERATURE: float = float(os.getenv("ANSWER_TEMPERATURE", "0.10"))
     CONTEXT_PACKING_TOKEN_LIMIT: int = int(os.getenv("CONTEXT_PACKING_TOKEN_LIMIT", "3000"))
     CONTEXT_BASE_TOKEN_BUDGET: int = int(os.getenv("CONTEXT_BASE_TOKEN_BUDGET", "1500"))
@@ -421,7 +419,6 @@ class Settings(BaseSettings):
     # Set this to the immutable corpus/index release identifier when producing a quality benchmark.
     EVALUATION_CORPUS_VERSION: str = os.getenv("EVALUATION_CORPUS_VERSION", "")
     DEDUPE_SIMILARITY_THRESHOLD: float = float(os.getenv("DEDUPE_SIMILARITY_THRESHOLD", "0.85"))
-    PROMPT_PATH_GROUNDED_ANSWER: Path = (BASE_DIR / "app" / "prompts" / "grounded_answer.txt")
 
     # Tier Ranking Weights (relevance * tier_weight)
     TIER_WEIGHT_OFFICIAL_SAP: float = float(os.getenv("TIER_WEIGHT_OFFICIAL_SAP", "1.0"))
@@ -463,6 +460,60 @@ class Settings(BaseSettings):
     # Keep exactly one source location so ingestion results can be reconciled with
     # the on-disk inventory and an operator never has to guess which folder is live.
     DOCUMENTS_DIR: Path = (ROOT_DIR / "knowledge_base" / "documents") if (ROOT_DIR / "knowledge_base" / "documents").exists() else (BASE_DIR / "knowledge_base" / "documents")
+
+    # Knowledge Intelligence (backend/app/services/knowledge_intel): approval-based updates of the knowledge base
+    # from registered, authorized SAP sources. Off by default; nothing is fetched until a source is authorized.
+    KI_ENABLED: bool = os.getenv("KI_ENABLED", "False").lower() == "true"
+    # Seconds between scheduler ticks. One process holds the database lease and does the work; others wait.
+    KI_TICK_SECONDS: float = float(os.getenv("KI_TICK_SECONDS", "30"))
+    KI_LEASE_SECONDS: float = float(os.getenv("KI_LEASE_SECONDS", "120"))
+    KI_DEFAULT_SYNC_HOURS: int = int(os.getenv("KI_DEFAULT_SYNC_HOURS", "24"))
+    KI_MAX_SOURCES_PER_TICK: int = int(os.getenv("KI_MAX_SOURCES_PER_TICK", "3"))
+    KI_RETRY_BASE_MINUTES: float = float(os.getenv("KI_RETRY_BASE_MINUTES", "30"))
+    KI_MAX_BACKOFF_HOURS: float = float(os.getenv("KI_MAX_BACKOFF_HOURS", "24"))
+    KI_MAX_CONTENT_BYTES: int = int(os.getenv("KI_MAX_CONTENT_BYTES", str(10 * 1024 * 1024)))
+    # Approval window, and reminders while an update waits (0 = no reminders).
+    KI_APPROVAL_EXPIRY_HOURS: int = int(os.getenv("KI_APPROVAL_EXPIRY_HOURS", "168"))
+    KI_REMINDER_HOURS: int = int(os.getenv("KI_REMINDER_HOURS", "48"))
+    # Relevance below this (0-1, deterministic BRIM classifier) marks an update IRRELEVANT; no approval is asked.
+    KI_RELEVANCE_MIN: float = float(os.getenv("KI_RELEVANCE_MIN", "0.15"))
+    # Quality gate: a probe question built from the update must rank the new content within the top
+    # KI_PROBE_TOP_K of the active corpus. The similarity floor only rejects degenerate content; absolute cosine
+    # values do not measure relevance on BGE-M3 (unrelated BRIM text scores 0.46-0.64 against BRIM questions).
+    KI_PROBE_MIN_SIMILARITY: float = float(os.getenv("KI_PROBE_MIN_SIMILARITY", "0.30"))
+    KI_PROBE_TOP_K: int = int(os.getenv("KI_PROBE_TOP_K", "10"))
+    # Regression gate: baseline questions (JSONL with "query" and optional "gold_chunk_ids"). When the file is
+    # absent (it is not in the production image) the check is reported as not run, never as passed.
+    KI_REGRESSION_DATASET: str = os.getenv("KI_REGRESSION_DATASET", "backend/evaluation/datasets/dev_questions.jsonl")
+    KI_REGRESSION_QUESTIONS: int = int(os.getenv("KI_REGRESSION_QUESTIONS", "8"))
+    KI_MAX_REGRESSION_DROP: float = float(os.getenv("KI_MAX_REGRESSION_DROP", "0.10"))
+    KI_MAX_DISPLACEMENT: float = float(os.getenv("KI_MAX_DISPLACEMENT", "0.5"))
+    # Private copies of detected content awaiting a decision (never served, outside the documents folder).
+    KI_STAGING_DIR: str = os.getenv("KI_STAGING_DIR", "")
+    # Validation (embedding probes) waits while this many chat answers are running.
+    KI_DEFER_WHEN_ANSWERS_AT_LEAST: int = int(os.getenv("KI_DEFER_WHEN_ANSWERS_AT_LEAST", "4"))
+    # Email: "disabled" or "smtp_imap" (SMTP to send, IMAP to read replies). Credentials only from the environment.
+    KI_EMAIL_PROVIDER: str = os.getenv("KI_EMAIL_PROVIDER", "disabled").strip().lower()
+    KI_EMAIL_FROM: str = os.getenv("KI_EMAIL_FROM", "")
+    # Comma-separated. A reply is accepted only from an address listed here that belongs to an active admin account.
+    KI_EMAIL_ADMIN_RECIPIENTS: str = os.getenv("KI_EMAIL_ADMIN_RECIPIENTS", "")
+    KI_EMAIL_MODE: str = os.getenv("KI_EMAIL_MODE", "immediate").strip().lower()  # immediate | daily
+    KI_EMAIL_SMTP_HOST: str = os.getenv("KI_EMAIL_SMTP_HOST", "")
+    KI_EMAIL_SMTP_PORT: int = int(os.getenv("KI_EMAIL_SMTP_PORT", "587"))
+    KI_EMAIL_SMTP_SECURITY: str = os.getenv("KI_EMAIL_SMTP_SECURITY", "starttls").strip().lower()  # starttls | ssl
+    KI_EMAIL_IMAP_HOST: str = os.getenv("KI_EMAIL_IMAP_HOST", "")
+    KI_EMAIL_IMAP_PORT: int = int(os.getenv("KI_EMAIL_IMAP_PORT", "993"))
+    KI_EMAIL_IMAP_FOLDER: str = os.getenv("KI_EMAIL_IMAP_FOLDER", "INBOX")
+    KI_EMAIL_USERNAME: str = os.getenv("KI_EMAIL_USERNAME", "")
+    KI_EMAIL_PASSWORD: str = os.getenv("KI_EMAIL_PASSWORD", "")
+    KI_EMAIL_TIMEOUT_SECONDS: float = float(os.getenv("KI_EMAIL_TIMEOUT_SECONDS", "20"))
+    KI_EMAIL_POLL_SECONDS: int = int(os.getenv("KI_EMAIL_POLL_SECONDS", "120"))
+    KI_EMAIL_MAX_ATTEMPTS: int = int(os.getenv("KI_EMAIL_MAX_ATTEMPTS", "6"))
+    # The authserv-id your receiving mail server writes in Authentication-Results (e.g. mx.google.com). Replies
+    # are trusted only when that server reports dmarc=pass (or dkim=pass aligned with the sender's domain).
+    KI_EMAIL_TRUSTED_AUTHSERV_ID: str = os.getenv("KI_EMAIL_TRUSTED_AUTHSERV_ID", "")
+    # Public address of the web app, for links in emails (opening a link never approves anything).
+    KI_PUBLIC_APP_URL: str = os.getenv("KI_PUBLIC_APP_URL", "")
 
     # One settings file for the whole project: the repository-root .env, which Docker Compose
     # also reads for docker-compose.yml. Template: .env.example.

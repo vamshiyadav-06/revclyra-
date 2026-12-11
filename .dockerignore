@@ -12,10 +12,20 @@ backend/**/*.log
 backend/data/github_snapshots/
 backend/evaluation/
 backend/tests/
+# Development and test dependency pins and the build recipe itself; the image installs requirements.lock only.
+backend/requirements-dev.txt
+backend/requirements-test.lock
+backend/Dockerfile
 # Development-only generators and analysis outputs: nothing in the running app reads them (audit INF-02, INF-21).
 # backend/app/corpus/corpus_identifier_index.json IS read at runtime (brim_relevance_gate.py) and stays in.
 backend/generate_sap_docs.py
 backend/generate_brim_master_docs.py
+# Developer benchmarks and evaluation runners (kept in the repo, not in the image). export_onnx_embedding.py
+# needs the onnx package, which the image does not install. Operator scripts (backfill, manage_dense_index,
+# create_user, set_admin_password, unlock_admin, ...) stay in.
+backend/scripts/benchmark_*.py
+backend/scripts/calibrate_retrieval_threshold.py
+backend/scripts/export_onnx_embedding.py
 backend/app/corpus/stratified_validation_results.json
 backend/app/corpus/target_identifiers_verification.md
 backend/app/corpus/document_tiers.json

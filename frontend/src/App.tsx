@@ -1,33 +1,40 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AuthProvider } from './context/AuthContext';
-import { ProtectedRoute } from './layouts/ProtectedRoute';
+import { AuthProvider } from './context/AuthProvider';
+import { ProtectedRoute, RouteLoading } from './layouts/ProtectedRoute';
 import { AdminProtectedRoute } from './layouts/AdminProtectedRoute';
 import { OrgAdminRoute, OrgRoute } from './layouts/OrgRoutes';
-import { AppLayout } from './layouts/AppLayout';
-import { LandingPage } from './pages/LandingPage';
-import { FeaturesPage } from './pages/FeaturesPage';
-import { HowItWorksPage } from './pages/HowItWorksPage';
-import { LoginPage } from './pages/LoginPage';
-import { AdminLoginPage } from './pages/admin/AdminLoginPage';
-import { AdminLayout } from './pages/admin/AdminLayout';
-import { adminChildRoutes } from './pages/admin/adminRoutes';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { ChatPage } from './pages/ChatPage';
-import { ProjectPage } from './pages/ProjectPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { SharedPromptPage } from './pages/SharedPromptPage';
-import { OrganisationPortalPage } from './pages/organisation/OrganisationPortalPage';
-import { OrgLoginPage } from './pages/organisation/OrgLoginPage';
-import { OrgActivatePage } from './pages/organisation/OrgActivatePage';
-import { OrgChangePasswordPage } from './pages/organisation/OrgChangePasswordPage';
-import { OrgKnowledgeHubPage } from './pages/organisation/OrgKnowledgeHubPage';
-import { OrgAdminPage } from './pages/organisation/OrgAdminPage';
+
+// Each page is its own chunk, so a visitor downloads only the area they open (the admin area, the
+// organisation portal and the chat workspace are never all needed at once).
+const AppLayout = lazy(() => import('./layouts/AppLayout').then((m) => ({ default: m.AppLayout })));
+const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
+const FeaturesPage = lazy(() => import('./pages/FeaturesPage').then((m) => ({ default: m.FeaturesPage })));
+const HowItWorksPage = lazy(() => import('./pages/HowItWorksPage').then((m) => ({ default: m.HowItWorksPage })));
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage })));
+const AdminArea = lazy(() => import('./pages/admin/AdminLayout').then((m) => ({ default: m.AdminArea })));
+const OnboardingPage = lazy(() => import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })));
+const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
+const ProjectPage = lazy(() => import('./pages/ProjectPage').then((m) => ({ default: m.ProjectPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const SharedPromptPage = lazy(() => import('./pages/SharedPromptPage').then((m) => ({ default: m.SharedPromptPage })));
+const OrganisationPortalPage = lazy(() =>
+  import('./pages/organisation/OrganisationPortalPage').then((m) => ({ default: m.OrganisationPortalPage })));
+const OrgLoginPage = lazy(() => import('./pages/organisation/OrgLoginPage').then((m) => ({ default: m.OrgLoginPage })));
+const OrgActivatePage = lazy(() => import('./pages/organisation/OrgActivatePage').then((m) => ({ default: m.OrgActivatePage })));
+const OrgChangePasswordPage = lazy(() =>
+  import('./pages/organisation/OrgChangePasswordPage').then((m) => ({ default: m.OrgChangePasswordPage })));
+const OrgKnowledgeHubPage = lazy(() =>
+  import('./pages/organisation/OrgKnowledgeHubPage').then((m) => ({ default: m.OrgKnowledgeHubPage })));
+const OrgAdminPage = lazy(() => import('./pages/organisation/OrgAdminPage').then((m) => ({ default: m.OrgAdminPage })));
 
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <Suspense fallback={<RouteLoading />}>
         <Routes>
           {/* Public Landing & Marketing */}
           <Route path="/" element={<LandingPage />} />
@@ -55,15 +62,13 @@ export default function App() {
 
           {/* Dedicated Super Admin area (Strictly Admin Protected): one layout, one route per section */}
           <Route
-            path="/admin"
+            path="/admin/*"
             element={
               <AdminProtectedRoute>
-                <AdminLayout />
+                <AdminArea />
               </AdminProtectedRoute>
             }
-          >
-            {adminChildRoutes()}
-          </Route>
+          />
 
           {/* Onboarding */}
           <Route
@@ -121,6 +126,7 @@ export default function App() {
           {/* Catch-all redirect to Landing */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

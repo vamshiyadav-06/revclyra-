@@ -10,7 +10,7 @@ vi.mock('../../context/AuthContext', () => ({ useAuth: () => auth }));
 
 const { ChatMessage } = await import('./ChatMessage');
 const { GroundingScoreBadge } = await import('./GroundingScoreBadge');
-const { thinkingTopic } = await import('./ThinkingIndicator');
+const { thinkingTopic } = await import('./thinkingTopic');
 
 const answer = (overrides: Partial<Message> = {}): Message => ({
   id: '7f1c2a9e-0000-4000-8000-000000000002',

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { TokenBalance, refillText } from './TokenBalance';
+import { TokenBalance } from './TokenBalance';
+import { refillText } from './tokenWallet';
 
 const NOW = Date.parse('2026-11-05T12:00:00Z');
 

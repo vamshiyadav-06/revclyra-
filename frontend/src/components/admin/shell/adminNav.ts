@@ -7,6 +7,7 @@ import {
   KeyRound,
   Layers,
   LayoutDashboard,
+  Radar,
   Settings2,
   Sliders,
   UserRound,
@@ -26,6 +27,7 @@ export type AdminPageId =
   | 'lockouts'
   | 'brim'
   | 'documents'
+  | 'knowledge'
   | 'sources'
   | 'sandbox'
   | 'system';
@@ -67,6 +69,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     items: [
       { id: 'brim', label: 'BRIM', to: '/admin/brim', icon: FolderTree },
       { id: 'documents', label: 'Documents & ingestion', to: '/admin/documents', icon: Database },
+      { id: 'knowledge', label: 'Knowledge Intelligence', to: '/admin/knowledge', icon: Radar },
       { id: 'sources', label: 'Sources & repository', to: '/admin/sources', icon: Layers },
       { id: 'sandbox', label: 'Retrieval sandbox', to: '/admin/sandbox', icon: Sliders },
     ],

@@ -13,6 +13,12 @@ downgrades as a routine application rollback.
    code does not enforce enrolled users' MFA. Rolling back to code before MFA therefore
    requires keeping the service private/closed until authentication policy is satisfied.
    Existing session revocations remain effective. Do not drop the MFA table or reset factors.
+   Migration `0026_knowledge_intelligence` is additive too. Code older than it ignores
+   `documents.kb_state`, so documents that are staged, superseded or rolled back by Knowledge
+   Intelligence would become searchable again (rejecting an update does not change its document).
+   List them first: `SELECT id, filename, kb_state FROM documents WHERE kb_state <> 'active';`. If any
+   exist, either keep the service closed until code with 0026 is back, or have the owner remove those
+   documents in Documents & ingestion (a deliberate deletion). Do not drop the new tables.
 4. After compatibility/security approval, use the exact previous image tag:
 
    ```bash

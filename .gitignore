@@ -29,6 +29,8 @@ frontend/playwright-report/
 # stays on the server's knowledge_base volume.
 knowledge_base/documents/*
 !knowledge_base/documents/.gitkeep
+# Knowledge Intelligence staging copies (KI_STAGING_DIR default): SAP content, never committed.
+knowledge_base/ki-staging/
 
 # Cloned GitHub repository snapshots (>500MB)
 backend/data/github_snapshots/

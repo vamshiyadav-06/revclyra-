@@ -23,11 +23,18 @@ export const ProjectPage: React.FC = () => {
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
+  // Another project or account: show the loading state again (adjusted during render, not in the effect).
+  const viewKey = `${user?.id ?? ''}|${projectId}`;
+  const [loadedKey, setLoadedKey] = useState(viewKey);
+  if (loadedKey !== viewKey) {
+    setLoadedKey(viewKey);
     setProject(undefined);
     setChats(null);
     setChatsError(null);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
     if (!user?.id) return;
     projectService
       .list(user.id)

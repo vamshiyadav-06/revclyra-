@@ -31,6 +31,17 @@ def test_metadata_records_non_secret_reproducibility_fields():
     assert "database_url" not in str(metadata).lower()
 
 
+def test_prompt_version_hashes_the_live_answer_prompts():
+    # The hash must change when the prompts that actually generate answers change (not an unused file).
+    import hashlib
+    from backend.app.services import llm_service
+
+    live = "\n".join((llm_service.SYSTEM_PROMPT, llm_service.REFERENCE_SYSTEM_PROMPT,
+                      llm_service.EVIDENCE_AWARE_ANSWER_INSTRUCTIONS))
+    expected = hashlib.sha256(live.encode("utf-8")).hexdigest()
+    assert _evaluation_metadata("dev")["prompt_version"]["grounded_answer_sha256"] == expected
+
+
 def test_metadata_records_configured_corpus_version(monkeypatch):
     monkeypatch.setattr(settings, "EVALUATION_CORPUS_VERSION", "sap-brim-corpus-2026-11-13")
     assert _evaluation_metadata("dev")["corpus_version"] == "sap-brim-corpus-2026-11-13"

@@ -156,8 +156,10 @@ def test_search_result_reuse_and_batch_sequential_optimization(monkeypatch):
     db.query.side_effect = [
         MagicMock(count=lambda: 2),
         MagicMock(scalar=lambda: 2),
+        MagicMock(scalar=lambda: None),  # newest knowledge version
         MagicMock(order_by=lambda *a: MagicMock(all=lambda: [c1, c2])),
         MagicMock(all=lambda: [("d1", None), ("d2", None)]),
+        MagicMock(filter=lambda *a: MagicMock(all=lambda: [])),  # unpublished documents
         MagicMock(all=lambda: [("d1", "official_sap"), ("d2", "official_sap")]),
         MagicMock(all=lambda: [("d1", "2023"), ("d2", "2023")]),
     ]

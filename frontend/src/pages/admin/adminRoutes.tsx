@@ -11,6 +11,7 @@ import { AdminSandboxPage } from './AdminSandboxPage';
 import { AdminSystemPage } from './AdminSystemPage';
 import { AdminBrimPage } from './AdminBrimPage';
 import { AdminBrimFolderPage } from './AdminBrimFolderPage';
+import { AdminKnowledgePage } from './AdminKnowledgePage';
 import { SettingsPage } from '../SettingsPage';
 import { ProfilePage } from '../ProfilePage';
 
@@ -25,6 +26,7 @@ export const ADMIN_PAGE_ELEMENTS: Record<AdminPageId, ReactElement> = {
   lockouts: <AuthenticationControls />,
   brim: <AdminBrimPage />,
   documents: <DocumentManagementPage />,
+  knowledge: <AdminKnowledgePage />,
   sources: <AdminSourcesPage />,
   sandbox: <AdminSandboxPage />,
   system: <AdminSystemPage />,

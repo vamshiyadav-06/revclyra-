@@ -13,7 +13,6 @@ vi.mock('../context/AuthContext', () => ({ useAuth: () => auth }));
 
 const { AdminLoginPage } = await import('./admin/AdminLoginPage');
 const { AdminProtectedRoute } = await import('../layouts/AdminProtectedRoute');
-const { AssistantGuideModal } = await import('../components/ui/AssistantGuideModal');
 
 const render = (element: React.ReactNode) => renderToStaticMarkup(<MemoryRouter>{element}</MemoryRouter>);
 
@@ -43,11 +42,5 @@ describe('light surfaces outside the main workspace', () => {
     expect(html).toContain('min-h-screen bg-canvas');
     expect(html).toContain('Administrator Privileges Required');
     expect(html).not.toContain('Admin content');
-  });
-
-  it('renders the Guide modal with light cards and readable text', () => {
-    const html = render(<AssistantGuideModal isOpen onClose={vi.fn()} />);
-    expect(html).toContain('bg-panel border border-divider');
-    expect(html).toContain('text-ink');
   });
 });

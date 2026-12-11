@@ -61,10 +61,6 @@ SPRINT_WEB_INSUFFICIENT_RESPONSE = (
 SPRINT_WEB_RESULT_TYPES = {"partial": "sprint_partial", "insufficient": "sprint_insufficient"}
 
 
-def visible_content(content: str, is_admin: bool) -> str:
-    """Inline evidence markers point at sources; users who cannot see sources get clean text."""
-    return content if is_admin else public_answer(content)
-
 def _fit(model, field: str, value):
     """Clip display metadata to its VARCHAR length; PostgreSQL rejects over-long values."""
     if value is None:

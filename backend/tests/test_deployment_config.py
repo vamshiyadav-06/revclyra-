@@ -248,6 +248,7 @@ def test_backend_build_context_excludes_secrets_and_local_data():
     assert rules[0] == "*" and "!backend/" in rules
     assert "backend/**/.env" in rules and "backend/**/.env.*" in rules
     assert not any(rule.startswith("!") and ".env" in rule for rule in rules)
+    assert {"backend/tests/", "backend/requirements-dev.txt", "backend/requirements-test.lock"} <= set(rules)
 
 
 def test_web_image_builds_the_app_and_proxies_the_api_with_streaming():
@@ -344,6 +345,22 @@ def test_redis_is_private_password_protected_and_required_healthy_for_backend():
     assert backend["environment"]["REDIS_URL"].startswith("redis://:")
     assert backend["depends_on"]["redis"]["condition"] == "service_healthy"
     assert compose["networks"]["cache"]["internal"] is True
+
+
+def test_only_the_public_proxy_and_egress_proxy_have_an_outbound_route():
+    # A non-internal Docker network has a default gateway. The backend must reach the internet only
+    # through the allowlisting egress proxy, so every network it joins must be internal.
+    compose = _compose()
+    networks = {name: (cfg or {}) for name, cfg in compose["networks"].items()}
+    routed = {name for name, cfg in networks.items() if cfg.get("internal") is not True}
+    exposed = set()
+    for name, svc in compose["services"].items():
+        joined = svc.get("networks", [])
+        joined = list(joined) if isinstance(joined, (list, dict)) else []
+        if routed & set(joined):
+            exposed.add(name)
+    assert exposed == {"web", "egress-proxy"}
+    assert set(compose["services"]["web"]["networks"]) == {"internal", "edge"}
 
 
 def test_every_service_has_limits_healthchecks_and_pinned_images():
@@ -461,6 +478,20 @@ def _load_yaml_rejecting_duplicate_keys(path):
 def test_compose_files_have_no_duplicate_keys():
     for name in ("docker-compose.prod.yml", "docker-compose.yml", "docker-compose.e2e.yml"):
         _load_yaml_rejecting_duplicate_keys(ROOT_DIR / name)
+
+
+def test_e2e_overlay_leaves_the_stub_model_allowed_under_production_settings(monkeypatch):
+    # Production .env sets LLM_ALLOW_FREE_TIER=False, which removes every ":free" model. The overlay must name
+    # a stub model that survives that filter, or the fake-provider stack answers nothing (no_models_allowed).
+    from backend.app.config import settings
+    from backend.app.services.llm_service import LLMService
+
+    env = yaml.safe_load((ROOT_DIR / "docker-compose.e2e.yml").read_text(encoding="utf-8"))["services"]["backend"]["environment"]
+    assert env["LLM_ALLOWED_PROVIDERS"] == "openrouter"
+    monkeypatch.setattr(settings, "LLM_ALLOW_FREE_TIER", False, raising=False)
+    monkeypatch.setattr(settings, "LLM_OPENROUTER_MODELS", env.get("LLM_OPENROUTER_MODELS"), raising=False)
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "groq", raising=False)
+    assert LLMService._configured_models("openrouter", LLMService.OPENROUTER_MODELS) == ["stub/model"]
 
 
 def test_strict_yaml_loader_rejects_python_object_tags(tmp_path):

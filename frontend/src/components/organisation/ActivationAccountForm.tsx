@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { AlertCircle, ArrowRight, Lock, User } from 'lucide-react';
-import { RevealButton, usePasswordReveal } from '../ui/PasswordReveal';
+import { RevealButton } from '../ui/PasswordReveal';
+import { usePasswordReveal } from '../../hooks/usePasswordReveal';
 import type { ActivationCodeDetails } from '../../types';
 import { PASSWORD_MAX, PASSWORD_MIN, formatDateTime, validateNewPassword } from './orgFormat';
 

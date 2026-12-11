@@ -127,8 +127,6 @@ SAP_BRIM_Ai/
 ├── .pre-commit-config.yaml   # Ruff checks for backend/
 ├── AGENTS.md                 # Working rules for contributors and coding agents
 ├── HUMAN_ACTIONS.md          # Owner decisions and pre-deployment actions
-├── AUDIT_FIX_LOG.md          # Security/quality audit remediation status
-├── CHANGELOG_AUDIT.md        # API and configuration changes from the audit
 │
 ├── backend/
 │   ├── requirements.txt      # Python dependencies

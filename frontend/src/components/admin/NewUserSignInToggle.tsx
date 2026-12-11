@@ -7,15 +7,14 @@ export const NewUserSignInToggle: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const controls = await apiAdminGetSecurityControls();
+  // State is only set when the request settles, never synchronously inside the effect that loads it.
+  const load = useCallback(() => apiAdminGetSecurityControls().then(
+    (controls) => {
       setEnabled(controls.registration_enabled);
       setError(null);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load sign-up status.');
-    }
-  }, []);
+    },
+    (err: unknown) => setError(err instanceof Error ? err.message : 'Could not load sign-up status.'),
+  ), []);
 
   useEffect(() => { void load(); }, [load]);
 

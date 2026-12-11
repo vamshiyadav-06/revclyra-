@@ -367,11 +367,6 @@ def supported_timeline(item: Any) -> bool:
     return bool(match and value in {_normalize_evidence(match.group(1)), _normalize_evidence(match.group(0))})
 
 
-def _session_values(raw: Dict[str, Any]) -> Dict[str, Any]:
-    """Read both legacy flat answers and the durable workflow envelope."""
-    return raw.get("values", raw) if isinstance(raw, dict) else {}
-
-
 def _question_id(question: Dict[str, Any]) -> str:
     return str(question.get("id", "")).strip().lower()
 

@@ -19,7 +19,7 @@ describe('Super Admin navigation config', () => {
     expect(ADMIN_HOME.label).toBe('Dashboard');
     expect(ADMIN_NAV_GROUPS.map((group) => [group.label, group.items.map((item) => item.label)])).toEqual([
       ['User & Access Management', ['Organisations', 'Individual users', 'Login lockouts']],
-      ['Knowledge & AI', ['BRIM', 'Documents & ingestion', 'Sources & repository', 'Retrieval sandbox']],
+      ['Knowledge & AI', ['BRIM', 'Documents & ingestion', 'Knowledge Intelligence', 'Sources & repository', 'Retrieval sandbox']],
       ['Platform Management', ['System configuration']],
     ]);
   });
@@ -37,6 +37,7 @@ describe('Super Admin navigation config', () => {
     expect(groupForPath('/admin/lockouts')).toBe('access');
     expect(groupForPath('/admin/documents')).toBe('knowledge');
     expect(groupForPath('/admin/sandbox')).toBe('knowledge');
+    expect(groupForPath('/admin/knowledge')).toBe('knowledge');
     expect(groupForPath('/admin/system')).toBe('platform');
     expect(groupForPath('/admin')).toBeNull();
     expect(groupForPath('/admin/unknown')).toBeNull();

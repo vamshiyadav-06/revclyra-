@@ -102,6 +102,7 @@ export function OrganisationsAdminPanel() {
   const [issued, setIssued] = useState<IssuedCode | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
   const spinner = useRefreshSpinner();
+  const stopSpinner = spinner.stop; // stable callback
 
   useEffect(() => {
     let cancelled = false;
@@ -110,17 +111,17 @@ export function OrganisationsAdminPanel() {
         if (cancelled) return;
         setAllOrgs(data);
         setError(null);
-        spinner.stop();
+        stopSpinner();
       })
       .catch((err) => {
         if (cancelled) return;
         setError(errorText(err, 'Could not load organisations.'));
-        spinner.stop();
+        stopSpinner();
       });
     return () => {
       cancelled = true;
     };
-  }, [reloadCount]);
+  }, [reloadCount, stopSpinner]);
 
   const selectFilter = (value: StatusFilter) => setSearchParams(value ? { status: value } : {}, { replace: true });
 

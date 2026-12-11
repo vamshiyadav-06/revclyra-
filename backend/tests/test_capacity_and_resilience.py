@@ -447,6 +447,41 @@ def test_a_running_stream_does_not_pin_a_database_connection():
     assert _checked_out_during_stream(decorated=True) == 0  # released before the stream starts
 
 
+def test_a_request_waiting_for_an_answer_slot_does_not_hold_a_database_connection():
+    # Load test, 50 users: 16 running answers plus ~24 queued requests each pinning the connection their
+    # sign-in check opened exhausted the pool (QueuePool limit reached; sign-ins and new chats failed).
+    answer_bulkhead.configure(1, 5, 5)
+    held = answer_bulkhead.acquire()
+    app = FastAPI()
+
+    def user(db: Session = Depends(database.get_db)):
+        db.execute(text("select 1"))  # like get_current_user: leaves a read transaction open
+        return SimpleNamespace(id="u")
+
+    def endpoint(current_user=Depends(user), db: Session = Depends(database.get_db)):
+        db.execute(text("select 1"))
+        return {"ok": True}
+
+    app.get("/w")(answer_capacity(endpoint))
+    client = TestClient(app)
+    base, result = database.engine.pool.checkedout(), {}
+
+    def request():
+        result["status"] = client.get("/w").status_code
+
+    worker = threading.Thread(target=request, daemon=True)
+    worker.start()
+    deadline = time.time() + 3
+    while answer_bulkhead.stats()["waiting"] == 0 and time.time() < deadline:
+        time.sleep(0.02)
+    assert answer_bulkhead.stats()["waiting"] == 1
+    waiting_connections = database.engine.pool.checkedout() - base
+    held.release()
+    worker.join(5)
+    assert waiting_connections == 0
+    assert result["status"] == 200  # the endpoint still reads through the same session after the wait
+
+
 def test_releasing_the_connection_early_never_commits_unsaved_changes():
     class Session_:
         new, dirty, deleted = [object()], [], []

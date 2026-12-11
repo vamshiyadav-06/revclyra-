@@ -17,3 +17,9 @@ export const toSpeechText = (markdown: string) =>
     .replace(/[`*_#>|~]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+
+/** The relative link the server puts in a message for a document it created: /generated-files/<32 hex>. */
+const GENERATED_LINK = /^\/generated-files\/([0-9a-f]{32})$/;
+
+/** The file id when `href` is a link to a generated document, otherwise null. */
+export const generatedFileId = (href?: string): string | null => GENERATED_LINK.exec(href ?? '')?.[1] ?? null;

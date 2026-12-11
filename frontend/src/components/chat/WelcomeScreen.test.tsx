@@ -2,8 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { WelcomeScreen } from './WelcomeScreen';
 import { MODES, SUGGESTIONS } from './welcomeContent';
-import { DEFAULT_CHAT_MODE, type ChatMode } from '../../types';
-import { ModeToggle, nextChatMode } from './ModeToggle';
+import { DEFAULT_CHAT_MODE, nextChatMode, type ChatMode } from '../../types';
+import { ModeToggle } from './ModeToggle';
 
 const render = (mode: ChatMode) =>
   renderToStaticMarkup(<WelcomeScreen mode={mode} onModeChange={() => {}} onSelectPrompt={() => {}} />);

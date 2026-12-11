@@ -12,10 +12,49 @@ describe('chat screens load through the race-safe helpers', () => {
     expect(chatPage).toMatch(/loadChatForScreen\(chatId, apiGetMessages, \(id\) => conversationIdRef\.current === id\)/);
   });
 
+  it('Stop cancels the answer on the server through createStreamStopper, even before the stream id arrives', () => {
+    // Before 2026-12-10 Stop only cancelled server-side when the stream id was already known; a Stop pressed
+    // earlier aborted the browser request while the server kept generating, saving and charging the answer.
+    const chatPage = source('./ChatPage.tsx');
+    expect(chatPage).toContain("import { createStreamStopper, type StreamStopper } from './streamStop';");
+    expect(chatPage).toMatch(/const stopper = createStreamStopper\(\{/);
+    expect(chatPage).toContain('stopper.setStreamId(streamId);');
+    expect(chatPage).toContain('if (!stopper.beginSend()) return;');
+    expect(chatPage).toContain('stopper.requestStop(stoppedContent);');
+    expect(chatPage).not.toMatch(/stoppedContent\.trim\(\) && streamIdRef\.current/);
+  });
+
   it('the sidebar refreshes chats with createChatListLoader and never empties the list on a failed refresh', () => {
     const layout = source('../layouts/AppLayout.tsx');
     expect(layout).toContain("import { CHAT_LIST_CHANGED, createChatListLoader } from './chatListLoader';");
     expect(layout).toContain('createChatListLoader(() => apiGetChats()');
     expect(layout).not.toContain('setChats([])');
+  });
+});
+
+describe('route code splitting', () => {
+  it('App loads every page lazily, so the main bundle carries no page code (it was 509 kB with static imports)', () => {
+    const app = source('../App.tsx');
+    expect(app).not.toMatch(/^import .* from '\.\/(?:pages|layouts\/AppLayout)/m);
+    expect(app).toContain("const AdminArea = lazy(() => import('./pages/admin/AdminLayout')");
+    expect(app).toContain("const ChatPage = lazy(() => import('./pages/ChatPage')");
+    expect(app).toContain('<Suspense fallback={<RouteLoading />}>');
+  });
+
+  it('the layouts keep their sidebar and header on screen while a lazy page downloads', () => {
+    expect(source('../layouts/AppLayout.tsx')).toMatch(/<Suspense fallback=\{null\}>\s*<Outlet \/>/);
+    expect(source('./admin/AdminLayout.tsx')).toMatch(/<Suspense fallback=\{null\}>\s*<Outlet \/>/);
+  });
+});
+
+describe('knowledge-base admin live refresh', () => {
+  it('progress events reload the tab the admin has open now, not the tab open when the stream connected', () => {
+    const page = source('./DocumentManagementPage.tsx');
+    // The stream subscribes once; its callbacks must read the current tab and search through an effect event.
+    expect(page).toMatch(/const refreshListed = useEffectEvent\(\(\) => \{\s*fetchDocuments\(activeTab, searchQuery, true\);/);
+    const stream = page.slice(page.indexOf('const unsubscribeStream = connectProcessingStream('),
+      page.indexOf('unsubscribeStream();'));
+    expect(stream).toContain('refreshListed();');
+    expect(stream).not.toContain('fetchDocuments(');
   });
 });

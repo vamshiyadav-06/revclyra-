@@ -8,7 +8,7 @@ import type { Message, MessageFeedback } from '../../types';
 import { GroundingScoreBadge } from './GroundingScoreBadge';
 import { SourceTypeBadge } from './SourceTypeBadge';
 import { TokenMeterBadge } from './TokenMeterBadge';
-import type { TokenWallet } from './TokenBalance';
+import type { TokenWallet } from './tokenWallet';
 import { CitationModal } from './CitationModal';
 import './answer-sources.css';
 import { SharePromptModal } from './SharePromptModal';
@@ -176,7 +176,9 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
   // Stop reading if this answer leaves the screen (chat switch, regenerate, delete).
   const speakingRef = useRef(false);
-  speakingRef.current = speaking;
+  useEffect(() => {
+    speakingRef.current = speaking;
+  }, [speaking]);
   useEffect(() => {
     return () => {
       if (speakingRef.current) window.speechSynthesis.cancel();

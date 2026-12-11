@@ -57,6 +57,26 @@ def test_invalid_marker_ids_are_reported_and_removed(reference):
     assert remove_invalid_markers("Text [E9] and [E1, E9].", {"E1"}) == "Text and [E1]."
 
 
+@pytest.mark.parametrize(
+    "note",
+    [
+        # Live 2026-12-10 answer about SAP CI ended with this model-written note.
+        "[no citation needed — reference material does not describe CI]",
+        "[No citation needed]",
+        "[citation not required: general SAP knowledge]",
+        "[no citations available]",
+    ],
+)
+def test_model_written_citation_notes_are_removed(note):
+    answer = f"CI posts invoices to FI-CA and supports batch invoicing. {note}"
+    assert remove_invalid_markers(answer, set()) == "CI posts invoices to FI-CA and supports batch invoicing."
+
+
+def test_bracketed_text_that_is_not_a_citation_note_is_kept():
+    answer = "Run FKKINV_MON [optional: filter by invoicing run] and check the citation needed field."
+    assert remove_invalid_markers(answer, set()) == answer
+
+
 def test_marker_after_punctuation_stays_with_its_claim(reference):
     answer = "Lock reasons can be defined in Customizing. [E4] All locks can be given a time limit. [E4]"
     result = grounding_service.verify_answer(reference["question"], answer, reference["passages"])

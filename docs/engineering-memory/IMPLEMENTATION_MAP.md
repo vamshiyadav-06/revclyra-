@@ -1,5 +1,54 @@
 # Implementation map
 
+> **Archived 2026-12-10 (owner-approved cleanup).** Historical entries below may name files that no longer exist in the tree: `docs/*_2026-12-01..04` reports (except `PRODUCTION_VERIFICATION_2026-12-04.md`), root `AUDIT_CLEANUP_REPORT.md`, `AUDIT_FIX_LOG.md`, `CHANGELOG_AUDIT.md`, `docker-setup/README.md`, `requirements-current-backup.txt`, `output/pdf/...`, frontend `AssistantGuideModal.tsx` and `chatDrafts.ts`. Copies are in `D:\revclyra-archive\2026-12-10`; all are in git history.
+
+## Knowledge Intelligence: approval-based knowledge updates (2026-12-10, third pass)
+
+Off unless `KI_ENABLED=True`. Report: `docs/CODEBASE_OVERHAUL_REPORT_2026-12-10.md` §15.
+- **Email setup checks (2026-12-11):** `GET /api/admin/knowledge-intel/status` → `email.sender_is_recipient` (sender mailbox is also an approver, so replies carry no Authentication-Results) and `email.recipients_without_admin` (approvers without an active admin account). Both mean replies are refused; `AdminKnowledgePage` shows the warning.
+- **Schema:** migration `0026_knowledge_intelligence` (additive; head). Adds `documents.kb_state` (`active` | `staged` | `superseded` | `rolled_back`; existing rows `active`) and 10 tables (models in `models/knowledge_update.py`): `knowledge_sources`, `knowledge_updates` (unique `(source_id, item_key, fingerprint)`, refs `BRIM-UPD-0001`), `knowledge_update_events`, `knowledge_approval_tokens`, `knowledge_versions`, `knowledge_monitor_state` (singleton lease row id 1), `notifications`, `notification_receipts`, `email_outbox`, `email_inbound`.
+- **Retrieval visibility:** only `kb_state='active'` documents are searchable. `retrieval_service._build_cache` drops chunks of `_hidden_document_ids` (one guarded query; stand-in test sessions return no rows). Merging the state into the access-groups query broke 26 stand-in-session tests, so it stays separate. `_corpus_signature` adds `max(knowledge_versions.number)`, so publish and rollback rebuild every process's index without a restart. `dense_backends._filters` starts with `d.kb_state = 'active'`. `similarities_for` deliberately skips the filters, so validation can probe staged chunks.
+- **Services (`services/knowledge_intel/`):**
+  - `states.py`: 13-state machine; `transition()` writes the event row in the caller's transaction, and callers audit after commit (`audit_log.record` commits on its own).
+  - `analysis.py`: deterministic fingerprint, relevance, identifiers and `module_conflicts`, then classification and summary. No LLM.
+  - `sources.py`: registry with six separate permissions (training is always refused); seed catalogue of 14 entries, all disabled and unauthorized; `http_document` conditional fetch via `safe_http("sap")`.
+  - `pipeline.py`: register, then process through the existing upload and ingestion queue (`register_uploaded_file` plus `task_queue.enqueue`), then validate, publish or quarantine, plus rollback.
+  - `approval.py`: one `decide()` for dashboard and email; row lock plus fingerprint, so a duplicate approval returns `changed=False`. `handle_email_reply` makes the email checks.
+  - `email_replies.py`: strips quotes and signatures; one-line command parser; auto-reply detection; Authentication-Results from the trusted authserv-id, requiring DMARC or aligned DKIM.
+  - `email_transport.py`: `disabled` | `smtp_imap` (stdlib).
+  - `notify.py`: deduplicated notifications; outbox with digest mode.
+  - `monitor.py`: lease-holding thread in the API process (`main.py` lifespan); one tick runs sources, expiry, processing, validation, outbox and inbox.
+- **API:** `api/knowledge_intel.py` (`/api/v1/admin/knowledge-intel/*`, admin only) and `api/notifications.py` (`/api/v1/notifications`, per user, admin-only fields stripped).
+- **Frontend:**
+  - `pages/admin/AdminKnowledgePage.tsx` (nav id `knowledge`, `/admin/knowledge`, Radar icon).
+  - `components/admin/knowledge/` (`KnowledgeUpdatePopup`, `knowledgeText`, `knowledge.css`).
+  - The bell (`AdminNotifications.tsx`) polls `/notifications` every 60 s and opens the popup for the first unread actionable update. Regular-user UI is unchanged.
+- **Tests:** `backend/tests/test_knowledge_intelligence.py` (scenarios A–K plus unit tests; stub embeddings, fake mail transport, real Postgres) and `frontend/src/pages/admin/AdminKnowledgePage.test.tsx`.
+- **Production network:** SAP polling uses the egress proxy; the SAP domains are already allowlisted. **SMTP/IMAP has no route** from the hardened backend (Squid allows CONNECT to 443 only). Enabling email needs an operator-approved egress path to the mail host (report §15).
+
+## Production-image gate pass (2026-12-10, second pass)
+
+- **Network isolation:** `docker-compose.prod.yml` network `internal` (Caddy ↔ backend, fixed `WEB_IP`) is now `internal: true`. Caddy alone also joins `edge` (routed) for published ports and ACME. The backend reaches the internet only through `egress-proxy`. Test: `test_deployment_config.py::test_only_the_public_proxy_and_egress_proxy_have_an_outbound_route`.
+- **E2E overlay:** `docker-compose.e2e.yml` sets `LLM_OPENROUTER_MODELS: stub/model`, because `LLM_ALLOW_FREE_TIER=False` (production) filters out `:free` models (`llm_service._configured_models`).
+- **Capacity:** `services/capacity.answer_capacity` calls `release_request_connection(db)` **before** `answer_bulkhead.acquire`, so queued requests hold no pooled connection. Test: `test_capacity_and_resilience.py::test_a_request_waiting_for_an_answer_slot_does_not_hold_a_database_connection`.
+- **Restore rehearsals:** `scripts/production/restore-check.sh` and `scripts/staging/test-recovery.sh` create `vector` as `$POSTGRES_USER` in the scratch DB before `pg_restore --role=sap_brim_ai`. These scripts need a Linux host (Git Bash breaks openssl/tar paths); the gate drill ran them in a `docker:28-cli` container with the Docker socket.
+- **Image contents:** `.dockerignore` also excludes `backend/requirements-dev.txt`, `requirements-test.lock` and `backend/Dockerfile`.
+- **Frontend:** `App.tsx` lazy-loads every page plus `AdminArea` (exported from `pages/admin/AdminLayout.tsx`, wrapping `adminChildRoutes()`); layouts wrap `<Outlet />` in `<Suspense fallback={null}>`. `AuthProvider` moved to `context/AuthProvider.tsx` (`AuthContext.tsx` keeps context plus `useAuth`). Helpers moved out of component files for Fast Refresh: `nextChatMode` → `types/index.ts`, `generatedFileId` → `chat/messageUtils.ts`, `thinkingTopic` → `chat/thinkingTopic.ts`, token wallet helpers → `chat/tokenWallet.ts`, `usePasswordReveal` → `hooks/usePasswordReveal.ts`, `formatDuration` → `admin/ingestionProgress.ts`. Effects that only reset state on a key change now adjust state during render. Loaders set state only in promise callbacks; `useEffectEvent` is used for the Cmd/Ctrl+K shortcut, the admin sources loader and the KB page's SSE refresh (which fixes its stale tab/search). Lint: 0 warnings, no suppressions.
+- **SAP registry:** VBRK/VBRP/VBAK/VBAP descriptions and keys were checked against ABAP Dictionary short texts (sapdatasheet.org DDIC listings, SAP Community). SME approval is marked PENDING in `sap_entity_service.py`. The registry has 61 t-codes with one-line descriptions. That is enough to verify existence and owning component, not procedures, so Sprint keeps the web check for t-code questions.
+- **Gate stack (outside the repo):** `D:\revclyra-gate-1210\` holds `gate.env`, `compose.gate.yml`, `gate-admin.txt`, `backup.key`, backups and drill scripts. Compose project `revclyra-gate1210` (stopped, volumes kept). Driver: scratchpad `gate_driver.py` (session temp).
+
+## Component registry guard (2026-12-10)
+
+`sap_entity_service.py` registers SD tables VBRK, VBRP, VBAK and VBAP with `module_aliases`. `sap_identifier_validator._registry_component_conflict` raises the critical status `component_conflict` when a sentence places such a table in BRIM/CI without naming its module or contrasting. `transaction_guard` removes it in reference mode, and `answer_guard._USER_MESSAGES["component_conflict"]` gives the user note. Tests: `test_component_registry_guard.py`; regression dataset categories `component_conflict` / `component_correct`.
+
+## Answer cleanup and identity slots (2026-12-10)
+
+- `evidence_markers.remove_invalid_markers` (final answer, every user) also drops model-written citation notes such as `[no citation needed ...]` (`_CITATION_NOTE`).
+- `product_intelligence._SLOTS[F.CAPABILITIES]` matches "what can/does RevClyra (or contextual "it") do" and "how can RevClyra help", so combined identity questions leave no remainder to re-query.
+- Answers are generated only in `rag_service` / `llm_service`. The parallel `grounded_generator_service.py` and its prompt file were removed; `context_packing_service.py` and `schemas/grounded_generation.py` stay, because the live pipeline uses them.
+- `backend/evaluation/run_evaluation.py` records `prompt_version.grounded_answer_sha256` as the hash of the live answer prompts in `llm_service`.
+- `intelligent_query_router.route(..., mode="sprint")` applies the t-code/identifier web rule (`ROUTER_WEB_FOR_TCODES`) even when `INTELLIGENT_ROUTER_ENABLED=False`, so Sprint's `_sprint_web_bundle` / `_verify_sprint_web_answer` verify or withhold codes. Scholar and the freshness rule still follow the flag.
+
 ## Embedding and retrieval remediation (2026-12-09)
 
 - **Identity and profiles.** `embedding_profiles.py` holds profiles (revision, pooling, `compatible_runtimes`) and `canonical_model_id`/`model_aliases`/`same_model`. `model_manifests/` holds the SHA-256 manifests. `embedding_model_loader.py` resolves snapshots and checks integrity.
@@ -118,7 +167,7 @@ BRIM knowledge folders, Phase 1 (2026-11-24, uncommitted; spec `docs/superpowers
 - Real-library report: `backend/scripts/brim_classification_report.py` (read-only connection).
 
 Super Admin layout (2026-11-24): `/admin` is a layout route.
-- `App.tsx` wraps `pages/admin/AdminLayout.tsx` in `AdminProtectedRoute`; its children come from `pages/admin/adminRoutes.tsx`.
+- `App.tsx` lazy-loads `AdminArea` (in `pages/admin/AdminLayout.tsx`) inside `AdminProtectedRoute` on `/admin/*`; `AdminArea` renders `AdminLayout` with the children from `pages/admin/adminRoutes.tsx`.
 - `ADMIN_PAGE_ELEMENTS` is typed by `AdminPageId`.
 - Navigation entries live in `components/admin/shell/adminNav.ts`, the single source for the sidebar and routes.
 - Shell: `components/admin/shell/` (`AdminSidebar`, `AdminHeader`, `AdminNotifications`, `AdminProfileMenu`, `AdminCardHeader`, `AdminTile`, `admin-shell.css`, `adminEvents.ts`, `adminTime.ts`).

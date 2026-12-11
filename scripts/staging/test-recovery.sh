@@ -18,6 +18,7 @@ docker compose -f docker-compose.prod.yml exec -T postgres sh -ec '
   test -s "$backup"
   pg_restore --list "$backup" >/dev/null
   createdb -U "$POSTGRES_USER" -O sap_brim_ai "$recovery_db"
+  psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$recovery_db" -c "CREATE EXTENSION IF NOT EXISTS vector"
   pg_restore -U "$POSTGRES_USER" -d "$recovery_db" --no-owner --role=sap_brim_ai --no-comments --exit-on-error "$backup"
   restored_revision=$(psql -v ON_ERROR_STOP=1 -At -U sap_brim_ai -d "$recovery_db" -c "SELECT version_num FROM alembic_version")
   test "$source_revision" = "$restored_revision"

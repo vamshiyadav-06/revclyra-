@@ -21,6 +21,7 @@ from backend.app.config import settings
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.chunk_embedding import ChunkEmbedding
 from backend.app.models.document import Document
+from backend.app.models.knowledge_update import KnowledgeVersion
 from backend.app.services.embedding_profiles import canonical_model_id, get_profile
 from backend.app.security.access import document_visible
 from backend.app.services.embedding_service import embedding_service
@@ -278,7 +279,24 @@ class RetrievalService:
             newest = db.query(func.max(DocumentChunk.insertion_order)).scalar()
         except (IndexError, AttributeError, TypeError):
             newest = None  # minimal stand-in sessions in unit tests only support counting chunks
-        return count, newest
+        try:
+            # Publishing or rolling back knowledge changes what is searchable without changing the chunk count;
+            # every such change adds a knowledge version, so each process notices it and rebuilds.
+            knowledge_version = db.query(func.max(KnowledgeVersion.number)).scalar()
+        except (IndexError, AttributeError, TypeError):
+            knowledge_version = None
+        if knowledge_version is None:
+            return count, newest
+        return count, newest, knowledge_version
+
+    @staticmethod
+    def _hidden_document_ids(db: Session) -> frozenset:
+        """Documents that exist but are not published ('staged', 'superseded', 'rolled_back')."""
+        try:
+            rows = db.query(Document.id).filter(Document.kb_state != "active").all()
+        except (IndexError, AttributeError, TypeError, ValueError):
+            return frozenset()  # minimal stand-in sessions in unit tests
+        return frozenset(row[0] for row in rows)
 
     @staticmethod
     def _sidecar_signature(db: Session, profile_key: str) -> Optional[Tuple[int, Any]]:
@@ -385,6 +403,12 @@ class RetrievalService:
             doc_id: frozenset(groups or ())
             for doc_id, groups in db.query(Document.id, Document.allowed_groups).all()
         }
+        # Only published documents are searchable: a Knowledge Intelligence update stays 'staged' until it passes
+        # validation, and superseded or rolled-back documents are kept but never retrieved (publishing adds a
+        # knowledge version, which moves the corpus signature and rebuilds this index).
+        hidden_docs = self._hidden_document_ids(db)
+        if hidden_docs:
+            all_chunks = [c for c in all_chunks if c.document_id not in hidden_docs]
         doc_tiers = {
             doc_id: tier or "self_authored"
             for doc_id, tier in db.query(Document.id, Document.source_tier).all()

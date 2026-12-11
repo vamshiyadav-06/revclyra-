@@ -118,8 +118,10 @@ def test_phase7_repeated_query_consistency_cache_invalidation_and_auth_isolation
     db.query.side_effect = [
         MagicMock(count=lambda: 2),
         MagicMock(scalar=lambda: 2),
+        MagicMock(scalar=lambda: None),  # newest knowledge version
         MagicMock(order_by=lambda *a: MagicMock(all=lambda: [c_pub, c_priv])),
         MagicMock(all=lambda: [("d_pub", ["public"]), ("d_priv", ["finance_only"])]),
+        MagicMock(filter=lambda *a: MagicMock(all=lambda: [])),  # unpublished documents
         MagicMock(all=lambda: [("d_pub", "official_sap"), ("d_priv", "official_sap")]),
         MagicMock(all=lambda: [("d_pub", "2023"), ("d_priv", "2023")]),
     ]

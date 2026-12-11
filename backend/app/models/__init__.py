@@ -28,6 +28,18 @@ from backend.app.models.organization import (
 from backend.app.models.document_category import DocumentCategory, DocumentModuleMapping, DocumentTopicEvidence
 from backend.app.models.ingestion import IngestionJob, IngestionTask, IngestionStagedChunk, IngestionWorkerHeartbeat
 from backend.app.models.document_discovery import DocumentDiscoverySession
+from backend.app.models.knowledge_update import (
+    EmailInbound,
+    EmailOutbox,
+    KnowledgeApprovalToken,
+    KnowledgeMonitorState,
+    KnowledgeSource,
+    KnowledgeUpdate,
+    KnowledgeUpdateEvent,
+    KnowledgeVersion,
+    Notification,
+    NotificationReceipt,
+)
 
 __all__ = [
     "User",
@@ -63,4 +75,14 @@ __all__ = [
     "IngestionStagedChunk",
     "IngestionWorkerHeartbeat",
     "DocumentDiscoverySession",
+    "KnowledgeSource",
+    "KnowledgeUpdate",
+    "KnowledgeUpdateEvent",
+    "KnowledgeApprovalToken",
+    "KnowledgeVersion",
+    "KnowledgeMonitorState",
+    "Notification",
+    "NotificationReceipt",
+    "EmailOutbox",
+    "EmailInbound",
 ]

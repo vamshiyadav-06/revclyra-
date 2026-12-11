@@ -4,7 +4,7 @@ import { useParams, useNavigate, useLocation, useSearchParams } from 'react-rout
 import { DEFAULT_CHAT_MODE, type ChatMode, type Message, type DocumentAttachment, type TokenUsage } from '../types';
 import { ChatMessage } from '../components/chat/ChatMessage';
 import { ChatSavingsLine } from '../components/chat/ChatSavingsLine';
-import { recallTokenWallet, rememberTokenWallet, type TokenWallet } from '../components/chat/TokenBalance';
+import { recallTokenWallet, rememberTokenWallet, type TokenWallet } from '../components/chat/tokenWallet';
 import { isStoredMessage } from '../components/chat/messageUtils';
 import { ChatInput } from '../components/chat/ChatInput';
 import { DocumentQuestionnaire } from '../components/chat/DocumentQuestionnaire';
@@ -20,6 +20,7 @@ import { CHAT_LIST_CHANGED } from '../layouts/chatListLoader';
 import { answersInProgress } from '../services/answersInProgress';
 import { projectService } from '../services/projectService';
 import { loadChatForScreen } from './chatLoading';
+import { createStreamStopper, type StreamStopper } from './streamStop';
 
 import {
   apiCreateChat,
@@ -94,6 +95,8 @@ export const ChatPage: React.FC = () => {
   const abortControllerRef = useRef<AbortController | null>(null);
   // Server-issued id of the running stream; required to save a stopped answer.
   const streamIdRef = useRef<string | null>(null);
+  // Stop for the answer stream on screen; cancels on the server even when pressed before the stream id arrives.
+  const stopperRef = useRef<StreamStopper | null>(null);
   const justCreatedChatIdRef = useRef<string | null>(null);
   // The answer stream shown on screen. Leaving the chat detaches it (it keeps running in the background);
   // only its own callbacks while it is still this object may change what the page shows.
@@ -279,16 +282,20 @@ export const ChatPage: React.FC = () => {
     activeStreamRef.current = null;
     if (conversationId) answersInProgress.remove(conversationId);
 
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
+    const stopper = stopperRef.current;
+    const controller = abortControllerRef.current;
+    stopperRef.current = null;
+    abortControllerRef.current = null;
     setIsLoading(false);
 
     // Preserve partially generated text in chat history and database (registered users only)
     const currentStream = displayedTextRef.current || streamingContent;
+    const stoppedContent = currentStream?.trim() ? currentStream : 'Generation stopped.';
+    // Saves the partial answer with the stream id (now, or as soon as the id arrives) and aborts the request,
+    // which cancels the answer on the server.
+    if (stopper) stopper.requestStop(stoppedContent);
+    else controller?.abort();
     if (currentStream !== null) {
-      const stoppedContent = currentStream.trim() ? currentStream : 'Generation stopped.';
       const stoppedAssistantMsg: Message = {
         id: streamingMeta?.message_id || `stopped-${Date.now()}`,
         chat_id: conversationId || '',
@@ -303,10 +310,6 @@ export const ChatPage: React.FC = () => {
       };
 
       setMessages((prev) => [...prev, stoppedAssistantMsg]);
-
-      if (conversationId && stoppedContent.trim() && streamIdRef.current) {
-        apiSavePartialMessage(conversationId, stoppedContent, streamIdRef.current).catch(() => {});
-      }
     }
 
     setStreamingContent(null);
@@ -539,6 +542,14 @@ export const ChatPage: React.FC = () => {
     const controller = new AbortController();
     abortControllerRef.current = controller;
     streamIdRef.current = null;
+    const stopper = createStreamStopper({
+      getChatId,
+      save: (chatId, content, streamId) => {
+        apiSavePartialMessage(chatId, content, streamId).catch(() => {});
+      },
+      abort: () => controller.abort(),
+    });
+    stopperRef.current = stopper;
 
     let streamMetaRef: StreamMetadata = {};
 
@@ -546,12 +557,19 @@ export const ChatPage: React.FC = () => {
     // touches the page while this stream is still the one on screen.
     const callbacks: StreamCallbacks = {
       onStreamId: (streamId: string) => {
+        if (stopper.stopRequested) {
+          // Stop was pressed before the id arrived: cancel on the server now, without registering the
+          // answer as still in progress.
+          stopper.setStreamId(streamId);
+          return;
+        }
         const chatId = getChatId();
         if (chatId) {
           answersInProgress.start(chatId, () => controller.abort());
           answersInProgress.setStreamId(chatId, streamId);
         }
         if (isActive()) streamIdRef.current = streamId;
+        stopper.setStreamId(streamId);
       },
       onUserMessage: (storedId: string) => {
         if (!isActive()) return;
@@ -589,6 +607,8 @@ export const ChatPage: React.FC = () => {
       },
       onError: (err: any) => {
         console.error('Stream error:', err);
+        // The user already stopped this answer (the request stayed open only to learn the stream id).
+        if (stopper.stopRequested) return;
         if (!isActive()) {
           // Shown when the user opens this chat again.
           answersInProgress.finish(getChatId(), (err instanceof Error && err.message) || 'Generation interrupted. Please try again.');
@@ -632,6 +652,7 @@ export const ChatPage: React.FC = () => {
     };
 
     try {
+      if (!stopper.beginSend()) return;
       await start(callbacks, controller.signal, isActive);
     } catch (err) {
       // Anything `start` throws (e.g. the chat could not be created) must not leave the chat loading.

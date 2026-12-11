@@ -99,10 +99,11 @@ def _evaluation_metadata(split: str, dataset_path: Optional[str] = None) -> Dict
         dataset_hash = hashlib.sha256(selected_dataset.read_bytes()).hexdigest()
     except OSError:
         dataset_hash = "NOT_RECORDED"
-    try:
-        prompt_hash = hashlib.sha256(Path(settings.PROMPT_PATH_GROUNDED_ANSWER).read_bytes()).hexdigest()
-    except OSError:
-        prompt_hash = "NOT_RECORDED"
+    # The prompts that generate knowledge-base answers (key name kept so older reports stay comparable).
+    from backend.app.services import llm_service
+    live_prompts = "\n".join((llm_service.SYSTEM_PROMPT, llm_service.REFERENCE_SYSTEM_PROMPT,
+                              llm_service.EVIDENCE_AWARE_ANSWER_INSTRUCTIONS))
+    prompt_hash = hashlib.sha256(live_prompts.encode("utf-8")).hexdigest()
     corpus_version = str(getattr(settings, "EVALUATION_CORPUS_VERSION", "") or "NOT_RECORDED")
     return {
         "evaluation_timestamp_utc": datetime.now(timezone.utc).isoformat(),
