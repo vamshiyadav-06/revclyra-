@@ -22,7 +22,8 @@ downgrades as a routine application rollback.
    Migration `0027_token_allowance_1m` widens `users.token_balance_milli` to BIGINT and raises wallets to
    1,000,000 tokens. Older code reads the balance unchanged but charges 0 to 1 token per answer and shows
    "of 100 left"; its refill would reset balances to 100. Running `alembic downgrade 0026_knowledge_intelligence`
-   caps balances at 100 tokens and restores INTEGER (lossy for balances, no other data affected).
+   caps balances at 100 tokens and restores INTEGER (lossy for balances); it also drops
+   `messages.tokens_charged`, added by `0028_message_tokens_charged` (additive; older code ignores it).
 4. After compatibility/security approval, use the exact previous image tag:
 
    ```bash

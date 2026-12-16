@@ -7,8 +7,10 @@ import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from backend.app.api import messages as messages_api
-from backend.app.services import token_meter
+from backend.app.services import token_meter, token_wallet
 from backend.app.services.conversation_memory_service import conversation_memory_service
 from backend.app.services.llm_service import llm_service
 from backend.app.services.public_payload import public_done_event
@@ -134,7 +136,19 @@ def _sprint_events(monkeypatch, *, user, memory=None, conversation_chars=None):
     return _sse_events(response)
 
 
-def test_sprint_stream_reports_running_usage_and_final_savings(monkeypatch):
+# The charged figure is random, so it is pinned: above the real usage the live counter ends at the real usage, below
+# it the counter stops at the charged figure.
+CHARGES = pytest.mark.parametrize("charge", [2_000, 200], ids=["charge-above-usage", "charge-below-usage"])
+
+
+def _assert_counter_settles(usage, token_usage, charge):
+    assert min(token_usage["used"], charge) > 0 and token_usage["cost"] == charge
+    assert usage and usage[-1] == min(token_usage["used"], charge)
+
+
+@CHARGES
+def test_sprint_stream_reports_running_usage_and_final_savings(monkeypatch, charge):
+    monkeypatch.setattr(token_wallet, "random_cost", lambda: charge)
     events = _sprint_events(
         monkeypatch, user=SimpleNamespace(id="user-id", is_admin=True), conversation_chars=40000
     )
@@ -143,7 +157,8 @@ def test_sprint_stream_reports_running_usage_and_final_savings(monkeypatch):
 
     assert done["type"] == "done"
     assert usage and usage == sorted(usage), "the counter only counts up"
-    assert usage[-1] == done["token_usage"]["used"] > 0
+    assert done["token_usage"]["used"] > 200, "the lower charge must be below the real usage"
+    _assert_counter_settles(usage, done["token_usage"], charge)
     assert done["token_usage"]["saved"] == done["token_usage"]["baseline"] - done["token_usage"]["used"] > 0
     assert events.index(next(e for e in events if e["type"] == "usage")) < events.index(
         next(e for e in events if e["type"] == "token")
@@ -188,7 +203,10 @@ def test_regular_user_receives_the_counts_only(monkeypatch):
     assert "token_usage" not in public_done_event({"type": "done", "answer": "ok"})
 
 
-def test_scholar_baseline_includes_every_retrieved_passage():
+@CHARGES
+def test_scholar_baseline_includes_every_retrieved_passage(monkeypatch, charge):
+    monkeypatch.setattr(token_wallet, "random_cost", lambda: charge)
+
     # Scholar generates the whole answer, verifies it, then replays it; stands in for the metered provider call.
     def metered_generate(query, evidence, source_type="knowledge_base", **kwargs):
         token_meter.stage_prompt("p" * 1200, "s" * 400)
@@ -217,7 +235,8 @@ def test_scholar_baseline_includes_every_retrieved_passage():
     passages = token_meter.estimate_tokens(sum(len(row["chunk_text"]) for row in KB_ROWS))
 
     assert done["type"] == "done", events
-    assert usage and usage[-1] == done["token_usage"]["used"] > 0
+    assert done["token_usage"]["used"] > 200, "the lower charge must be below the real usage"
+    _assert_counter_settles(usage, done["token_usage"], charge)
     assert done["token_usage"]["baseline"] >= passages
 
 
