@@ -42,6 +42,8 @@ for pair in "$docs:$plain_docs" "$generated:$plain_generated"; do
 done
 
 pg "createdb -U \"\$POSTGRES_USER\" -O sap_brim_ai $scratch"
+# pgvector can only be created by a superuser; the restore below runs as the app role and then skips it.
+pg "psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d $scratch -c 'CREATE EXTENSION IF NOT EXISTS vector'"
 "${COMPOSE[@]}" exec -T postgres sh -c "pg_restore -U \"\$POSTGRES_USER\" -d $scratch --no-owner --role=sap_brim_ai --no-comments --exit-on-error" < "$plain_dump"
 
 tables=$(pg "psql -U \"\$POSTGRES_USER\" -d $scratch -Atc \"select count(*) from information_schema.tables where table_schema='public'\"")

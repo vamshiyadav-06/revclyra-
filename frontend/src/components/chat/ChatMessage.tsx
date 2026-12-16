@@ -8,7 +8,7 @@ import type { Message, MessageFeedback } from '../../types';
 import { GroundingScoreBadge } from './GroundingScoreBadge';
 import { SourceTypeBadge } from './SourceTypeBadge';
 import { TokenMeterBadge } from './TokenMeterBadge';
-import type { TokenWallet } from './TokenBalance';
+import type { TokenWallet } from './tokenWallet';
 import { CitationModal } from './CitationModal';
 import './answer-sources.css';
 import { SharePromptModal } from './SharePromptModal';
@@ -19,6 +19,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiOrgShareAnswer, apiSetFeedback } from '../../services/api';
 import { BRAND_NAME, brandMark } from '../../brand';
 import { ThinkingIndicator } from './ThinkingIndicator';
+import { TokenConsumedCounter } from './TokenConsumedCounter';
 
 interface ChatMessageProps {
   message: Message;
@@ -176,7 +177,9 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
   // Stop reading if this answer leaves the screen (chat switch, regenerate, delete).
   const speakingRef = useRef(false);
-  speakingRef.current = speaking;
+  useEffect(() => {
+    speakingRef.current = speaking;
+  }, [speaking]);
   useEffect(() => {
     return () => {
       if (speakingRef.current) window.speechSynthesis.cancel();
@@ -297,10 +300,13 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
               {!isUser && (
                 <div className="flex h-6 shrink-0 items-center">
-                  <TokenMeterBadge streaming={isStreaming} usage={message.token_usage} wallet={tokenWallet} />
+                  <TokenMeterBadge usage={message.token_usage} wallet={tokenWallet} />
                 </div>
               )}
             </div>
+
+            {/* Live token count under the loading animation (aligned with its label) while the answer is generated. */}
+            {!isUser && isStreaming && <TokenConsumedCounter indent={isThinking} />}
 
             {/* Body Content */}
             {isUser && isEditing ? (

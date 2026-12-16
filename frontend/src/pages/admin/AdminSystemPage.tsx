@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Check, Server, ShieldCheck } from 'lucide-react';
 import { apiGetSystemConfig } from '../../services/api';
-import type { SystemConfig } from '../../services/api';
+import type { EmbeddingModelStatus, RuntimeDiagnostics, SystemConfig } from '../../services/api';
 import { AdminCardHeader } from '../../components/admin/shell/AdminCardHeader';
 
 interface AdminSystemPageProps {
@@ -26,7 +26,10 @@ function configRows(config: SystemConfig): ConfigRow[] {
     { label: 'Retrieval vector dimensions', value: retrieval.dimensions != null ? `${retrieval.dimensions}` : 'Unknown' },
     {
       label: 'Base embedding model',
-      hint: 'Stored chunk vectors, chat memory and the relevance gate',
+      hint:
+        retrieval.profile === 'minilm'
+          ? 'Dense ranking, stored chunk vectors and chat memory'
+          : 'Chat memory and the base chunk vectors (kept for rollback, not used for ranking)',
       value: `${config.embedding_model} (${config.embedding_dim} dimensions)`,
     },
     {
@@ -51,6 +54,96 @@ function configRows(config: SystemConfig): ConfigRow[] {
     { label: 'Admin API key', value: config.admin_api_key_enabled ? 'Enabled' : 'Disabled' },
     { label: 'Signed-in administrator', value: config.signed_in_admin },
   ];
+}
+
+const shortRev = (revision?: string | null) => (revision ? revision.slice(0, 8) : 'unpinned');
+
+function modelLine(model: EmbeddingModelStatus): string {
+  const dims = model.observed_dimensions ?? model.loaded_dimensions ?? model.expected_dimensions;
+  const parts = [
+    `${model.model ?? 'unknown'}@${shortRev(model.revision)}`,
+    `${model.runtime ?? '?'} ${model.device ?? ''} ${model.precision ?? ''}`.trim(),
+    dims != null ? `${dims}-d` : null,
+    model.load_seconds != null ? `loaded in ${model.load_seconds.toFixed(1)} s` : null,
+    model.integrity ? `integrity ${model.integrity.status}` : null,
+  ];
+  return parts.filter(Boolean).join(' · ');
+}
+
+/** Live process state: what is loaded, how inference is queueing, and how much of the corpus is searchable. */
+export function RuntimePanel({ runtime }: { runtime: RuntimeDiagnostics }) {
+  const { embedding, retrieval, features } = runtime;
+  const schedulers = Object.values(embedding.schedulers);
+  const degraded = Object.values(retrieval.degraded_lexical_only_searches).reduce((a, b) => a + b, 0);
+  const coverage = retrieval.index_coverage;
+  return (
+    <dl className="adm-dl" aria-label="Live embedding runtime">
+      <div>
+        <dt>Required models</dt>
+        <dd>
+          {embedding.required_ready ? 'Ready' : 'Not ready'} (
+          {Object.entries(embedding.required_states)
+            .map(([role, state]) => `${role}: ${state}`)
+            .join(', ')}
+          )
+        </dd>
+      </div>
+      {embedding.models.map((model) => (
+        <div key={`${model.role}:${model.profile}:${model.runtime}`}>
+          <dt>
+            {model.role === 'dense' ? 'Loaded retrieval model' : 'Loaded base model'}
+            <span className="adm-dl-hint">state: {model.state}</span>
+          </dt>
+          <dd>
+            {modelLine(model)}
+            {model.error && <span className="adm-tag">{model.error}</span>}
+          </dd>
+        </div>
+      ))}
+      {schedulers.map((sched) => (
+        <div key={sched.name}>
+          <dt>
+            Inference queue {sched.name}
+            <span className="adm-dl-hint">queued questions · bulk · p95 encode · rejected · timeouts</span>
+          </dt>
+          <dd>
+            {sched.queue.interactive} · {sched.queue.bulk} · {sched.encode_ms.p95 != null ? `${sched.encode_ms.p95} ms` : 'n/a'} ·{' '}
+            {sched.counters.rejected_interactive ?? 0} · {(sched.counters.timeouts_interactive ?? 0) + (sched.counters.timeouts_bulk ?? 0)}
+          </dd>
+        </div>
+      ))}
+      <div>
+        <dt>Dense retrieval backend</dt>
+        <dd>
+          {retrieval.dense_backend} · index {retrieval.index_ready ? 'built' : 'not built'}
+        </dd>
+      </div>
+      {Object.entries(coverage.profiles).map(([profile, row]) => (
+        <div key={profile}>
+          <dt>
+            Vector coverage ({profile})<span className="adm-dl-hint">chunks searchable by dense retrieval</span>
+          </dt>
+          <dd>
+            {row.compatible} of {row.indexed_chunks}
+            {row.missing_or_incompatible > 0 && <span className="adm-tag">{row.missing_or_incompatible} missing or incompatible</span>}
+          </dd>
+        </div>
+      ))}
+      <div>
+        <dt>Lexical-only fallbacks</dt>
+        <dd>{degraded === 0 ? 'None since start' : `${degraded} searches ran without dense retrieval`}</dd>
+      </div>
+      {Object.entries(features).map(([name, feature]) => (
+        <div key={name}>
+          <dt>{name === 'relevance_gate' ? 'Repository relevance gate' : 'Cross-encoder rerank'}</dt>
+          <dd>
+            {feature.enabled ? 'Enabled' : 'Disabled'} · {feature.state ?? feature.anchors ?? 'unknown'}
+            {(feature.error || feature.anchor_error) && <span className="adm-tag">{feature.error ?? feature.anchor_error}</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 /**
@@ -144,6 +237,14 @@ export function AdminSystemPage({ initial }: AdminSystemPageProps = {}) {
             )}
           </div>
         </div>
+        {systemConfig?.runtime && (
+          <div className="adm-panel">
+            <h3 className="adm-panel-title">
+              <Server size={18} aria-hidden="true" /> Live embedding runtime
+            </h3>
+            <RuntimePanel runtime={systemConfig.runtime} />
+          </div>
+        )}
       </section>
     </div>
   );

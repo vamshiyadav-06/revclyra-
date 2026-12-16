@@ -90,6 +90,18 @@ def test_connected_sap_areas_are_answered_from_the_brim_angle_without_a_model(qu
 
 
 @pytest.mark.parametrize("question", [
+    # "What is stored in VBRK?" was declined by the fallback before VBRK/VBRP were registered (2026-12-10): an
+    # all-letter table name counts only when it is in the SAP entity registry.
+    "What is stored in VBRK?",
+    "What does table VBRP contain?",
+    "Can SAP CI create SD billing documents (VBRK/VBRP)?",
+    "How does VBRP connect to convergent invoicing?",
+])
+def test_sd_billing_tables_are_answered_from_the_brim_angle_without_a_model(question):
+    assert sap_classifier.classify(question)[0] is True
+
+
+@pytest.mark.parametrize("question", [
     "How do I run payroll in SAP HCM?",
     "How do I create a production order in SAP PP?",
     "How is an inspection lot created in SAP QM?",

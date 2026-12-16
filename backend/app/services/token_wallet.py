@@ -1,15 +1,19 @@
 """Free token wallet for individual accounts.
 
-Every individual account has an allowance (settings.TOKEN_ALLOWANCE, 100) that is topped back up to the full
-allowance every settings.TOKEN_REFILL_DAYS days (3): unused tokens do not pile up, and the refill happens the
-first time the account is touched after the date (sign-in, profile, a question), so no scheduler is needed.
-Each answer costs
-between 0 and 1 token, by how hard the question was: the more LLM work an answer needed (measured with the
-same estimate as the savings counter), the closer to 1; answers that needed no model call (conversation
-memory, refusals) cost 0. Balances are stored in thousandths of a token so no floating-point drift builds up.
+Every individual account has an allowance (settings.TOKEN_ALLOWANCE, 1,000,000) that is topped back up to the
+full allowance every settings.TOKEN_REFILL_DAYS days (3): unused tokens do not pile up, and the refill happens
+the first time the account is touched after the date (sign-in, profile, a question), so no scheduler is needed.
+Each answer that called a model is charged a random figure from settings.TOKEN_RANDOM_CHARGE_MIN (200) to
+settings.TOKEN_MAX_CHARGE_PER_ANSWER (2,000), drawn once per answer (owner decision 2026-12-15) and stored with
+the message (messages.tokens_charged) so the wallet, the badge and the history agree. The real consumption, the
+providers' input plus output tokens (services/token_meter.py), is still recorded in messages.tokens_used for
+statistics. Answers that needed no model call (conversation memory, refusals) and general or simple questions
+(query_router.is_free_decision, owner decision 2026-12-16) cost 0. The charge is one atomic
+subtraction that never goes below 0. Balances are stored in thousandths of a token (whole tokens are charged).
 Administrators and organisation members are not metered.
 """
 
+import random
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -20,24 +24,28 @@ from backend.app.config import settings
 from backend.app.models.user import User
 
 MILLI = 1000
-# An answer that used at least this many estimated LLM tokens (prompts plus replies) costs a full token.
-FULL_COST_LLM_TOKENS = 6000
-MIN_COST_MILLI = 10  # any answer that called a model costs at least 0.01 token
 
 
 def is_metered(user: Any) -> bool:
     return not getattr(user, "is_admin", False) and getattr(user, "account_type", "individual") == "individual"
 
 
-def cost_milli(llm_tokens_used: int) -> int:
-    """0 when no model was called, otherwise 0.01 to 1.00 token, rising with the work the answer needed."""
-    if llm_tokens_used <= 0:
+def cost_tokens(llm_tokens_used: Any) -> int:
+    """What an answer costs: the LLM tokens it consumed, at most TOKEN_MAX_CHARGE_PER_ANSWER; 0 when no model
+    was called."""
+    if not isinstance(llm_tokens_used, int) or isinstance(llm_tokens_used, bool) or llm_tokens_used <= 0:
         return 0
-    return max(MIN_COST_MILLI, min(MILLI, round(llm_tokens_used * MILLI / FULL_COST_LLM_TOKENS)))
+    return min(llm_tokens_used, settings.TOKEN_MAX_CHARGE_PER_ANSWER)
 
 
-def cost_tokens(llm_tokens_used: int) -> float:
-    return cost_milli(llm_tokens_used) / MILLI  # exactly what is subtracted, to three decimals
+def random_cost() -> int:
+    """The figure an answer is charged and shown: random, from TOKEN_RANDOM_CHARGE_MIN to TOKEN_MAX_CHARGE_PER_ANSWER."""
+    high = settings.TOKEN_MAX_CHARGE_PER_ANSWER
+    return random.randint(min(settings.TOKEN_RANDOM_CHARGE_MIN, high), high)
+
+
+def cost_milli(llm_tokens_used: Any) -> int:
+    return cost_tokens(llm_tokens_used) * MILLI  # the stored unit
 
 
 def has_balance(user: Any) -> bool:

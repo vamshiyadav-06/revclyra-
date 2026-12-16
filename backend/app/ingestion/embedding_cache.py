@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from backend.app.config import settings
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.document import Document
-from backend.app.services.embedding_profiles import get_profile
+from backend.app.services.embedding_profiles import get_profile, model_aliases
 from backend.app.services.embedding_service import embedding_service
 
 logger = logging.getLogger("ingestion.embed_cache")
@@ -167,7 +167,7 @@ class EmbeddingCache:
             select(DocumentChunk.chunk_text, DocumentChunk.embedding)
             .where(
                 DocumentChunk.document_id == document.id,
-                DocumentChunk.embedding_model == ctx.model_id,
+                DocumentChunk.embedding_model.in_(model_aliases(ctx.model_id)),
                 DocumentChunk.embedding_version == ctx.embedding_version,
             )
         ).all()

@@ -5,6 +5,7 @@ from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
 from backend.app.database import Base
 from backend.app.config import settings
+from backend.app.services.embedding_profiles import canonical_model_id
 
 
 class EmbeddingVector(TypeDecorator):
@@ -39,7 +40,7 @@ class DocumentChunk(Base):
     chunk_text = Column(Text, nullable=False)
     metadata_json = Column(Text, nullable=True)
     embedding = Column(EmbeddingVector, nullable=False)
-    embedding_model = Column(String(255), nullable=False, default=settings.EMBEDDING_MODEL, server_default="legacy-unknown")
+    embedding_model = Column(String(255), nullable=False, default=lambda: canonical_model_id(settings.EMBEDDING_MODEL), server_default="legacy-unknown")
     embedding_version = Column(String(64), nullable=False, default=settings.EMBEDDING_VERSION, server_default="legacy-unknown")
     # Monotonic insertion sequence (carried over from the SQLite rowid). Retrieval loads
     # chunks in this order so rank ties break exactly as they did before the migration.

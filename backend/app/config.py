@@ -76,9 +76,16 @@ class Settings(BaseSettings):
     # Access control (AUDIT_REPORT F-01). Individual self-registration is closed by default; opening it
     # requires an explicit deployment setting. Organisations use Super-Admin activation codes.
     # Token wallet (services/token_wallet.py): each individual account gets this many tokens, refilled to it
-    # every TOKEN_REFILL_DAYS days.
-    TOKEN_ALLOWANCE: int = int(os.getenv("TOKEN_ALLOWANCE", "100"))
+    # every TOKEN_REFILL_DAYS days. Answers are charged the LLM tokens they actually consume (input + output).
+    # Stored in thousandths in a BIGINT column, so the bound keeps every balance far inside its range.
+    TOKEN_ALLOWANCE: int = Field(default=1_000_000, gt=0, le=1_000_000_000_000)
     TOKEN_REFILL_DAYS: int = int(os.getenv("TOKEN_REFILL_DAYS", "3"))
+    # Most an answer is charged (and shown as consumed): real consumption above this is not billed to the user.
+    TOKEN_MAX_CHARGE_PER_ANSWER: int = Field(default=2_000, gt=0, le=1_000_000_000)
+    # Owner decision 2026-12-15: an answer that called a model is charged (and shown) a random figure from
+    # TOKEN_RANDOM_CHARGE_MIN to TOKEN_MAX_CHARGE_PER_ANSWER; the real consumption is still recorded (tokens_used).
+    # General and simple questions cost 0 (2026-12-16, query_router.is_free_decision).
+    TOKEN_RANDOM_CHARGE_MIN: int = Field(default=200, gt=0, le=1_000_000_000)
     REGISTRATION_ENABLED: bool = os.getenv("REGISTRATION_ENABLED", "False").lower() in ("true", "1")
     DEFAULT_ACCESS_GROUP: str = os.getenv("DEFAULT_ACCESS_GROUP", "all")
 
@@ -149,6 +156,10 @@ class Settings(BaseSettings):
     INGESTION_PHASE3_METADATA_CACHE_ENABLED: bool = os.getenv("INGESTION_PHASE3_METADATA_CACHE_ENABLED", "True").lower() in ("true", "1", "yes")
     INGESTION_PHASE3_INCREMENTAL_ENABLED: bool = os.getenv("INGESTION_PHASE3_INCREMENTAL_ENABLED", "True").lower() in ("true", "1", "yes")
     INGESTION_EXTRACTION_VERSION: str = os.getenv("INGESTION_EXTRACTION_VERSION", "1")
+    # What a completed document whose dense-profile sidecar vectors are missing/stale gets on "Process all":
+    # "backfill" (default) keeps its extraction, chunks and base vectors and leaves the sidecar rows to
+    # backend/scripts/backfill_embedding_profile.py; "reingest" restores the old full re-processing.
+    INGESTION_PROFILE_CHANGE_ACTION: str = os.getenv("INGESTION_PROFILE_CHANGE_ACTION", "backfill").strip().lower()
     INGESTION_CHUNK_SIZE: int = int(os.getenv("INGESTION_CHUNK_SIZE", "1200"))
     INGESTION_CHUNK_OVERLAP: int = int(os.getenv("INGESTION_CHUNK_OVERLAP", "200"))
     # Phase 6B: Opt-in structure-aware token-bounded chunking (disabled by default).
@@ -264,6 +275,36 @@ class Settings(BaseSettings):
     # Dense retrieval can be switched independently of the legacy chunk/message vectors.
     # Candidate profiles read from the additive chunk_embeddings sidecar table.
     RAG_DENSE_EMBEDDING_PROFILE: str = os.getenv("RAG_DENSE_EMBEDDING_PROFILE", "minilm")
+    # Explicit inference runtimes (backend/app/services/embedding_runtime.py). "pytorch" = Sentence Transformers
+    # on PyTorch CPU FP32; "onnx_fp32" = ONNX Runtime on an export of the same pinned weights, accepted only for
+    # profiles whose parity with stored vectors has been measured. Installing a package never changes these.
+    EMBEDDING_RUNTIME: str = os.getenv("EMBEDDING_RUNTIME", "pytorch")
+    RAG_DENSE_EMBEDDING_RUNTIME: str = os.getenv("RAG_DENSE_EMBEDDING_RUNTIME", "pytorch")
+    # Directory holding exported ONNX artefacts (<profile>@<revision>/ with onnx_manifest.json).
+    EMBEDDING_ONNX_DIR: str = os.getenv("EMBEDDING_ONNX_DIR", "")
+    EMBEDDING_ONNX_THREADS: int = int(os.getenv("EMBEDDING_ONNX_THREADS", "0"))
+    # Model artefact verification against committed SHA-256 manifests before loading:
+    # off | standard (sizes + hashes of files <= 64 MB) | full (hash every file; slower start).
+    EMBEDDING_INTEGRITY_CHECK: str = os.getenv("EMBEDDING_INTEGRITY_CHECK", "standard").strip().lower()
+    # Bounded embedding inference (embedding_scheduler.py). False restores the previous per-model lock.
+    EMBEDDING_SCHEDULER_ENABLED: bool = os.getenv("EMBEDDING_SCHEDULER_ENABLED", "True").lower() in ("true", "1", "yes")
+    EMBEDDING_MAX_QUEUED_QUERIES: int = int(os.getenv("EMBEDDING_MAX_QUEUED_QUERIES", "32"))
+    EMBEDDING_MAX_QUEUED_BULK: int = int(os.getenv("EMBEDDING_MAX_QUEUED_BULK", "8"))
+    EMBEDDING_QUERY_MAX_BATCH: int = int(os.getenv("EMBEDDING_QUERY_MAX_BATCH", "16"))
+    EMBEDDING_BULK_SLICE: int = int(os.getenv("EMBEDDING_BULK_SLICE", "4"))
+    EMBEDDING_QUERY_TIMEOUT_SECONDS: float = float(os.getenv("EMBEDDING_QUERY_TIMEOUT_SECONDS", "15"))
+    EMBEDDING_BULK_TIMEOUT_SECONDS: float = float(os.getenv("EMBEDDING_BULK_TIMEOUT_SECONDS", "900"))
+    # Load and warm the required embedding models in the background at startup; /health/ready reports
+    # not-ready until they are loaded, so the first question no longer pays the ~7 s BGE-M3 cold load.
+    EMBEDDING_PRELOAD: bool = os.getenv("EMBEDDING_PRELOAD", "True").lower() in ("true", "1", "yes")
+    # Dense candidate backend: "memory" (in-process exact NumPy, default), "pgvector_exact" or "pgvector_hnsw"
+    # (PostgreSQL-side search with the same access filters; see docs/PGVECTOR_RETRIEVAL_MIGRATION.md).
+    RAG_DENSE_BACKEND: str = os.getenv("RAG_DENSE_BACKEND", "memory").strip().lower()
+    RAG_PGVECTOR_CANDIDATES: int = int(os.getenv("RAG_PGVECTOR_CANDIDATES", "200"))
+    RAG_PGVECTOR_EF_SEARCH: int = int(os.getenv("RAG_PGVECTOR_EF_SEARCH", "100"))
+    # Per-profile retrieval thresholds as JSON, e.g. {"bge_m3": {"SIMILARITY_THRESHOLD": 0.55}}. A profile or
+    # name that is not listed uses the global value. See docs/SAP_BRIM_RETRIEVAL_ACCURACY_REPORT.md.
+    RAG_PROFILE_THRESHOLDS: str = os.getenv("RAG_PROFILE_THRESHOLDS", "")
     TOP_K: int = int(os.getenv("TOP_K", "50"))
     RERANK_TOP_K: int = int(os.getenv("RERANK_TOP_K", "4"))
     # Build the in-memory chunk index at startup and shortly after documents change, in a background
@@ -377,8 +418,6 @@ class Settings(BaseSettings):
     CRITICAL_FAILURE_CONFIDENCE_CAP: float = float(os.getenv("CRITICAL_FAILURE_CONFIDENCE_CAP", "0.49"))
 
     # Generation Contract & Context Packing Flags (Grounded RAG)
-    GROUNDED_GENERATOR_MODEL: str = os.getenv("GROUNDED_GENERATOR_MODEL", "qwen/qwen3.8-27b")
-    GROUNDED_TEMPERATURE: float = float(os.getenv("GROUNDED_TEMPERATURE", "0.15"))
     ANSWER_TEMPERATURE: float = float(os.getenv("ANSWER_TEMPERATURE", "0.10"))
     CONTEXT_PACKING_TOKEN_LIMIT: int = int(os.getenv("CONTEXT_PACKING_TOKEN_LIMIT", "3000"))
     CONTEXT_BASE_TOKEN_BUDGET: int = int(os.getenv("CONTEXT_BASE_TOKEN_BUDGET", "1500"))
@@ -387,7 +426,6 @@ class Settings(BaseSettings):
     # Set this to the immutable corpus/index release identifier when producing a quality benchmark.
     EVALUATION_CORPUS_VERSION: str = os.getenv("EVALUATION_CORPUS_VERSION", "")
     DEDUPE_SIMILARITY_THRESHOLD: float = float(os.getenv("DEDUPE_SIMILARITY_THRESHOLD", "0.85"))
-    PROMPT_PATH_GROUNDED_ANSWER: Path = (BASE_DIR / "app" / "prompts" / "grounded_answer.txt")
 
     # Tier Ranking Weights (relevance * tier_weight)
     TIER_WEIGHT_OFFICIAL_SAP: float = float(os.getenv("TIER_WEIGHT_OFFICIAL_SAP", "1.0"))
@@ -429,6 +467,60 @@ class Settings(BaseSettings):
     # Keep exactly one source location so ingestion results can be reconciled with
     # the on-disk inventory and an operator never has to guess which folder is live.
     DOCUMENTS_DIR: Path = (ROOT_DIR / "knowledge_base" / "documents") if (ROOT_DIR / "knowledge_base" / "documents").exists() else (BASE_DIR / "knowledge_base" / "documents")
+
+    # Knowledge Intelligence (backend/app/services/knowledge_intel): approval-based updates of the knowledge base
+    # from registered, authorized SAP sources. Off by default; nothing is fetched until a source is authorized.
+    KI_ENABLED: bool = os.getenv("KI_ENABLED", "False").lower() == "true"
+    # Seconds between scheduler ticks. One process holds the database lease and does the work; others wait.
+    KI_TICK_SECONDS: float = float(os.getenv("KI_TICK_SECONDS", "30"))
+    KI_LEASE_SECONDS: float = float(os.getenv("KI_LEASE_SECONDS", "120"))
+    KI_DEFAULT_SYNC_HOURS: int = int(os.getenv("KI_DEFAULT_SYNC_HOURS", "24"))
+    KI_MAX_SOURCES_PER_TICK: int = int(os.getenv("KI_MAX_SOURCES_PER_TICK", "3"))
+    KI_RETRY_BASE_MINUTES: float = float(os.getenv("KI_RETRY_BASE_MINUTES", "30"))
+    KI_MAX_BACKOFF_HOURS: float = float(os.getenv("KI_MAX_BACKOFF_HOURS", "24"))
+    KI_MAX_CONTENT_BYTES: int = int(os.getenv("KI_MAX_CONTENT_BYTES", str(10 * 1024 * 1024)))
+    # Approval window, and reminders while an update waits (0 = no reminders).
+    KI_APPROVAL_EXPIRY_HOURS: int = int(os.getenv("KI_APPROVAL_EXPIRY_HOURS", "168"))
+    KI_REMINDER_HOURS: int = int(os.getenv("KI_REMINDER_HOURS", "48"))
+    # Relevance below this (0-1, deterministic BRIM classifier) marks an update IRRELEVANT; no approval is asked.
+    KI_RELEVANCE_MIN: float = float(os.getenv("KI_RELEVANCE_MIN", "0.15"))
+    # Quality gate: a probe question built from the update must rank the new content within the top
+    # KI_PROBE_TOP_K of the active corpus. The similarity floor only rejects degenerate content; absolute cosine
+    # values do not measure relevance on BGE-M3 (unrelated BRIM text scores 0.46-0.64 against BRIM questions).
+    KI_PROBE_MIN_SIMILARITY: float = float(os.getenv("KI_PROBE_MIN_SIMILARITY", "0.30"))
+    KI_PROBE_TOP_K: int = int(os.getenv("KI_PROBE_TOP_K", "10"))
+    # Regression gate: baseline questions (JSONL with "query" and optional "gold_chunk_ids"). When the file is
+    # absent (it is not in the production image) the check is reported as not run, never as passed.
+    KI_REGRESSION_DATASET: str = os.getenv("KI_REGRESSION_DATASET", "backend/evaluation/datasets/dev_questions.jsonl")
+    KI_REGRESSION_QUESTIONS: int = int(os.getenv("KI_REGRESSION_QUESTIONS", "8"))
+    KI_MAX_REGRESSION_DROP: float = float(os.getenv("KI_MAX_REGRESSION_DROP", "0.10"))
+    KI_MAX_DISPLACEMENT: float = float(os.getenv("KI_MAX_DISPLACEMENT", "0.5"))
+    # Private copies of detected content awaiting a decision (never served, outside the documents folder).
+    KI_STAGING_DIR: str = os.getenv("KI_STAGING_DIR", "")
+    # Validation (embedding probes) waits while this many chat answers are running.
+    KI_DEFER_WHEN_ANSWERS_AT_LEAST: int = int(os.getenv("KI_DEFER_WHEN_ANSWERS_AT_LEAST", "4"))
+    # Email: "disabled" or "smtp_imap" (SMTP to send, IMAP to read replies). Credentials only from the environment.
+    KI_EMAIL_PROVIDER: str = os.getenv("KI_EMAIL_PROVIDER", "disabled").strip().lower()
+    KI_EMAIL_FROM: str = os.getenv("KI_EMAIL_FROM", "")
+    # Comma-separated. A reply is accepted only from an address listed here that belongs to an active admin account.
+    KI_EMAIL_ADMIN_RECIPIENTS: str = os.getenv("KI_EMAIL_ADMIN_RECIPIENTS", "")
+    KI_EMAIL_MODE: str = os.getenv("KI_EMAIL_MODE", "immediate").strip().lower()  # immediate | daily
+    KI_EMAIL_SMTP_HOST: str = os.getenv("KI_EMAIL_SMTP_HOST", "")
+    KI_EMAIL_SMTP_PORT: int = int(os.getenv("KI_EMAIL_SMTP_PORT", "587"))
+    KI_EMAIL_SMTP_SECURITY: str = os.getenv("KI_EMAIL_SMTP_SECURITY", "starttls").strip().lower()  # starttls | ssl
+    KI_EMAIL_IMAP_HOST: str = os.getenv("KI_EMAIL_IMAP_HOST", "")
+    KI_EMAIL_IMAP_PORT: int = int(os.getenv("KI_EMAIL_IMAP_PORT", "993"))
+    KI_EMAIL_IMAP_FOLDER: str = os.getenv("KI_EMAIL_IMAP_FOLDER", "INBOX")
+    KI_EMAIL_USERNAME: str = os.getenv("KI_EMAIL_USERNAME", "")
+    KI_EMAIL_PASSWORD: str = os.getenv("KI_EMAIL_PASSWORD", "")
+    KI_EMAIL_TIMEOUT_SECONDS: float = float(os.getenv("KI_EMAIL_TIMEOUT_SECONDS", "20"))
+    KI_EMAIL_POLL_SECONDS: int = int(os.getenv("KI_EMAIL_POLL_SECONDS", "120"))
+    KI_EMAIL_MAX_ATTEMPTS: int = int(os.getenv("KI_EMAIL_MAX_ATTEMPTS", "6"))
+    # The authserv-id your receiving mail server writes in Authentication-Results (e.g. mx.google.com). Replies
+    # are trusted only when that server reports dmarc=pass (or dkim=pass aligned with the sender's domain).
+    KI_EMAIL_TRUSTED_AUTHSERV_ID: str = os.getenv("KI_EMAIL_TRUSTED_AUTHSERV_ID", "")
+    # Public address of the web app, for links in emails (opening a link never approves anything).
+    KI_PUBLIC_APP_URL: str = os.getenv("KI_PUBLIC_APP_URL", "")
 
     # One settings file for the whole project: the repository-root .env, which Docker Compose
     # also reads for docker-compose.yml. Template: .env.example.

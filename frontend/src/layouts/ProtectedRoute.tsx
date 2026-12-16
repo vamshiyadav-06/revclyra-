@@ -3,6 +3,15 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { protectedRouteDecision } from './accountRouting';
 
+/** Full-page placeholder while the session is restored or a page's code is still downloading. */
+export function RouteLoading() {
+  return (
+    <div className="route-loading" role="status">
+      Connecting to RevClyra...
+    </div>
+  );
+}
+
 export function ProtectedRoute({
   children,
 }: {
@@ -12,11 +21,7 @@ export function ProtectedRoute({
   const { user, loading } = useAuth();
 
   if (loading) {
-    return (
-      <div className="route-loading" role="status">
-        Connecting to RevClyra...
-      </div>
-    );
+    return <RouteLoading />;
   }
 
   // Signed-out users go to the matching sign-in page; users with a temporary password must change it first.

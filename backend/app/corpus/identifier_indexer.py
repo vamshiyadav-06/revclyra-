@@ -18,7 +18,6 @@ TABLE_CANDIDATE_REGEX = re.compile(r"\b([A-Z][A-Z0-9_]{3,19})\b")
 # Known SAP prefixes and patterns for high precision
 KNOWN_TABLE_PREFIXES = ("DFKK", "FKK", "ERDK", "ERCH", "BUT", "TFK", "ACDOCA", "BSEG", "BKPF", "MARA", "VBAK", "VBAP", "EKKO", "EKPO", "FARR")
 KNOWN_TCODE_PREFIXES = ("FP", "FKK", "FARR", "SPRO", "SM", "SE", "VA", "ME", "MI", "XK", "FK", "OB")
-KNOWN_FM_PREFIXES = ("BAPI_", "RFKK", "FKK_")
 
 # Negative blacklist for common uppercase English/SAP acronyms that are NOT identifiers
 EXCLUDED_STRINGS = {
@@ -45,21 +44,6 @@ TIER_AUTHORITY_RANK = {
     "forum": 2,
     "self_authored": 1
 }
-
-
-def classify_identifier_type(ident: str) -> str:
-    """Classifies candidate exact string into type."""
-    if ident.startswith(KNOWN_FM_PREFIXES) or "BAPI" in ident:
-        return "report_or_fm"
-    if any(ident.startswith(p) for p in KNOWN_TABLE_PREFIXES):
-        return "table"
-    if any(ident.startswith(p) for p in KNOWN_TCODE_PREFIXES):
-        return "tcode"
-    if ident in {"ODI", "UTI", "CM_OBJECT_KEY", "IFRS15", "ASC606"}:
-        return "technical_object"
-    if "_" in ident and ident.isupper():
-        return "technical_object"
-    return "tcode" if (len(ident) <= 5 and any(c.isdigit() for c in ident)) else "technical_object"
 
 
 def extract_chunk_identifiers(chunk_text: str) -> List[Tuple[str, str]]:

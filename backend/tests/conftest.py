@@ -62,6 +62,12 @@ settings.REGISTRATION_ENABLED = True
 # No background index rebuilds racing the tests that ingest, delete or patch retrieval; tests of the
 # warm-up enable it explicitly.
 settings.RETRIEVAL_CACHE_WARMUP = False
+# Likewise no background embedding-model preload at app startup (TestClient runs the lifespan); tests of the
+# preload and readiness enable it explicitly.
+settings.EMBEDDING_PRELOAD = False
+# The documented default dense profile, whatever a developer's .env selects for local evaluation (for example
+# bge_m3); tests of other profiles set it explicitly. test_conftest_settings_isolation.py pins this.
+settings.RAG_DENSE_EMBEDDING_PROFILE = "minilm"
 
 # No in-process ingestion worker threads polling the test database; tests of the worker start one explicitly.
 settings.INGESTION_WORKER_MODE = "off"
@@ -198,6 +204,14 @@ def _reset_rate_limits():
     TestClient address cannot exhaust a budget across unrelated tests."""
     from backend.app.security.ratelimit import rate_limiter
     rate_limiter.reset()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_live_token_ratio():
+    """The live token figure's learned ratio is process-wide; every test starts from the documented default."""
+    from backend.app.services import token_meter
+    token_meter.reset_live_ratio()
     yield
 
 

@@ -5,6 +5,7 @@ from sqlalchemy.orm import relationship
 from backend.app.database import Base
 from backend.app.models.chunk import EmbeddingVector
 from backend.app.config import settings
+from backend.app.services.embedding_profiles import canonical_model_id
 
 class Message(Base):
     __tablename__ = "messages"
@@ -28,6 +29,8 @@ class Message(Base):
     # Estimated tokens this answer used and what a generic chatbot would have used (token_meter); NULL = unknown.
     tokens_used = Column(Integer, nullable=True)
     tokens_baseline = Column(Integer, nullable=True)
+    # What the answer was charged and shown as consumed (services/token_wallet.py); NULL for older answers.
+    tokens_charged = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
 
     chat = relationship("Chat", back_populates="messages")
@@ -41,5 +44,5 @@ class Message(Base):
 @event.listens_for(Message, "before_update")
 def set_embedding_provenance(_mapper, _connection, message):
     if message.embedding is not None:
-        message.embedding_model = settings.EMBEDDING_MODEL
+        message.embedding_model = canonical_model_id(settings.EMBEDDING_MODEL)
         message.embedding_version = settings.EMBEDDING_VERSION

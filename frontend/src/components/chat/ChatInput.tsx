@@ -90,7 +90,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isListening, setIsListening] = useState(false);
-  const [voiceSupported, setVoiceSupported] = useState(false);
+  // Browser support for SpeechRecognition; read during render, it never changes while the page is open.
+  const voiceSupported = typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showLinkInput, setShowLinkInput] = useState(false);
@@ -122,12 +123,6 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  // Detect browser support for SpeechRecognition
-  useEffect(() => {
-    const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
-    setVoiceSupported(!!SpeechRecognitionAPI);
   }, []);
 
   // Auto-resize textarea

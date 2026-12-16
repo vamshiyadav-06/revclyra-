@@ -122,6 +122,16 @@ def test_backup_verifies_the_dump_and_restore_check_only_drops_its_scratch_datab
     assert '"$generated" "$manifest"' in backup
 
 
+def test_restore_rehearsals_create_pgvector_as_superuser_before_restoring_as_the_app_role():
+    # Gate drill 2026-12-10: pg_restore --role=sap_brim_ai failed on "CREATE EXTENSION vector" (superuser only),
+    # so every rehearsal into a fresh scratch database failed. The extension must exist first.
+    for text in (_text("restore-check.sh"), (ROOT_DIR / "scripts/staging/test-recovery.sh").read_text(encoding="utf-8")):
+        create = text.index("CREATE EXTENSION IF NOT EXISTS vector")
+        assert create < text.index("--role=sap_brim_ai")
+        line = text[text.rfind("\n", 0, create):text.index("\n", create)]
+        assert "POSTGRES_USER" in line and "ON_ERROR_STOP=1" in line
+
+
 @pytest.mark.skipif(shutil.which('bash') is None, reason='bash not available')
 def test_staging_recovery_compares_non_hexadecimal_migration_revisions():
     text = (ROOT_DIR / 'scripts/staging/test-recovery.sh').read_text(encoding='utf-8')

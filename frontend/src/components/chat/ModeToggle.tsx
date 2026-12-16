@@ -1,6 +1,6 @@
 import React from 'react';
 import { Zap } from 'lucide-react';
-import type { ChatMode } from '../../types';
+import { nextChatMode, type ChatMode } from '../../types';
 
 interface ModeToggleProps {
   mode: ChatMode;
@@ -10,8 +10,6 @@ interface ModeToggleProps {
 }
 
 /** The RAG pipeline is the default; this button switches to the direct configured LLM path. */
-export const nextChatMode = (mode: ChatMode): ChatMode => (mode === 'sprint' ? 'scholar' : 'sprint');
-
 export const ModeToggle: React.FC<ModeToggleProps> = ({ mode, onModeChange, size = 'sm' }) => {
   const direct = mode === 'sprint';
   return (

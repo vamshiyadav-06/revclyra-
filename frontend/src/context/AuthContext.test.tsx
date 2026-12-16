@@ -22,7 +22,8 @@ vi.mock('../services/api', () => ({
   TOKEN_STORAGE_KEY: 'test-token-key',
 }));
 
-const { AuthProvider, useAuth } = await import('./AuthContext');
+const { useAuth } = await import('./AuthContext');
+const { AuthProvider } = await import('./AuthProvider');
 
 const captureAuth = () => {
   const onAuth = vi.fn<(auth: ReturnType<typeof useAuth>) => void>();

@@ -1507,6 +1507,7 @@ QUESTION TO ANSWER NOW:
                     **output_args,
                     timeout=_request_timeout(45.0)
                 )
+                token_meter.record_usage(getattr(response, "usage", None))
                 if response.choices and response.choices[0].message and response.choices[0].message.content:
                     finish_reason = getattr(response.choices[0], "finish_reason", None) or "stop"
                     meta.finish_reason = finish_reason
@@ -1609,6 +1610,7 @@ QUESTION TO ANSWER NOW:
                 **self._groq_output_args(model, system_prompt, continuation_prompt),
                 timeout=45.0,
             )
+            token_meter.record_usage(getattr(response, "usage", None))
             choice = response.choices[0] if response.choices else None
             text = (choice.message.content or "").strip() if choice is not None and choice.message is not None else ""
             return text or None
@@ -1639,6 +1641,7 @@ QUESTION TO ANSWER NOW:
                 ),
                 request_options={"timeout": 45.0}
             )
+            token_meter.record_usage(getattr(response, "usage_metadata", None))
             if response and response.text:
                 return response.text.strip()
         except Exception as e:
@@ -1668,6 +1671,7 @@ QUESTION TO ANSWER NOW:
                 max_tokens=8192,
                 timeout=_request_timeout(45.0)
             )
+            token_meter.record_usage(getattr(response, "usage", None))
             if response.choices and response.choices[0].message and response.choices[0].message.content:
                 return response.choices[0].message.content.strip()
         except Exception as e:
@@ -1725,6 +1729,7 @@ QUESTION TO ANSWER NOW:
                     ),
                     request_options={"timeout": _request_timeout(45.0)}
                 )
+                token_meter.record_usage(getattr(response, "usage_metadata", None))
                 finish_reason = "stop"
                 if response and response.candidates:
                     candidate = response.candidates[0]
@@ -1829,6 +1834,7 @@ QUESTION TO ANSWER NOW:
                     max_tokens=8192,
                     timeout=_request_timeout(45.0)
                 )
+                token_meter.record_usage(getattr(response, "usage", None))
                 if response.choices and response.choices[0].message and response.choices[0].message.content:
                     finish_reason = getattr(response.choices[0], "finish_reason", None) or "stop"
                     content = response.choices[0].message.content.strip()
@@ -1997,6 +2003,7 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
         except Exception as err:
             model_cooldowns.record_failure(slot.name, model_name, err)
             raise
+        token_meter.record_usage(getattr(response, "usage", None))
         if response.choices and response.choices[0].message:
             return response.choices[0].message.content
         return None
@@ -2433,6 +2440,10 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
                             yielded_any = True
                             partial_text += content
                             yield content
+                    # Groq reports the request's real prompt and completion tokens with the final chunk.
+                    usage = token_meter.chunk_usage(chunk)
+                    if usage is not None:
+                        token_meter.record_usage(usage)
                 if yielded_any:
                     if finish_reason == "length":
                         continuation = self._continue_groq(client, model, safe_system_prompt, safe_prompt, partial_text)
@@ -2518,9 +2529,12 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
                 )
                 yielded_any = False
                 partial_text = ""
+                usage = None
                 for chunk in stream_resp:
                     if _deadline_expired():
                         raise LLMStreamInterrupted(category="deadline")
+                    # Each chunk carries the running totals; the last one is the request's real usage.
+                    usage = getattr(chunk, "usage_metadata", None) or usage
                     try:
                         if chunk.text and (chunk.text.strip() or yielded_any):
                             yielded_any = True
@@ -2529,6 +2543,7 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
                     except Exception:
                         continue
                 if yielded_any:
+                    token_meter.record_usage(usage)
                     _stream_ms = round((time.perf_counter() - _stream_start) * 1000, 1)
                     set_current_llm_info("gemini", model_name)
                     logger.info(f"[LLM] Streaming completed in {_stream_ms}ms | Provider: gemini | Model: {model_name} | Status: completed")
@@ -2609,6 +2624,9 @@ Repair claim by claim. Keep every claim that is supported, with its evidence ID 
                             yielded_any = True
                             partial_text += text
                             yield text
+                    usage = token_meter.chunk_usage(chunk)  # OpenRouter adds usage to its final chunk
+                    if usage is not None:
+                        token_meter.record_usage(usage)
                 if yielded_any and finish_reason is None:
                     raise LLMStreamInterrupted(category="stream_incomplete")
                 if yielded_any and finish_reason == "length":

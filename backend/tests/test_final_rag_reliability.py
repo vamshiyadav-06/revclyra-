@@ -11,10 +11,12 @@ def test_unsupported_tcode_generation_and_fp03d_fp03e_fp08mp():
     ev = [
         {"evidence_id": "E1", "chunk_text": "FKKBIX_S executes individual billing in Convergent Invoicing."},
     ]
+    # FKKINV_MA (Invoicing, mass run) is a real transaction (sapdatasheet.org/abap/tran/fkkinv_ma.html, verified
+    # 2026-12-09) and is now in the registry; a real code still fails the gate when the evidence does not support it.
     for code in ("FKKINVBILL_REV_S", "FP03E", "FP08M", "FP08MP", "FKKBIX_MA", "FKKINV_MA"):
         assert code.lower() in set(extract_sap_identifiers(code))
         assert any(i.value == code for i in extract_identifiers(code))
-        assert sap_entity_service.is_known_sap_identifier(code) is False
+        assert sap_entity_service.is_known_sap_identifier(code) is (code == "FKKINV_MA")
         ver = grounding_service.verify_answer(f"What is {code}?", f"{code} executes mass processing [E1].", ev)
         assert ver["passes_grounding_gate"] is False
 

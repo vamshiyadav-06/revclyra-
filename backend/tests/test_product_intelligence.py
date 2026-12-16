@@ -429,5 +429,5 @@ def test_contextual_generation_uses_same_metering_and_persistence_in_all_endpoin
         )
         assert len(rows) == 4 and all(row.embedding is None for row in rows)
         assert rows[-1].source_type == "product_grounded" and rows[-1].tokens_used > 0
-        assert db.get(User, user.id).token_balance_milli < before
+        assert db.get(User, user.id).token_balance_milli == before  # questions about the product are free
     forbidden.assert_not_called()

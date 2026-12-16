@@ -1,5 +1,17 @@
 # Engineering decisions
 
+## 2026-12-09 — Embedding remediation decisions
+
+- **Keep both models and their pinned revisions** (BGE-M3 `5617a9f6…`, MiniLM `1110a243…`); no re-embedding. Option A of the audit.
+- **ONNX FP32 is accepted, but not the default.**
+  - It is accepted only for profiles with measured parity (vector cosine ≥ 0.9999998, top-10 overlap 1.0 incl. ONNX queries against stored PyTorch documents). Runtime is a deployment choice, not part of the vector key.
+  - Default stays PyTorch: ONNX is 3.6–4.3× faster for queries but not for documents, and uses about 0.5 GB more for BGE-M3.
+  - No INT8.
+- **Thresholds unchanged.** The calibrated, reranked score at 0.60 rejects all out-of-domain eval cases for both profiles; per-profile overrides exist for SME-backed changes only.
+- **Dense backend:** `memory` stays the default; `pgvector_hnsw` is offered for memory-bound deployments. SQL filters never replace the in-memory access mask.
+- **Guard changes only add removals.** A registry table presented as a transaction is always critical; an instruction's purpose verb must appear in the evidence for that identifier. Strict object matching is kept.
+- **Dedicated embedding service deferred** until more than one API replica, more than about 10 QPS sustained, or memory requires it.
+
 ## 2026-11-26 — Document ingestion runs through a persistent PostgreSQL queue
 
 Context: the owner asked for Super Admin uploads of any number of folders and documents, with "Process all documents" running a managed queue. It needs workload balancing, page segmentation of large documents, controlled concurrency, retries, live progress, checkpoint resume, duplicate detection, fault isolation and a queue that survives restarts. The chatbot must stay available throughout, and the owner asked for Pause/Resume. They asked for a "production-grade, scalable architecture" and left the how to Claude.

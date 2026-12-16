@@ -18,7 +18,6 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from backend.app.config import settings
 from backend.app.ingestion import resources
-from backend.app.security.log_safety import privacy_fingerprint
 
 try:
     import psutil  # type: ignore
@@ -290,7 +289,3 @@ def record_pdf_open(init_seconds: float) -> None:
     if tracker is not None:
         tracker.inc_pdf_open(1)
         tracker.add_stage("pdf_open_init_s", init_seconds)
-
-
-def make_doc_ref(filename: str) -> str:
-    return privacy_fingerprint(filename)

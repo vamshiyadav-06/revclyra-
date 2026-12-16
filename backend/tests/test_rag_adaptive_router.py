@@ -125,29 +125,49 @@ def test_no_hop_without_mode_or_trace(hop_env):
     assert len(calls) == 2 * len(ASPECTS)
 
 
-def test_hop_merge_keeps_higher_rerank_score(monkeypatch):
+def _scored_hop_service(monkeypatch, first_round, follow_up):
+    """first_round / follow_up: (chunk_id, rerank score) rows for the part queries and for the hop's queries."""
     service = RAGService()
 
     def retrieve(_db, query, top_k=None, allowed_groups=None):
-        return [{"chunk_id": "shared", "chunk_text": IDENTIFIER_TEXT, "score": 0.5, "rerank_score": 0.5}]
+        rows = first_round if query in ASPECTS else follow_up
+        return [dict(_passage(IDENTIFIER_TEXT, chunk_id=cid), score=score, rerank_score=score) for cid, score in rows]
 
-    def rerank(query, rows, top_n=4):
-        # The follow-up query (it starts with an identifier) scores the shared chunk higher.
-        score = 0.9 if query.split(" ", 1)[0].lower() in {"dfkkop", "dfkkko", "erdk", "but000", "vkont", "fp04", "fpe1"} else 0.5
-        return [dict(r, rerank_score=score) for r in rows], score, True
+    def rerank(_query, rows, top_n=4):
+        ranked = sorted((dict(r) for r in rows), key=lambda r: -r["rerank_score"])[:top_n]
+        return ranked, ranked[0]["rerank_score"] if ranked else 0.0, True
 
     monkeypatch.setattr(RAGService, "split_question_aspects", staticmethod(lambda q: list(ASPECTS)))
     monkeypatch.setattr(service.retrieval, "retrieve", retrieve)
     monkeypatch.setattr(reranking_service, "rerank_kb", rerank)
     monkeypatch.setattr(settings, "RAG_MAX_EXTRA_HOPS", 1)
     monkeypatch.setattr(settings, "RAG_MAX_HOP_QUERIES", 3)
-
     kept, _, _ = service._retrieve_aspect_evidence(
         None, "q", 5, mode=RetrievalMode.MULTI_HOP, trace=StageTrace(optional_budget_ms=3000)
     )
-    shared = [p for p in kept if p["chunk_id"] == "shared"]
-    assert len(shared) == 1
-    assert shared[0]["rerank_score"] == 0.9
+    return kept
+
+
+def test_hop_passages_never_outrank_the_first_round(monkeypatch):
+    """A follow-up ("<identifier> <part>") earns identifier bonuses, so its scores are not comparable with the
+    question's. They used to push the passage documenting the asked transaction out of the evidence, and the
+    transaction guard then removed the correct T-code from the answer."""
+    kept = _scored_hop_service(
+        monkeypatch,
+        first_round=[("first-a", 0.85), ("first-b", 0.82), ("answer", 0.81)],
+        follow_up=[("hop-1", 1.0), ("hop-2", 0.92), ("hop-3", 0.91)],
+    )
+    ids = [p["chunk_id"] for p in kept]
+    assert ids[:3] == ["first-a", "first-b", "answer"]
+    assert {"hop-1", "hop-2", "hop-3"} <= set(ids)   # the hop still adds its passages
+    scores = [p["rerank_score"] for p in kept]
+    assert scores == sorted(scores, reverse=True)    # later stages sort and slice by this score
+
+
+def test_hop_does_not_rescore_a_first_round_passage(monkeypatch):
+    kept = _scored_hop_service(
+        monkeypatch, first_round=[("best", 0.8), ("shared", 0.5)], follow_up=[("shared", 0.9)])
+    assert [(p["chunk_id"], p["rerank_score"]) for p in kept] == [("best", 0.8), ("shared", 0.5)]
 
 
 def test_lightweight_mode_retrieves_once_with_small_top_k(monkeypatch):

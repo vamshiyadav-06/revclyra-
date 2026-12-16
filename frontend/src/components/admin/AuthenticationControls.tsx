@@ -23,20 +23,17 @@ export const AuthenticationControls: React.FC = () => {
   const [issued, setIssued] = useState<{ email: string; key: string; expires_at: string } | null>(null);
   const spinner = useRefreshSpinner();
 
-  const refresh = useCallback(async () => {
-    setError(null);
-    try {
-      const [nextControls, nextLockouts] = await Promise.all([
-        apiAdminGetSecurityControls(), apiAdminListLoginLockouts(),
-      ]);
-      setControls(nextControls);
-      setLockouts(nextLockouts.users);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load authentication controls.');
-    } finally {
-      setLoaded(true);
-    }
-  }, []);
+  // State is only set when the requests settle, never synchronously inside the effect that loads it.
+  const refresh = useCallback(() => Promise.all([apiAdminGetSecurityControls(), apiAdminListLoginLockouts()])
+    .then(
+      ([nextControls, nextLockouts]) => {
+        setError(null);
+        setControls(nextControls);
+        setLockouts(nextLockouts.users);
+      },
+      (err: unknown) => setError(err instanceof Error ? err.message : 'Could not load authentication controls.'),
+    )
+    .finally(() => setLoaded(true)), []);
 
   useEffect(() => { void refresh(); }, [refresh]);
 

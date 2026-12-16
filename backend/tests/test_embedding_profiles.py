@@ -144,3 +144,64 @@ def test_candidate_profile_writes_sidecar_for_new_chunks_but_minilm_does_not(mon
     monkeypatch.setattr(embedding_storage.embedding_service, "embed_profile_batch",
                         lambda *_args, **_kwargs: pytest.fail("MiniLM ingestion must not create candidate vectors"))
     assert embedding_storage.build_active_profile_rows([chunk]) == []
+
+
+class _SignatureQuery:
+    def __init__(self, signature):
+        self.signature = signature
+
+    def filter(self, *_args):
+        return self
+
+    def one(self):
+        return self.signature
+
+
+class _SignatureSession(_ProfileSession):
+    """Two-column queries are the sidecar signature (count, newest created_at); others load vectors."""
+
+    def __init__(self, rows, signature):
+        super().__init__(rows)
+        self.signature = signature
+        self.vector_loads = 0
+
+    def query(self, *columns):
+        if len(columns) == 2:
+            return _SignatureQuery(self.signature)
+        self.vector_loads += 1
+        return _ProfileQuery(self.rows)
+
+
+def test_profile_matrix_is_not_reloaded_while_base_index_and_sidecar_rows_are_unchanged(monkeypatch):
+    """Revalidation every CACHE_VALIDATION_INTERVAL_SECONDS used to re-read every profile vector."""
+    from backend.app.services import retrieval_service as rs_module
+
+    monkeypatch.setattr(rs_module, "CACHE_VALIDATION_INTERVAL_SECONDS", -1.0)  # every call revalidates
+    service = RetrievalService()
+    profile = PROFILES["bge_m3"]
+    base = [{"chunk_id": "chunk-1", "embedding_compatible": True, "chunk_text": "Billable item"}]
+    service._cache_chunks = base
+    service._get_cache = lambda _db: (service._cache_chunks, np.ones((1, 384), np.float32), {}, {},
+                                      np.array([2]), 2.0, {})
+    row = ("chunk-1", [1.0] + [0.0] * (profile.dimensions - 1), profile.dimensions, profile.model,
+           profile.revision, profile.version, profile.preprocessing)
+    db = _SignatureSession([row], (1, "2026-12-09T10:00:00"))
+
+    first = service._get_profile_cache(db, "bge_m3")
+    second = service._get_profile_cache(db, "bge_m3")
+    assert db.vector_loads == 1
+    assert second[1] is first[1]
+
+    db.signature = (1, "2026-12-09T10:05:00")  # a backfill replaced a row
+    third = service._get_profile_cache(db, "bge_m3")
+    assert db.vector_loads == 2 and third[1] is not first[1]
+
+    service._cache_chunks = [dict(base[0])]  # the base index was rebuilt
+    service._get_profile_cache(db, "bge_m3")
+    assert db.vector_loads == 3
+
+    service._get_profile_cache(db, "bge_m3", force=True)
+    assert db.vector_loads == 4
+
+    service.invalidate_cache(rewarm_delay=0)
+    assert service._profile_sources == {}

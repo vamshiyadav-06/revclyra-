@@ -85,6 +85,7 @@ def _save_answer(db: Session, chat, query: str, answer: str, result: Dict[str, A
         llm_model=used_model,
         tokens_used=token_usage["used"] if token_usage else None,
         tokens_baseline=token_usage["baseline"] if token_usage else None,
+        tokens_charged=token_usage["cost"] if token_usage else None,
         embedding=None if result.get("source_type") in PRODUCT_SOURCE_TYPES else conversation_memory_service.embed_message_content(answer)
     )
     db.add(assistant_message)

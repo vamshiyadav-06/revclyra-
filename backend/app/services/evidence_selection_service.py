@@ -9,6 +9,7 @@ import re
 import logging
 from typing import List, Dict, Any, Optional
 from backend.app.config import settings
+from backend.app.services.retrieval_thresholds import retrieval_threshold
 from backend.app.services.query_terms import BASE_STOP_WORDS, contains_exact_word, query_tokens
 
 logger = logging.getLogger(__name__)
@@ -35,8 +36,10 @@ class EvidenceSelectionService:
     4. Selection of the strongest sufficient evidence set passed to answer generation.
     """
 
-    def __init__(self):
-        self.internal_threshold = settings.INTERNAL_EVIDENCE_THRESHOLD
+    @property
+    def internal_threshold(self) -> float:
+        # Resolved per call: the effective value depends on the active embedding profile.
+        return retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD")
 
     @staticmethod
     def _extract_query_tokens(query: str) -> List[str]:
