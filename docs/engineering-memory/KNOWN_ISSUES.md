@@ -1,5 +1,16 @@
 # Known issues
 
+## Embedding/retrieval remediation open items (2026-12-09)
+
+- **Not verified:** the Docker image build/start with the new bake step (`bake_embedding_models.py`) and the `/health/ready` health check. Build host C: was full; Docker Desktop crashed under memory pressure during the session.
+- **Transaction guard false removals:** about 40 % of *correct* T-code statements are removed when the code is in the evidence (`operation_not_evidenced`, strict object-word matching). This is fail-closed by design; relaxing it needs SME data and false-acceptance measurement.
+- **Unverified registry entries:** `FKKINV_M` and `FKKBIX_M` were not checked against SAP catalogues; FKKINV_MA is the verified mass-run code.
+- **KB content:** `00_Master_All_SAP_TCodes.pdf` p.37 lists the table COMM_PRODUCT as a T-code. The guard now blocks such claims, but the source PDF needs correction by the KB owner.
+- **Labels not SME-reviewed:** the 44-case eval set is agent-verified only, and the corpus is a 746-chunk stand-in, not the production KB.
+- **pgvector_hnsw latency:** at 50k chunks it costs about 2× `memory` end to end (two SQL round trips; the planner picks exact plans under group filters); `memory` stays the default.
+- **Memory limits:** API/worker limits are not certified on the production corpus (H-2 partial).
+- **Model file format:** BGE-M3 still loads `pytorch_model.bin` (hash-verified pickle); a safetensors switch was not evaluated.
+
 ## Parser isolation CI fix (2026-12-04)
 
 Reported CI six parser failures reproduced exactly with unchanged code by relocating the Linux Python3.12.16 executable/stdlib to /opt/hostedtoolcache/Python/3.12.16/x64: 6failed/1passed/2skipped,10.58s. Root cause: Landlock allowed /usr and /lib but excluded the managed interpreter's runtime libraries. Fixed only `backend/app/services/linux_parser_sandbox.py`: derive/deduplicate/canonicalize stdlib/platstdlib/purelib/platlib from sysconfig and allow read-only before restriction. No arbitrary sys.path/PYTHONPATH, prefix/home/repository-wide permission, sandbox bypass, resource increase, dependency/model/vector/production-data change.
