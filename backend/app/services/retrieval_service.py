@@ -1383,6 +1383,17 @@ class RetrievalService:
             "rrf_dedup_ms": rrf_dedup_ms,
         }
 
+    def knows_identifier(self, identifier: str) -> Optional[bool]:
+        """Does any published chunk contain `identifier` (or a longer name that contains it, so a wildcard such as
+        FKKBIX_* is known)? None when the index is not built or empty: then nothing can be said. In-memory only; it
+        answers yes or no for a code the caller already has and never returns passages."""
+        with self._cache_lock:
+            chunks = self._cache_chunks
+        if not chunks:
+            return None
+        needle = (identifier or "").lower()
+        return any(needle in chunk["text_lower"] for chunk in chunks)
+
     def documents_brim_identifier(
         self, db: Session, text: str, allowed_groups: Optional[FrozenSet[str]] = None, max_chunks: int = 20,
     ) -> bool:

@@ -660,6 +660,8 @@ class RAGService:
         ("<identifier> <part>") earns identifier bonuses in hybrid_search and rerank_kb, so its score is not a score
         for the part. The first-round part scores (and the weakest of them, the document match score) stay the
         inputs of the web-fallback and thin-evidence decisions.
+        For the same reason its passages are capped at the lowest first-round passage score: they fill the places
+        the first round left free and never push out, or rescore, a passage found for the question itself.
         Hard deadline (rag_stages/deadline.py): each follow-up's retrieval and rerank run in a worker and get only
         the optional budget that is left; the retrieval uses the worker's own database session, never `db`. A
         follow-up still running at the deadline is abandoned (its late result is never merged), and so is the hop
@@ -670,6 +672,11 @@ class RAGService:
         remaining = max(int(settings.RAG_MAX_HOP_QUERIES), 0)
         rounds = 0
         stop = False
+
+        def rank_score(item: Dict[str, Any]) -> float:
+            return float(item.get("rerank_score", item.get("score", 0)) or 0)
+
+        first_round_floor = min((rank_score(item) for item in merged.values()), default=0.0)
         for _ in range(max(int(settings.RAG_MAX_EXTRA_HOPS), 0)):
             ran = False
             for aspect in aspects:
@@ -687,6 +694,8 @@ class RAGService:
                         remaining -= 1
                         ran = True
                     if step.ranked is not None:
+                        for item in step.ranked:
+                            item["rerank_score"] = min(rank_score(item), first_round_floor)
                         merge_ranked(aspect, step.ranked)
                     if step.stop:
                         stop = True
@@ -924,7 +933,8 @@ class RAGService:
             verification = grounding_service.verify_answer(query, answer, passages, source_type=source_type)
         if effective_reference_mode():
             from backend.app.services.transaction_guard import guard_transaction_claims
-            transaction_guard = guard_transaction_claims(query, answer, passages)
+            transaction_guard = guard_transaction_claims(
+                query, answer, passages, knows_identifier=getattr(self.retrieval, "knows_identifier", None))
             answer = transaction_guard["answer"]
             if transaction_guard["applied"]:
                 verification = {**verification, "verification_status": "unverified", "passes_grounding_gate": False}

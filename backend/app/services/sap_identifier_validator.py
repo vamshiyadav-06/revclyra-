@@ -209,7 +209,39 @@ _STOP = {
     "this", "that", "these", "those", "you", "your", "we", "our", "then", "there", "which", "when", "where",
     "as", "into", "use", "used", "transaction", "table", "field", "sap", "s/4hana", "through", "also", "any",
     "not", "only", "if", "has", "have", "was", "were", "do", "does", "done", "per", "all", "such",
+    "their", "them",
 }
+# Words that only label an identifier as a transaction ("Transaction code: X", "T-code: X"); they state nothing the
+# evidence has to repeat in the same spelling.
+_TRANSACTION_LABEL = re.compile(r"\b(?:transaction\s+codes?|t[-\s]?codes?)\b", re.IGNORECASE)
+# Text before an identifier that names it as the transaction: "Transaction code: X", "**T-code:** `X`", "The transaction
+# code used to monitor items is X", and the later codes of such a list. The label must be the subject of the sentence,
+# so "Tables read by the transaction: X" and "The transaction data table is X" do not match.
+_TRANSACTION_SUBJECT = re.compile(
+    r"^[\W\d_]*(?:(?:the|a|this|your|sap|correct|standard|main|primary|required|relevant|recommended)\s+)*"
+    r"(?:transaction(?:\s+codes?|s)?|t[-\s]?codes?)\b"
+    r"(?P<middle>(?:(?!\b(?:tables?|fields?|structures?|is|are)\b)[^:;|])*?)"
+    r"(?:\b(?:is|are)\b|:|\s[\u2013\u2014-]\s)[\s*`'\":(]*"
+    r"(?:(?-i:/?[A-Z][A-Z0-9_/]+)[\s*`'\")]*(?:,|/|&|\band\b|\bor\b)[\s*`'\"(]*)*$",
+    re.IGNORECASE,
+)
+_RUN_DIRECTLY = re.compile(r"\b(?:run|execute|launch)\s+[*`'\"]*$", re.IGNORECASE)
+# What a passage calls the identifier: a catalogue card ("X SAP BRIM RAR | Database table | ...") or plain wording.
+_EVIDENCE_TABLE_LABEL = (r"(?:\b(?:database\s+)?table\s+{id}(?![A-Za-z0-9_])|"
+                         r"(?<![A-Za-z0-9_/]){id}(?:[^|.\d_]{{0,90}}\|\s*|\s+is\s+an?\s+)(?:database\s+)?table\b)")
+_EVIDENCE_TRANSACTION_LABEL = (r"(?:\b(?:transaction(?:\s+code)?|t-?code)\s*:?\s+{id}(?![A-Za-z0-9_])|"
+                               r"(?<![A-Za-z0-9_/]){id}(?:[^|.\d_]{{0,90}}\|\s*|\s+is\s+an?\s+)"
+                               r"(?:app\s*/\s*)?(?:sap\s+gui\s+)?(?:transaction|t-?code)\b)")
+# A launch step only says to open a transaction ("Run transaction X", "Enter X in the command field").
+_LAUNCH_VERB = re.compile(r"\b(?:run|execute|open|launch|start|call|access|enter|navigate|go)\b", re.IGNORECASE)
+_LAUNCH_WORDS = {
+    "run", "execute", "open", "launch", "start", "call", "access", "enter", "navigate", "type", "press", "choose",
+    "select", "log", "logon", "login", "command", "box", "bar", "menu", "screen", "easy", "gui", "system", "client",
+    "environment", "landscape", "application", "brim", "rar", "ecc", "erp", "add-on", "fi-ca", "fi-ra", "first", "next",
+    "again",
+}
+# Words for the kind of tool; a launch step may use one only when the evidence uses it for this identifier.
+_TOOL_WORDS = {"monitor", "workbench", "cockpit", "dashboard", "report"}
 _OBJECT_STOP_AT = {
     "via", "using", "with", "through", "by", "in", "on", "at", "from", "for", "so", "and", "then", "which",
     "that", "where", "when", "because", "if", "once", "after", "before", "transaction", "tcode", "t-code", "under",
@@ -232,6 +264,37 @@ OPERATION_FAMILIES: Dict[str, re.Pattern] = {
     "bill": re.compile(r"\b(bill(?:s|ed|ing)?)\b"),
     "invoice": re.compile(r"\b(invoic(?:e|es|ed|ing))\b"),
 }
+# Other words the evidence may use for a claimed operation. They are not operation words themselves: "check" and "set"
+# are too common in answers to be read as the claim.
+_SAME_OPERATION = {
+    "display": re.compile(r"\bcheck\w*\b"),
+    "reconcile": re.compile(r"\bcompar\w+\b"),
+    "maintain": re.compile(r"\bset(?:s|ting)?\b"),
+}
+# Everyday words for one purpose outside the operation families: a claim may use any word of its group.
+_SAME_PURPOSE = tuple(re.compile(rf"\b(?:{words})\w*", re.IGNORECASE) for words in (
+    "transfer|mov(?:e|ing)|send|sent|shift|replicat|cop(?:y|ie)|synchroni[sz]",
+    "compar|match|reconcil",
+    "check|verif|validat|analy[sz]|compar|reconcil|" + OPERATION_FAMILIES["display"].pattern[3:-3],
+    "upload|import(?!an)|load",
+    "calculat|determin|comput",
+    "clos(?:e|ing)|finali[sz]|lock",
+    "group|combin|bundl",
+    "reprocess|repeat|restart|process",
+    "find|locat|search",
+    "mark|flag|set(?!tl)|prepar",
+    "open|access|reach",
+    "prepar|creat|generat",
+    "post(?!pon)|book|record",
+    "archiv|stor(?:e|ing)",
+    "clean|delet|remov|purg",
+    "print",
+    "perform|execut|run|start|carr(?:y|ie)|process",
+    "manag|handl|maintain|administer|process",
+))
+# Words that only say something is carried out ("perform value adjustments"); they never name the object.
+_PERFORM_WORDS = {"perform", "performing", "execute", "executing", "run", "running", "start", "starting", "carry",
+                  "carrying", "out", "let", "lets", "allow", "allows", "enable", "enables"}
 _RELEASE_VERB = re.compile(r"\breleas\w+\b")
 # Object words that qualify without distinguishing ("reverse a *posted* document" is the document FP08 reverses;
 # a "mass run" and a "mass activity" are the same run). They are not required in the evidence unless nothing
@@ -274,6 +337,34 @@ _INSTRUCTION = re.compile(
 _PURPOSE_CLAUSE = re.compile(r"\b(?:in\s+order\s+)?to\s+([a-z]{3,})\b", re.IGNORECASE)
 _NOT_PURPOSE_VERBS = {"the", "this", "that", "these", "those", "your", "its", "their", "all", "each", "any", "and",
                       "for", "get", "see", "use", "run", "make", "help", "ensure", "avoid", "check"}
+# The purpose stated right after the identifier: "X to compare ...", "X is used for tracking ...", "X, which lets you
+# display ...". When there is one, it is the claim, and nouns or a previous step in the opening words are not.
+_STATED_PURPOSE = re.compile(
+    r"[\s*`'\")\],]*(?:\([^()]*\)[\s*`'\",]*)?(?:(?:and|which|that|it)\s+)*"
+    r"(?:(?:is|are|can\s+be)\s+(?:used|designed|intended)\s+"
+    r"|is\s+(?:the|an?)\s+(?:[a-z-]+\s+){0,2}?(?:tool|transaction|monitor|app|report)\s+(?:used\s+)?)?(?:in\s+order\s+)?"
+    r"(?:to\s+|for\s+(?!(?:miss|exist|pend|outstand|remain|correspond|follow|incom|outgo|ongo|account)ing\b)"
+    r"(?=[a-z]+ing\b)|(?:lets|allows|enables)\s+(?:you|users)\s+(?:to\s+)?)(?P<verb>[a-z]{3,})\b",
+)
+_TOPIC_HEAD = (r"(?:runs?|jobs?|errors?|issues?|problems?|failures?|mismatch(?:es)?|differences?|status(?:es)?|logs?|"
+               r"process(?:es)?|dates?|periods?|activit(?:y|ies)|transactions?|t-?codes?|programs?|reports?|apps?|"
+               r"screens?|cycles?)")
+# Operation words used as nouns before the identifier: "reconciliation", "the RAI monitor is", "posting errors".
+_TOPIC_NOUNS = (
+    re.compile(r"\b(?:reconcil|revers|cancel|delet|creat|activat|deactivat|generat|modif|collect|extract)\w*"
+               r"(?:ion|al)s?\b", re.IGNORECASE),
+    re.compile(r"\b(?:the|an?|this|standard)\s+(?:(?!(?:can|to|will|must|should|may|you|we|user|users)\b)[\w/-]+\s+){0,3}?"
+               r"(?P<noun>monitor|display|extract|report|posting|billing|invoicing|clearing)\s+"
+               rf"(?:(?:for\s+[^,.;:]{{1,60}}?\s+)?(?:is|are)\b|{_TOPIC_HEAD}\b)", re.IGNORECASE),
+    re.compile(r"\b(?:for|after|before|during|in|on|of|with|from)\s+(?:(?:the|an?|any|all)\s+)?(?:[\w/-]+\s+)?"
+               rf"(?P<noun>posting|billing|invoicing|clearing|invoice|display)\s+{_TOPIC_HEAD}\b", re.IGNORECASE),
+    re.compile(r"\b(?:other|related|similar|additional)\s+(?:[\w/-]+\s+){0,2}?(?P<noun>monitors)\b", re.IGNORECASE),
+)
+# A previous step or condition ("After the documents are posted, use X to ..."). A goal ("If you want to reverse ...",
+# "When reversing ...") is not one: it says what the identifier is for.
+_PREVIOUS_STEP = re.compile(
+    r"^[\W\d_]*(?:after|before|once|during|(?:if|when)(?!\s+\w+ing\b))\s+"
+    r"(?:(?!\b(?:to|want|wants|need|needs|wish)\b)[^,;:])+,", re.IGNORECASE)
 _MEANING_VERB = re.compile(
     r"\b(indicates?|represents?|means|denotes?|signif(?:y|ies)|flags?|marks?|stores?|controls?|holds?|is\s+the|"
     r"is\s+a|acts\s+as|serves\s+as|determines?|is\s+set\s+when|when\s+set|is\s+blocked\s+when)\b",
@@ -377,8 +468,73 @@ def _mask_parentheses(text: str) -> str:
     return text
 
 
+# "X posts invoices": an action in the third person with its object right after the identifier states the purpose as
+# well. "After X runs, ...", "X runs in the background" and "X runs are scheduled" name no object.
+_DIRECT_PURPOSE = re.compile(
+    r"[\s*`'\")\],]*(?:\([^()]*\)[\s*`'\"]*)?(?:\s|[:\u2013\u2014-]\s+)(?P<verb>[a-z]{3,}s)\s+"
+    r"(?!(?:in|on|at|as|by|for|with|from|to|and|or|but|every|daily|once|again|when|if|after|before|until|successfully|"
+    r"is|are|was|were|can|may|must|should|will|have|has|do|does|not)\b)(?=[\w*`/])")
+
+
+def _is_action(verb: str) -> bool:
+    return any(rx.fullmatch(verb) for rx in (*OPERATION_FAMILIES.values(), *_SAME_PURPOSE))
+
+
+def _stated_purpose(sentence: str, identifier: str) -> Tuple[Optional[re.Match], int]:
+    """(the purpose stated directly after a mention of the identifier, the start of that mention)."""
+    for m in re.finditer(rf"(?<![A-Za-z0-9_]){re.escape(identifier)}(?![A-Za-z0-9_])", sentence, re.IGNORECASE):
+        purpose = _STATED_PURPOSE.match(sentence, m.end())
+        if purpose and purpose.group("verb") not in _STOP:
+            return purpose, m.start()
+        direct = _DIRECT_PURPOSE.match(sentence, m.end())
+        if direct and _is_action(direct.group("verb")):
+            return direct, m.start()
+    return None, -1
+
+
+def _mask_opening_topic(sentence: str, start: int) -> str:
+    """Blank out, before the identifier, operation words that only name a topic, a tool or a previous step."""
+    opening = sentence[:start]
+
+    def blank(span: Tuple[int, int]) -> None:
+        nonlocal opening
+        opening = opening[:span[0]] + " " * (span[1] - span[0]) + opening[span[1]:]
+
+    previous = _PREVIOUS_STEP.match(opening)
+    if previous:
+        blank(previous.span())
+    for rx in _TOPIC_NOUNS:
+        for m in list(rx.finditer(opening)):
+            blank(m.span("noun") if "noun" in rx.groupindex else m.span())
+    return opening + sentence[start:]
+
+
+def _verb_stem(verb: str) -> re.Pattern:
+    """The words of the evidence that state this purpose: a synonym group, else the whole verb without its ending
+    ("compare", "comparing" -> "compar..."); a shorter prefix would let "trans" match "transaction"."""
+    for group in _SAME_PURPOSE:
+        if group.match(verb):
+            return group
+    if verb.endswith("ing") and len(verb) > 5:
+        verb = verb[:-3]
+        verb = verb[:-1] if verb[-1] == verb[-2] else verb
+    elif verb.endswith("e"):
+        verb = verb[:-1]
+    return re.compile(rf"\b{re.escape(verb)}\w*", re.IGNORECASE)
+
+
+def _names_purpose(clause: str, stem: re.Pattern, objects: Sequence[str]) -> bool:
+    """The clause has the purpose verb and at least half of the words that name its object."""
+    if not stem.search(clause):
+        return False
+    core, _ = _required_objects(objects)
+    terms = _evidence_terms(clause)
+    return 2 * sum(1 for o in core if o in terms) >= len(core)
+
+
 def _object_terms(text: str, verb_match: re.Match, identifiers: Sequence[str]) -> List[str]:
-    lowered = text.lower()
+    # The product name is removed from the evidence as well (_clean_operation_text); offsets stay unchanged.
+    lowered = re.sub(r"convergent\s+(?:invoicing|charging|mediation)", lambda m: " " * len(m.group(0)), text.lower())
     ids = {i.lower() for i in identifiers}
     terms: List[str] = []
     tail = lowered[verb_match.end():]
@@ -387,10 +543,17 @@ def _object_terms(text: str, verb_match: re.Match, identifiers: Sequence[str]) -
         # with the title, so words of the main clause are not read as the title's object.
         close = tail.find(")")
         tail = tail[:close] if close >= 0 else tail
+    # Noun use ("the standard monitor for inbound items"): the object follows "for".
+    tail = re.sub(r"^\s*for\s+", "", tail)
+    # "track and inspect inbound items", "to monitor and handle messages": both verbs share the object.
+    second = re.match(r"\s*(?:and|or)\s+([a-z]+)\s+", tail)
+    if second and (lowered[:verb_match.start()].endswith(" to ")
+                   or any(rx.fullmatch(second.group(1)) for rx in OPERATION_FAMILIES.values())):
+        tail = tail[second.end():]
     for tok in _tokens(tail)[:9]:
         if tok in _OBJECT_STOP_AT or tok in ids:
             break
-        if tok in _STOP or len(tok) <= 2:
+        if tok in _STOP or tok in _PERFORM_WORDS or len(tok) <= 2:
             continue
         terms.append(_norm(tok))
     if not terms:
@@ -398,7 +561,7 @@ def _object_terms(text: str, verb_match: re.Match, identifiers: Sequence[str]) -
         for tok in reversed(_tokens(lowered[:verb_match.start()])[-6:]):
             if tok in ids or tok in _OBJECT_STOP_AT:
                 break
-            if tok in _AUXILIARIES or tok in _STOP or len(tok) <= 2:
+            if tok in _AUXILIARIES or tok in _STOP or tok in _PERFORM_WORDS or len(tok) <= 2:
                 continue
             terms.insert(0, _norm(tok))
             if len(terms) >= 4:
@@ -604,6 +767,42 @@ class TechnicalCheck:
         return asdict(self)
 
 
+def _labelled_as_transaction(sentence: str, start: int) -> bool:
+    """The sentence names the identifier at `start` as the transaction ("Transaction code: X", "The T-code is X")."""
+    m = _TRANSACTION_SUBJECT.match(sentence[:start])
+    # "Transaction FP08: DFKKOP is updated" is about FP08; the code after the colon is not the transaction.
+    return bool(m) and not extract_identifiers(m.group("middle"))
+
+
+def _evidence_names_only_a_table(identifier: str, passages: Sequence[Dict[str, Any]]) -> bool:
+    """The passages call the identifier a table and none of them calls it a transaction."""
+    table, transaction = (re.compile(label.format(id=re.escape(identifier)), re.IGNORECASE)
+                          for label in (_EVIDENCE_TABLE_LABEL, _EVIDENCE_TRANSACTION_LABEL))
+    texts = [passage_text(p) for p in passages if not is_gap(p)]
+    return any(table.search(t) for t in texts) and not any(transaction.search(t) for t in texts)
+
+
+def _evidence_names_a_transaction(identifier: str, passages: Sequence[Dict[str, Any]]) -> bool:
+    label = re.compile(_EVIDENCE_TRANSACTION_LABEL.format(id=re.escape(identifier)), re.IGNORECASE)
+    return any(label.search(passage_text(p)) for p in passages if not is_gap(p))
+
+
+def _documented_letter_codes(sentence: str, passages: Sequence[Dict[str, Any]]) -> List[Identifier]:
+    """All-letter codes outside the registry ("SARA") look like ordinary abbreviations, so they count only when the
+    sentence states what they are for and the passages call them a transaction."""
+    return [Identifier(m.group(1), "identifier", m.start(1), m.end(1)) for m in _ALPHA_UPPER_TOKEN.finditer(sentence)
+            if not _is_excluded_code(m.group(1)) and m.group(1).lower() not in _MODULE_SCOPE
+            and _stated_purpose(sentence, m.group(1))[0] and _evidence_names_a_transaction(m.group(1), passages)]
+
+
+def _is_launch_step(sentence: str, identifiers: Sequence[str], windows: Sequence[EvidenceWindow]) -> bool:
+    """The sentence only says to open the transaction; any word that states a purpose or an effect disqualifies it."""
+    if not _LAUNCH_VERB.search(sentence):
+        return False
+    rest = set(content_terms(_TRANSACTION_LABEL.sub(" ", sentence), exclude=identifiers)) - _LAUNCH_WORDS
+    return rest <= _TOOL_WORDS and (not rest or any(rest <= _evidence_terms(w.text) for w in windows))
+
+
 def _registry_known(identifier: str) -> bool:
     try:
         return sap_entity_service.is_known_sap_identifier(identifier.lower())
@@ -648,9 +847,13 @@ class SAPIdentifierValidator:
             checks.append(self._check_path(clean, path, passages, limitation))
 
         identifiers = extract_identifiers(clean)
+        found = {i.value for i in identifiers}
+        identifiers += [i for i in _documented_letter_codes(clean, passages) if i.value not in found]
         id_values = [i.value for i in identifiers]
         for ident in identifiers:
-            conflict = self._registry_type_conflict(clean, ident, limitation)
+            if ident.id_type == "identifier" and _labelled_as_transaction(clean, ident.start):
+                ident.id_type = "transaction"
+            conflict = self._object_type_conflict(clean, ident, passages, limitation)
             if conflict is not None:
                 checks.append(conflict)
             component_conflict = self._registry_component_conflict(clean, ident, limitation)
@@ -728,31 +931,49 @@ class SAPIdentifierValidator:
         return None
 
     @staticmethod
-    def _registry_type_conflict(sentence: str, ident: Identifier, limitation: bool) -> Optional[TechnicalCheck]:
-        """A registry table presented as a transaction (or a registry transaction presented as a table).
+    def _object_type_conflict(sentence: str, ident: Identifier, passages: Sequence[Dict[str, Any]],
+                              limitation: bool) -> Optional[TechnicalCheck]:
+        """A table presented as a transaction (or a registry transaction presented as a table).
 
         The registry records object types verified from SAP object catalogues, so this needs no evidence: a
         passage that merely lists the name near the word "transaction" cannot turn a table into something a user
-        can run. Only a label written directly next to the identifier counts ("transaction COMM_PRODUCT",
-        "COMM_PRODUCT transaction"), so "COMM_PRODUCT is a table, not a transaction" is not a conflict. A
+        can run. For an object the registry does not know, the passages decide: it is a table when they call it one
+        and never call it a transaction.
+        Only a label written directly next to the identifier ("transaction COMM_PRODUCT", "COMM_PRODUCT
+        transaction"), a label that is the subject of the sentence ("Transaction code: COMM_PRODUCT") or an
+        instruction to run it counts, so "COMM_PRODUCT is a table, not a transaction" is not a conflict. A
         transaction is checked only against a preceding "table" label: "SE16 table X" names the table X.
         """
         if limitation:
             return None
         entity = SAP_TECHNICAL_ENTITIES.get(ident.value.lower())
         registered = {"tcode": "transaction", "table": "table"}.get((entity or {}).get("type"))
+        source = "the verified SAP object registry"
+        if entity is None and _evidence_names_only_a_table(ident.value, passages):
+            registered, source = "table", "the retrieved evidence"
         if registered is None:
             return None
         presented = "table" if registered == "transaction" else "transaction"
         before_rx, after_rx = next((b, a) for kind, b, a in IDENTIFIER_TYPE_HINTS if kind == presented)
         token = re.compile(rf"(?<![A-Za-z0-9_/]){re.escape(ident.value)}(?![A-Za-z0-9_])", re.IGNORECASE)
+        # "Access X: navigate to the transaction" - a launch step about X alone that calls it a transaction.
+        opened_as_transaction = bool(
+            re.search(r"\b(?:transaction|t-?code)\b", sentence, re.IGNORECASE)
+            and not re.search(r"\btables?\b", sentence, re.IGNORECASE)
+            and _is_launch_step(sentence, [ident.value], []))
         for m in token.finditer(sentence):
-            if before_rx.search(sentence[max(0, m.start() - 30):m.start()]) or (
-                    registered == "table" and after_rx.search(sentence[m.end():m.end() + 25])):
+            # Markdown between the label and the code ("transaction `X`") does not separate them.
+            before = sentence[:m.start()].rstrip(" *`'\"")
+            if before_rx.search(before[-30:]) or (
+                    registered == "table" and (
+                        after_rx.search(sentence[m.end():m.end() + 25])
+                        or _RUN_DIRECTLY.search(sentence[:m.start()])
+                        or _labelled_as_transaction(sentence, m.start())
+                        or opened_as_transaction)):
                 return TechnicalCheck(
                     sentence, ident.value, presented, "object_type", "object_type_conflict",
-                    f"{ident.value} is a {registered} in the verified SAP object registry, but the answer presents it "
-                    f"as a {presented}.", registry_known=True, critical=True)
+                    f"{ident.value} is a {registered} in {source}, but the answer presents it as a {presented}.",
+                    registry_known=entity is not None, critical=True)
         return None
 
     @staticmethod
@@ -905,15 +1126,25 @@ class SAPIdentifierValidator:
 
         # A parenthesised title ("FPR1 (Create Installment Plan) is used to ...") restates the name; the claim is the
         # main clause. Its verb wins when there is one (same offsets, so objects are read from the real sentence).
-        op = _operation_family(_mask_parentheses(sentence), anchor=ident.start) or _operation_family(
-            sentence, anchor=ident.start)
+        # Likewise "For reconciliation issues, use X to compare ..." claims "compare", not "reconcile".
+        purpose, mention = _stated_purpose(sentence, identifier)
+        claim_text = _mask_opening_topic(sentence, mention) if purpose else sentence
+        topic_skipped = claim_text != sentence
+        anchor = mention if topic_skipped else ident.start
+        op = _operation_family(_mask_parentheses(claim_text), anchor=anchor) or _operation_family(
+            claim_text, anchor=anchor)
         is_instruction = bool(_INSTRUCTION.search(sentence))
         contradiction = self._availability_conflict(sentence, windows, query)
 
         # 2. Operation claims ("use XK02 to remove the block", "FP03 manages collection items").
-        is_code_shaped = ident.id_type in ("transaction", "fiori_app") or (
+        # A code outside the registry is a transaction when the evidence calls it one; only its purpose is checked.
+        documented = bool(purpose) and not known and ident.id_type in (
+            "identifier", "transaction") and _evidence_names_a_transaction(identifier, passages)
+        is_code_shaped = documented or ident.id_type in ("transaction", "fiori_app") or (
             ident.id_type == "identifier" and (bool(re.search(r"\d", identifier)) or known)
         )
+        if is_code_shaped and windows and not contradiction and _is_launch_step(sentence, all_ids, windows):
+            return result("mention", "verified", f"The sentence only says to open {identifier}, which the evidence documents.")
         if op and (is_instruction or is_code_shaped):
             family, verb = op
             objects = _object_terms(sentence, verb, all_ids)
@@ -957,14 +1188,18 @@ class SAPIdentifierValidator:
 
         # 2b. An instruction whose purpose verb is outside the operation families ("use X to transfer raw data")
         # would otherwise fall through to word overlap, where shared nouns ("billable items") can pass a wrong
-        # purpose. The purpose verb itself must appear in the evidence about this identifier.
-        if is_instruction and is_code_shaped and windows:
-            purpose = _PURPOSE_CLAUSE.search(sentence, ident.end)
-            verb = purpose.group(1).lower() if purpose else None
-            if verb and verb not in _NOT_PURPOSE_VERBS:
-                # Whole verb minus a final "e" (create -> creat...): a short prefix would let "trans" match
-                # "transaction".
-                stem = re.compile(rf"\b{re.escape(verb[:-1] if verb.endswith('e') else verb)}\w*", re.IGNORECASE)
+        # purpose. The purpose verb must appear with its object in the evidence about this identifier. After a
+        # skipped topic the purpose is the only claim left, so it is checked whatever the verb or identifier type.
+        purpose_only = topic_skipped or documented
+        if windows and (purpose_only or (is_instruction and is_code_shaped)):
+            if not purpose_only:
+                purpose = _PURPOSE_CLAUSE.search(sentence, ident.end)
+            verb_at = purpose.span(1) if purpose else (0, 0)
+            verb = sentence[slice(*verb_at)].lower()
+            if verb and (purpose_only or verb not in _NOT_PURPOSE_VERBS):
+                stem = _verb_stem(verb)
+                objects = _object_terms(sentence, re.compile(re.escape(verb), re.IGNORECASE).match(sentence, verb_at[0]),
+                                        all_ids)
                 clauses = [self._isolate_identifier_row(_clause_around(w.text, lookup, span=220, anchor=w.anchor),
                                                         lookup)
                            for w in windows]
@@ -973,11 +1208,15 @@ class SAPIdentifierValidator:
                     if entry:
                         clauses.extend(u for u in _ENTRY_UNIT_SPLIT.split(entry[1])
                                        if u and not _UNIT_NEGATION.search(u))
-                if not any(stem.search(c) for c in clauses):
+                if not any(_names_purpose(c, stem, objects) for c in clauses):
                     said = " | ".join(c[:180] for c in clauses[:2])
                     return result("operation", "operation_not_evidenced",
                                   f"{identifier} appears in the evidence, but not for the claimed purpose "
-                                  f"('{verb}'). Evidence context: {said}", operation=verb)
+                                  f"('{verb}': {' '.join(objects) or 'unspecified object'}). Evidence context: {said}",
+                                  operation=verb)
+                if purpose_only:
+                    return result("operation", "verified", f"Evidence documents the stated purpose '{verb}' for "
+                                  f"{identifier}.", operation=verb)
 
         # 3. Field/indicator meaning claims: scope and literal values must not exceed what the evidence states.
         is_field = ident.id_type in ("field", "table_field") or ("_" in identifier and ident.id_type == "identifier")
@@ -1068,9 +1307,9 @@ class SAPIdentifierValidator:
         exclude: Sequence[str],
         isolate_for: Optional[str] = None,
     ) -> float:
+        if not content_terms(_TRANSACTION_LABEL.sub(" ", sentence), exclude=exclude):
+            return 1.0   # only the identifier and its label: no statement to compare
         terms = content_terms(sentence, exclude=exclude)
-        if not terms:
-            return 1.0
         best = 0.0
         for w in windows:
             w_text = (
@@ -1139,19 +1378,20 @@ class SAPIdentifierValidator:
         conjunct ("FPE2 changes an existing FI-CA document"), never its verb.
         """
         supported = []
-        rx = OPERATION_FAMILIES[family]
+        rx, same = OPERATION_FAMILIES[family], _SAME_OPERATION.get(family)
         core, scope = _required_objects(objects)
         needed = len(core) if len(core) <= 3 else int(len(core) * 0.75 + 0.5)
 
         def has_verb(text: str) -> bool:
-            return bool(rx.search(text)) or (
+            return bool(rx.search(text)) or bool(same and same.search(text)) or (
                 family == "unblock" and bool(_RELEASE_VERB.search(text)) and bool(_BLOCK_NOUN.search(text))
             )
 
         def has_verb_form(text: str) -> bool:
             # Entry sub-clauses: a nominalisation ("after the reversal the billing documents ...") names an event,
             # not the operation performed on the words around it.
-            return any(not m.group(0).endswith(_NOMINAL_SUFFIXES) for m in rx.finditer(text)) or (
+            return any(not m.group(0).endswith(_NOMINAL_SUFFIXES) for m in rx.finditer(text)) or bool(
+                same and same.search(text)) or (
                 family == "unblock" and bool(_RELEASE_VERB.search(text)) and bool(_BLOCK_NOUN.search(text))
             )
 
