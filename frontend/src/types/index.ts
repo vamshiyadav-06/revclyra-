@@ -11,6 +11,8 @@ export interface User {
   created_at?: string;
   /** Tokens left of the allowance (individual accounts). */
   token_balance?: number;
+  /** What the wallet is topped back up to every refill (backend TOKEN_ALLOWANCE). */
+  token_allowance?: number;
   /** Language answers are written in (Settings); `en` by default. */
   preferred_language?: string;
   /** Language questions are written in; empty/null means the same as the answer language. */
@@ -90,7 +92,7 @@ export interface TokenUsage {
   used: number;
   baseline: number;
   saved: number;
-  /** Free tokens this answer cost the user (0 to 1). */
+  /** Free tokens this answer cost the user: the input plus output tokens it consumed. */
   cost?: number;
 }
 

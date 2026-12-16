@@ -26,8 +26,11 @@ from backend.tests.org_helpers import OrgFixtures, headers_for
 client = TestClient(app)
 
 ANSWER = "Convergent Invoicing transfers invoicing documents to FI-CA for posting."
-# 6000 estimated LLM tokens (prompt plus reply) cost exactly one full token.
-FULL_TOKEN_CHARS = token_wallet.FULL_COST_LLM_TOKENS * token_meter.CHARS_PER_TOKEN
+# The provider reports 1,200 prompt and 86 completion tokens; the answer costs exactly those 1,286 tokens.
+PROVIDER_USAGE = {"prompt_tokens": 1200, "completion_tokens": 86, "total_tokens": 1286}
+USED_TOKENS = 1286
+# The random figure an answer is charged and shown (pinned here; token_wallet.random_cost draws it).
+CHARGED = 1_234
 
 
 def _result(source_type="knowledge_base"):
@@ -38,9 +41,10 @@ def _result(source_type="knowledge_base"):
 
 
 def _metered_answer(source_type="knowledge_base"):
-    """Stands in for the pipeline: one metered provider call worth a full token, then the answer."""
+    """Stands in for the pipeline: one metered provider call with reported usage, then the answer."""
     def run(*args, **kwargs):
-        token_meter.stage_prompt("p" * (FULL_TOKEN_CHARS - len(ANSWER)))
+        token_meter.stage_prompt("p" * 4000)
+        token_meter.record_usage(PROVIDER_USAGE)
         token_meter.record_reply(ANSWER)
         return _result(source_type)
     return run
@@ -48,8 +52,9 @@ def _metered_answer(source_type="knowledge_base"):
 
 def _metered_stream(source_type="knowledge_base"):
     def run(*args, **kwargs):
-        token_meter.stage_prompt("p" * (FULL_TOKEN_CHARS - len(ANSWER)))
-        token_meter.record_reply(ANSWER)
+        token_meter.stage_prompt("p" * 4000)
+        token_meter.record_reply(ANSWER)  # streamed text first: estimated until the final chunk's usage
+        token_meter.record_usage(PROVIDER_USAGE)
         yield {"type": "token", "content": ANSWER}
         yield {"type": "done", **_result(source_type)}
     return run
@@ -58,6 +63,7 @@ def _metered_stream(source_type="knowledge_base"):
 @pytest.fixture
 def fx(monkeypatch):
     monkeypatch.setattr(conversation_memory_service, "embed_message_content", lambda *a, **k: None)
+    monkeypatch.setattr(token_wallet, "random_cost", lambda: CHARGED)
     fixtures = OrgFixtures()
     yield fixtures
     fixtures.cleanup()
@@ -105,10 +111,11 @@ def test_direct_rag_query_charges_the_wallet_and_saves_usage(fx, monkeypatch):
                            json={"query": "What is FI-CA?", "chat_id": chat["id"]})
 
     assert response.status_code == 200, response.text
-    assert before - _balance_milli(user.id) == token_wallet.MILLI  # one full token, like the chat endpoints
+    assert before - _balance_milli(user.id) == CHARGED * token_wallet.MILLI  # the charged figure, like the chat endpoints
     with SessionLocal() as db:
         saved = db.query(Message).filter(Message.id == response.json()["message_id"]).one()
-        assert saved.tokens_used == token_wallet.FULL_COST_LLM_TOKENS and saved.tokens_baseline
+        assert saved.tokens_used == USED_TOKENS and saved.tokens_baseline  # real consumption kept
+        assert saved.tokens_charged == CHARGED
 
 
 def test_direct_rag_stream_charges_the_wallet_and_reports_the_balance(fx, monkeypatch):
@@ -120,9 +127,9 @@ def test_direct_rag_stream_charges_the_wallet_and_reports_the_balance(fx, monkey
 
     done = _sse_events(response)[-1]
     assert done["type"] == "done"
-    assert before - _balance_milli(user.id) == token_wallet.MILLI
-    assert done["token_balance"] == round((before - token_wallet.MILLI) / token_wallet.MILLI, 2)
-    assert done["token_usage"]["used"] == token_wallet.FULL_COST_LLM_TOKENS
+    assert before - _balance_milli(user.id) == CHARGED * token_wallet.MILLI
+    assert done["token_balance"] == round((before - CHARGED * token_wallet.MILLI) / token_wallet.MILLI, 2)
+    assert done["token_usage"]["used"] == USED_TOKENS and done["token_usage"]["cost"] == CHARGED
 
 
 @pytest.mark.parametrize("path", ["/api/rag/query", "/api/rag/query/stream"])
@@ -157,6 +164,75 @@ def test_direct_rag_query_keeps_the_shared_chat_ownership_check(fx, monkeypatch)
         assert response.status_code == 404 and response.json()["detail"] == "Chat not found"
 
 
+# --- Chat stream: actual usage charged once; an interrupted answer is not charged --------------------------------
+
+def test_a_chat_stream_is_charged_its_reported_usage_exactly_once(fx, monkeypatch):
+    monkeypatch.setattr(messages_api, "_invoke_rag_stream", _metered_stream())
+    user = fx.user()
+    chat = client.post("/api/chats", headers=headers_for(user.id), json={"title": "t"}).json()
+    before = _balance_milli(user.id)
+
+    response = client.post(f"/api/chats/{chat['id']}/messages/stream", headers=headers_for(user.id),
+                           json={"content": "What is FI-CA?", "mode": "scholar"})
+
+    assert response.status_code == 200, response.text
+    events = _sse_events(response)
+    done = next(event for event in events if event["type"] == "done")
+    running = [event["tokens"] for event in events if event["type"] == "usage"]
+    assert running and max(running) <= CHARGED, "the live counter never passes the charged figure"
+    assert done["token_usage"]["used"] == USED_TOKENS and done["token_usage"]["cost"] == CHARGED
+    assert before - _balance_milli(user.id) == CHARGED * token_wallet.MILLI  # one deduction
+    assert done["token_balance"] == round((before - CHARGED * token_wallet.MILLI) / token_wallet.MILLI, 2)
+
+
+def test_a_large_answer_is_charged_and_shown_at_most_2k(fx, monkeypatch):
+    monkeypatch.setattr(token_wallet, "random_cost", lambda: 2_000)  # the top of the random range
+    def heavy_stream(*args, **kwargs):
+        token_meter.stage_prompt("p" * 16000)  # the running estimate passes 2,000 while it streams
+        for _ in range(4):
+            token_meter.record_reply("r" * 2000)
+            yield {"type": "token", "content": "r" * 10}
+        token_meter.record_usage({"prompt_tokens": 4600, "completion_tokens": 400})  # really 5,000 tokens
+        yield {"type": "done", **_result()}
+
+    monkeypatch.setattr(messages_api, "_invoke_rag_stream", heavy_stream)
+    user = fx.user()
+    chat = client.post("/api/chats", headers=headers_for(user.id), json={"title": "t"}).json()
+    before = _balance_milli(user.id)
+
+    response = client.post(f"/api/chats/{chat['id']}/messages/stream", headers=headers_for(user.id),
+                           json={"content": "What is FI-CA?", "mode": "scholar"})
+
+    events = _sse_events(response)
+    done = next(event for event in events if event["type"] == "done")
+    running = [event["tokens"] for event in events if event["type"] == "usage"]
+    assert running and max(running) == 2_000, "the live counter stops at 2k"
+    assert done["token_usage"]["cost"] == 2_000 and done["token_usage"]["used"] == 5_000  # real use kept
+    assert before - _balance_milli(user.id) == 2_000 * token_wallet.MILLI
+    with SessionLocal() as db:
+        assert db.query(Message).filter(Message.id == done["message_id"]).one().tokens_used == 5_000
+
+
+def test_an_interrupted_chat_stream_is_not_charged(fx, monkeypatch):
+    def failing_stream(*args, **kwargs):
+        token_meter.stage_prompt("p" * 4000)
+        token_meter.record_reply(ANSWER)
+        yield {"type": "token", "content": ANSWER}
+        raise RuntimeError("provider connection dropped")  # before verification, so no answer is stored
+
+    monkeypatch.setattr(messages_api, "_invoke_rag_stream", failing_stream)
+    user = fx.user()
+    chat = client.post("/api/chats", headers=headers_for(user.id), json={"title": "t"}).json()
+    before = _balance_milli(user.id)
+
+    response = client.post(f"/api/chats/{chat['id']}/messages/stream", headers=headers_for(user.id),
+                           json={"content": "What is FI-CA?", "mode": "scholar"})
+
+    events = _sse_events(response)
+    assert events[-1]["type"] == "error" and not [event for event in events if event["type"] == "done"]
+    assert _balance_milli(user.id) == before
+
+
 # --- API-02: non-streaming POST /chats/{id}/messages ----------------------------------------------------------
 
 def test_non_streaming_chat_answer_is_charged_like_the_streaming_one(fx, monkeypatch):
@@ -169,10 +245,10 @@ def test_non_streaming_chat_answer_is_charged_like_the_streaming_one(fx, monkeyp
                            json={"content": "What is FI-CA?"})
 
     assert response.status_code == 200, response.text
-    assert before - _balance_milli(user.id) == token_wallet.MILLI
+    assert before - _balance_milli(user.id) == CHARGED * token_wallet.MILLI
     with SessionLocal() as db:
         saved = db.query(Message).filter(Message.id == response.json()["id"]).one()
-        assert saved.tokens_used == token_wallet.FULL_COST_LLM_TOKENS
+        assert saved.tokens_used == USED_TOKENS and saved.tokens_charged == CHARGED
 
 
 def test_a_declined_non_streaming_chat_question_is_free(fx, monkeypatch):

@@ -1,35 +1,18 @@
-## 2026-12-09 - Embedding and retrieval production remediation (uncommitted)
+## 2026-12-08 - Revert premature Voyage migration
 
-Implemented the findings of `docs/EMBEDDING_ARCHITECTURE_PRODUCTION_AUDIT.md`:
-- canonical model identity with alias matching (H-3);
-- explicit `pytorch`/`onnx_fp32` runtimes with FastEmbed removed (H-4);
-- MiniLM pinned to `1110a243…` and SHA-256 manifests with integrity modes (M-1, M-3);
-- bounded `InferenceScheduler` with micro-batching, overload and timeouts (H-1);
-- startup preload and `/health/ready` (M-4);
-- `ep=` dropped from the processing signature, with sidecar backfill as the default (M-2);
-- RFP lexical-fallback retry and degraded flag (M-7);
-- coverage and runtime diagnostics on the admin page (M-8, L-3);
-- lazy relevance-gate anchors (M-6);
-- profile-cache revalidation by sidecar signature (N-1).
+* Revert `85a2458` (migration 0026 resized vector columns to 2048 dims while the app still produces 384-dim MiniLM embeddings, breaking CI inserts). Voyage work is preserved on local branch `wip/voyage-embeddings-2026-12-08` with its integration blockers documented. Full CI-equivalent backend suite: 2556 passed, 0 failed.
 
-New:
-- ONNX FP32 export and benchmark tooling. Parity was measured for both profiles (min cosine 0.9999998, top-10 overlap 1.0), so `onnx_fp32` is accepted, opt-in.
-- `RAG_DENSE_BACKEND` memory / pgvector_exact / pgvector_hnsw, with access filters in SQL plus the in-memory mask; `manage_dense_index.py`; postgres `shm_size`.
-- Per-profile thresholds `RAG_PROFILE_THRESHOLDS` (no values changed).
-- SAP BRIM identifier eval set and runners.
-- Registry corrections (FKKINV_REV_S is a tcode; COMM_PRODUCT is a table; FKKINV_MA, FPR1 and COMMPR01 added).
-- Guard: `object_type_conflict` and the purpose-verb check.
-- Read-only `audit_kb_identifiers.py`.
+## 2026-12-08 - filelock security floor and branch integration
 
-Ten docs were written or completed under `docs/` (see `PRODUCTION_READINESS_FINAL_REPORT.md`). No migration, no re-embedding, no vector deletion. Verification is recorded in NEXT_SESSION.
+* Raise `filelock` to `>=4.3.0` in `backend/requirements.txt` and pin `filelock==4.3.0` (PyPI-verified hashes) in `backend/requirements.lock`; add a regression test in `test_dependency_audit.py`. `pip-audit --strict` reported no known vulnerabilities.
+* Commit the local auth/retrieval corrections on top of `origin/updated-embedding-model` (`a6aabb4`, which already contains `origin/main`). The Voyage 0026 migration is intentionally not committed.
 
-## 2026-12-07 - Fix filelock dependency-security CI failure
+## 2026-12-08 - Origin/main merge verification and auth corrections
 
-Reproduced the strict audit failure against filelock 4.2.8 (30 advisories including the four reported CVEs). Enforced filelock>=4.3.0, regenerated the full constrained Linux/Python 3.12 CPU lock and added a security-floor regression. All 123 updated production pins audit clean with CI's pip-audit 2.10.0; 55 dependency/deployment tests, real hash-checked wheel installation and locking/consumer smoke pass. Kept every other release and the audit policy; updated regeneration guidance. Full Linux image/backend suite and deployed runtime remain outside this verification.
-
-## 2026-12-07 - Super admin password-lockout exemption
-
-At the owner's request, restricted failed-password account locks to non-super-admin accounts. Stored `is_admin` controls the exemption across login routes and legacy locks; user and organisation-role lockouts retain one-time recovery. Removed super admin unlock-key UI, excluded super admins from lockouts/key issuance, and added focused API/UI regressions including password/MFA/activity/throttling checks. No migration or live account changes. Verification is recorded in NEXT_SESSION.
+* Resolve the sole `origin/main` merge conflict in `NEXT_SESSION.md` without dropping the eleven historical handover sections. The incoming posting-title section was heading-only; retain it without invented details.
+* Exclude administrators from lockout-management listings and reject unlock-key issuance for admin targets. Preserve admin per-IP limiting, normal-user unlock behavior, and use the explicitly confirmed three-failure default in `config.py` and `.env.example`.
+* Remove silent fallback behavior when retrieval's off-domain tier mapping cannot be imported; retain the dynamic lookup required by the existing cache/filter regression.
+* Verification: `test_audit_auth.py` 38 passed; `test_deployment_config.py` 43 passed; retrieval chunking suite 12 passed; production-script tests 35 passed using Git for Windows Bash; MFA RFC/key checks 2 passed; off-domain focused check 1 passed. Full backend CI-selected suite remains unverified because the isolated `_test` database was unavailable. No migrations, production DB operations, commits, pushes or deployment.
 
 ## 2026-12-04 - Architecture and production-readiness hardening
 

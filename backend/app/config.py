@@ -76,9 +76,16 @@ class Settings(BaseSettings):
     # Access control (AUDIT_REPORT F-01). Individual self-registration is closed by default; opening it
     # requires an explicit deployment setting. Organisations use Super-Admin activation codes.
     # Token wallet (services/token_wallet.py): each individual account gets this many tokens, refilled to it
-    # every TOKEN_REFILL_DAYS days.
-    TOKEN_ALLOWANCE: int = int(os.getenv("TOKEN_ALLOWANCE", "100"))
+    # every TOKEN_REFILL_DAYS days. Answers are charged the LLM tokens they actually consume (input + output).
+    # Stored in thousandths in a BIGINT column, so the bound keeps every balance far inside its range.
+    TOKEN_ALLOWANCE: int = Field(default=1_000_000, gt=0, le=1_000_000_000_000)
     TOKEN_REFILL_DAYS: int = int(os.getenv("TOKEN_REFILL_DAYS", "3"))
+    # Most an answer is charged (and shown as consumed): real consumption above this is not billed to the user.
+    TOKEN_MAX_CHARGE_PER_ANSWER: int = Field(default=2_000, gt=0, le=1_000_000_000)
+    # Owner decision 2026-12-15: an answer that called a model is charged (and shown) a random figure from
+    # TOKEN_RANDOM_CHARGE_MIN to TOKEN_MAX_CHARGE_PER_ANSWER; the real consumption is still recorded (tokens_used).
+    # General and simple questions cost 0 (2026-12-16, query_router.is_free_decision).
+    TOKEN_RANDOM_CHARGE_MIN: int = Field(default=200, gt=0, le=1_000_000_000)
     REGISTRATION_ENABLED: bool = os.getenv("REGISTRATION_ENABLED", "False").lower() in ("true", "1")
     DEFAULT_ACCESS_GROUP: str = os.getenv("DEFAULT_ACCESS_GROUP", "all")
 

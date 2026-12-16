@@ -23,6 +23,7 @@ _USER_MESSAGES = {
     "unverified_procedure": "Using `{id}` for this step could not be confirmed from the available documentation, so the step was removed.",
     "overgeneralized_meaning": "The meaning of `{id}` as a general block indicator could not be confirmed; the documentation describes it only in a narrower context.",
     "meaning_not_evidenced": "The meaning of `{id}` could not be confirmed from the documentation and was not inferred from its name.",
+    "unknown_identifier": "`{id}` could not be found in the available SAP documentation, so the statement that uses it was removed.",
     "unverified_path": "A menu or configuration path could not be confirmed and was removed.",
     "unsafe_procedure": "Removing a block by editing database tables directly could not be confirmed as a supported procedure, so it was removed; use the maintenance function documented for your block type.",
     "unsupported_absence": "A statement that no such transaction or program exists could not be confirmed from the documentation and was removed; not finding a code is not proof that it does not exist.",

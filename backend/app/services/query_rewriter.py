@@ -331,6 +331,7 @@ class QueryRewriter:
                             temperature=0.0,
                             max_tokens=100
                         )
+                        token_meter.record_usage(getattr(res, "usage", None))
                         token_meter.record_reply(res.choices[0].message.content)
                         rewritten = res.choices[0].message.content.strip().strip('"\'')
                         if rewritten and len(rewritten) > 3:

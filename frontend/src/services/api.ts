@@ -657,7 +657,9 @@ export interface StreamCallbacks {
   onStatus?: (status: StreamStatus) => void;
   onMetadata?: (meta: StreamMetadata) => void;
   onToken?: (token: string) => void;
-  /** Running token estimate for this answer; only ever grows. The final figures arrive in done's token_usage. */
+  /** Running token count for this answer: provider-reported tokens, plus an estimate for a reply still streaming,
+   *  so it can be corrected (also downwards) when the provider's count arrives. The final figure is done's
+   *  token_usage.used. */
   onUsage?: (tokens: number) => void;
   onDone?: (meta: StreamMetadata, fullAnswer?: string) => void;
   onError?: (err: any) => void;

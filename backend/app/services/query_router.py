@@ -73,6 +73,26 @@ class QueryRoutingDecision:
     original_query: Optional[str] = None
 
 
+# Questions that are not SAP work: small talk, general questions, clarifying replies and questions about the product.
+_GENERAL_ROUTES = frozenset({
+    QueryRoute.EMOTIONAL_CASUAL, QueryRoute.GENERAL, QueryRoute.OUT_OF_DOMAIN, QueryRoute.CLARIFICATION,
+    QueryRoute.PRODUCT_IDENTITY, QueryRoute.COMPANY_INFORMATION, QueryRoute.PRODUCT_CAPABILITIES,
+    QueryRoute.KNOWLEDGE_DESCRIPTION, QueryRoute.PRODUCT_LIMITATIONS, QueryRoute.MODEL_INFORMATION,
+    QueryRoute.CONFIDENTIAL_INFORMATION_REQUEST,
+})
+
+
+def is_simple_sap_decision(decision: QueryRoutingDecision) -> bool:
+    """A definition or overview question, also when it comes with an emotional remark."""
+    return decision.route == QueryRoute.SIMPLE_SAP or (
+        decision.route == QueryRoute.MIXED_QUERY and decision.technical_route == QueryRoute.SIMPLE_SAP)
+
+
+def is_free_decision(decision: QueryRoutingDecision) -> bool:
+    """General and simple questions cost no tokens (owner decision 2026-12-16). A request for a file is neither."""
+    return not decision.output_formats and (decision.route in _GENERAL_ROUTES or is_simple_sap_decision(decision))
+
+
 class QueryRouter:
     """
     Intelligent Query Router determining the processing path for all user messages.

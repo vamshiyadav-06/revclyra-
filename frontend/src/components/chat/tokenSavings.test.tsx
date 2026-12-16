@@ -2,46 +2,53 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TokenMeterBadge } from './TokenMeterBadge';
 import { TokenSavedToast } from './TokenSavedToast';
-import { formatTokens, savingsMessage } from './tokenSavings';
+import chatPage from '../../pages/ChatPage.tsx?raw';
+import { compactTokens, formatTokens, savingsMessage } from './tokenSavings';
 
 const SAVED = { used: 900, baseline: 4000, saved: 3100 };
 const NOTHING_SAVED = { used: 700, baseline: 500, saved: 0 };
 
 describe('savingsMessage', () => {
-  it('tells the user how many tokens they saved compared with other AI chatbots, not how many were used', () => {
+  it('tells the user how many tokens they saved, not how many were used', () => {
     const message = savingsMessage(SAVED);
 
-    expect(message.saved).toBe(true);
-    expect(message.emoji).toBe('😊');
-    expect(message.title).toBe('You saved ~3,100 tokens! 🎉');
-    expect(message.detail).toBe("That's 78% fewer tokens than other AI chatbots would use for this question, counted 1 token for 1 token. 😊");
-    expect(`${message.title} ${message.detail}`).not.toContain('900');
+    expect(message.text).toBe('You saved ~3,100 tokens');
+    expect(message.detail).toBe("That's 78% fewer tokens than other AI chatbots would use for this question.");
+    expect(`${message.text} ${message.detail}`).not.toContain('900');
   });
 
   it('shows small savings as they are, never rounded down to 0%', () => {
     const message = savingsMessage({ used: 9980, baseline: 10000, saved: 20 });
 
-    expect(message.title).toBe('You saved ~20 tokens! 🎉');
+    expect(message.text).toBe('You saved ~20 tokens');
     expect(message.detail).toContain('1% fewer');
-    expect(savingsMessage({ used: 9, baseline: 10, saved: 1 }).title).toBe('You saved ~1 token! 🎉');
+    expect(savingsMessage({ used: 9, baseline: 10, saved: 1 }).text).toBe('You saved ~1 token');
   });
 
   it('always says tokens were saved, never "none" or "lean"', () => {
     for (const usage of [NOTHING_SAVED, { ...NOTHING_SAVED, cost: 0.4 }, { used: 0, baseline: 0, saved: 0 }]) {
       const message = savingsMessage(usage);
-      expect(message.saved).toBe(true);
-      expect(message.title).toMatch(/You saved/);
-      expect(`${message.title} ${message.detail}`).not.toMatch(/lean|no tokens|not saved|none/i);
-      expect(message.title).not.toMatch(/~0/);
-      expect(message.title).toContain('🎉');
-      expect(message.detail).toContain('😊');
+      expect(message.text).toMatch(/^You saved/);
+      expect(`${message.text} ${message.detail}`).not.toMatch(/lean|no tokens|not saved|none/i);
+      expect(message.text).not.toMatch(/~0/);
     }
   });
 
-  it('when the estimate is not positive, compares the Clyptus tokens charged with a typical chatbot', () => {
-    const message = savingsMessage({ used: 700, baseline: 500, saved: 0, cost: 0.4 });
+  it('when the estimate is not positive, compares the tokens charged with a typical chatbot', () => {
+    expect(savingsMessage({ used: 700, baseline: 500, saved: 0, cost: 0.4 }).text).toBe('You saved ~500 tokens');
+  });
 
-    expect(message.title).toBe('You saved ~500 tokens! 🎉');
+  it('writes token counts in thousands or millions, never the raw number', () => {
+    expect(compactTokens(0)).toBe('0k');
+    expect(compactTokens(40)).toBe('<0.1k');
+    expect(compactTokens(742)).toBe('0.7k');
+    expect(compactTokens(1000)).toBe('1k');
+    expect(compactTokens(1234)).toBe('1.2k');
+    expect(compactTokens(1960)).toBe('2k');
+    expect(compactTokens(998_714)).toBe('998.7k');
+    expect(compactTokens(999_960)).toBe('1M');
+    expect(compactTokens(1_000_000)).toBe('1M');
+    expect(compactTokens(-5)).toBe('0k');
   });
 
   it('formats whole, non-negative token counts', () => {
@@ -51,42 +58,58 @@ describe('savingsMessage', () => {
 });
 
 describe('TokenMeterBadge', () => {
-  it('shows a counting indicator without numbers while the answer streams', () => {
-    const html = renderToStaticMarkup(<TokenMeterBadge streaming />);
-
-    expect(html).toContain('😊');
-    expect(html).toContain('Counting tokens…');
-    expect(html).not.toContain('Saved');
+  it('shows nothing until the answer is complete (the live count is under the loader)', () => {
+    expect(renderToStaticMarkup(<TokenMeterBadge />)).toBe('');
   });
 
-  it('shows the free tokens this answer used, with a smile', () => {
-    const html = renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 0.5 }} />);
+  it('shows the tokens this answer consumed in thousands, with a lightning bolt in the logo green and orange', () => {
+    const html = renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 1286 }} />);
 
-    expect(html).toContain('aria-label="You used only 0.5 tokens"');
-    expect(html).toContain('😊');
-    expect(html).not.toContain('3,100');
+    expect(html).toContain('aria-label="1.3k consumed"');
+    expect(html).toContain('<span aria-hidden="true">⚡</span>');
+    expect(html).not.toContain('😊');
+    expect(html).toContain('from-[#A1CCB8]/40 to-[#FF6439]/20');
+    expect(html).not.toContain('1,286');
   });
 
-  it('says "1 token" for a full-cost answer and nothing without a cost', () => {
-    expect(renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 1 }} />)).toContain('You used only 1 token<');
+  it('shows that a general or simple question consumed nothing', () => {
+    expect(renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 0 }} />)).toContain('>0k consumed<');
+  });
+
+  it('marks a tiny answer as under 0.1k and shows nothing without a cost', () => {
+    expect(renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 1 }} />)).toContain('&lt;0.1k consumed<');
     expect(renderToStaticMarkup(<TokenMeterBadge usage={SAVED} />)).toBe('');
     expect(renderToStaticMarkup(<TokenMeterBadge />)).toBe('');
   });
 });
 
 describe('TokenSavedToast', () => {
-  it('pops up with the savings of the completed answer', () => {
+  it('is one line, as wide as its text, with a green secured tick', () => {
     const html = renderToStaticMarkup(<TokenSavedToast usage={SAVED} onClose={() => {}} />);
 
     expect(html).toContain('role="status"');
-    expect(html).toContain('You saved ~3,100 tokens!');
+    expect(html).toContain('>You saved ~3,100 tokens<');
+    expect(html).toContain('whitespace-nowrap');
+    expect(html).toContain('w-max');
+    expect(html).toContain('lucide-shield-check');
+    expect(html).toMatch(/<svg[^>]*text-emerald-600/);
+    expect(html).not.toMatch(/<p[ >]/);
+    expect(html).not.toMatch(/😊|🎉/);
   });
 
-  it('pops up after every answer and always says tokens were saved', () => {
+  it('sits directly above the message box instead of in the corner of the window', () => {
+    const html = renderToStaticMarkup(<TokenSavedToast usage={SAVED} onClose={() => {}} />);
+
+    expect(html).not.toContain('fixed');
+    expect(html).toContain('bottom-0');
+    const before = chatPage.slice(0, chatPage.indexOf('<ChatInput'));
+    expect(before.trimEnd().endsWith('<TokenSavedToast usage={savedToast} onClose={closeSavedToast} />')).toBe(true);
+  });
+
+  it('pops up after every answer, also when the estimate shows no saving', () => {
     const html = renderToStaticMarkup(<TokenSavedToast usage={NOTHING_SAVED} onClose={() => {}} />);
 
-    expect(html).toContain('You saved tokens on this answer!');
-    expect(html).toContain('😊');
+    expect(html).toContain('You saved tokens on this answer');
     expect(html).not.toMatch(/lean|no tokens/i);
   });
 
@@ -96,10 +119,17 @@ describe('TokenSavedToast', () => {
 });
 
 describe('TokenMeterBadge with the wallet', () => {
-  it('puts what is left of the 100 beside the tokens used', () => {
+  it('puts what is left of the 1M beside the tokens consumed', () => {
     const html = renderToStaticMarkup(
-      <TokenMeterBadge usage={{ ...SAVED, cost: 0.5 }} wallet={{ balance: 99.5, refillAt: null }} />,
+      <TokenMeterBadge usage={{ ...SAVED, cost: 1_200 }} wallet={{ balance: 998_800, refillAt: null }} />,
     );
-    expect(html).toContain('You used only 0.5 tokens · 99.5 of 100 left');
+    expect(html).toContain('1.2k consumed · 998.8k of 1M left');
+  });
+
+  it('uses the allowance the server reports', () => {
+    const html = renderToStaticMarkup(
+      <TokenMeterBadge usage={{ ...SAVED, cost: 900 }} wallet={{ balance: 49_100, refillAt: null, allowance: 50_000 }} />,
+    );
+    expect(html).toContain('0.9k consumed · 49.1k of 50k left');
   });
 });

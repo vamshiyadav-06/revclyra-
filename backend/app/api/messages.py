@@ -32,7 +32,7 @@ from backend.app.services.product_intelligence import PRODUCT_SOURCE_TYPES
 from backend.app.services.llm_service import (
     SPRINT_CASUAL_SYSTEM_PROMPT, UNAVAILABLE_RESPONSE, filter_generated_links, generation_context, llm_service, with_generation_context,
 )
-from backend.app.services.query_router import QueryRoute, query_router
+from backend.app.services.query_router import QueryRoute, is_simple_sap_decision, query_router
 from backend.app.services.intent_analyzer import intent_analyzer
 from backend.app.services import document_generator
 from backend.app.services.grounding_service import grounding_service
@@ -184,12 +184,13 @@ def _require_tokens(db: Session, user: User) -> None:
 
 
 def _charge_tokens(db: Session, user: User, token_usage: Dict[str, Any]) -> Optional[float]:
-    """Charge the answer to the user's free tokens; the new balance, or None for unmetered accounts."""
-    token_usage["cost"] = token_wallet.cost_tokens(token_usage["used"])
+    """Charge the answer's figure (token_usage["cost"], drawn by _answer_token_usage) to the user's free tokens;
+    the new balance, or None for unmetered accounts."""
+    token_usage.setdefault("cost", token_wallet.random_cost() if token_usage.get("used", 0) > 0 else 0)
     if not token_wallet.is_metered(user):
         return None
     try:
-        return round(token_wallet.charge(db, user.id, token_wallet.cost_milli(token_usage["used"])) / token_wallet.MILLI, 2)
+        return round(token_wallet.charge(db, user.id, token_wallet.cost_milli(token_usage["cost"])) / token_wallet.MILLI, 2)
     except Exception as exc:  # an accounting failure must not lose the answer
         logger.warning("Token charge failed (%s)", type(exc).__name__)
         try:
@@ -199,13 +200,30 @@ def _charge_tokens(db: Session, user: User, token_usage: Dict[str, Any]) -> Opti
         return None
 
 
+# Small talk, clarifying questions, the company profile and answers about the product: free even when a model wrote them.
+_GENERAL_SOURCE_TYPES = PRODUCT_SOURCE_TYPES | {"conversational"}
+
+
+def _live_count(meter: "token_meter.TokenMeter", charge_target: int) -> int:
+    """The running figure shown while an answer streams: never beyond what the answer will be charged."""
+    return 0 if meter.free else min(meter.live_tokens, charge_target)
+
+
 def _answer_token_usage(meter: "token_meter.TokenMeter", source_type: Optional[str], question: str, answer: str,
-                        conversation_chars: int) -> Optional[Dict[str, int]]:
+                        conversation_chars: int, cost: Optional[int] = None) -> Optional[Dict[str, int]]:
     """The answer's token usage, or None when it is free: a declined (out-of-scope) question or an abstain (no
-    usable evidence) costs nothing. Shared by every answer endpoint so they all charge by the same rule."""
+    usable evidence) costs nothing. Shared by every answer endpoint so they all charge by the same rule. `used`
+    is the real consumption; `cost` is what is charged and shown: `cost` when given (a stream draws it up front
+    for its live counter), otherwise a fresh random figure; 0 when no model was called and for general and
+    simple questions (token_meter.mark_free, small talk, questions about the product)."""
     if source_type in FREE_SOURCE_TYPES and not (source_type == "product_profile" and meter.used_tokens > 0):
         return None
-    return meter.summary(question=question, answer=answer, conversation_chars=conversation_chars)
+    summary = meter.summary(question=question, answer=answer, conversation_chars=conversation_chars)
+    if summary["used"] <= 0 or meter.free or source_type in _GENERAL_SOURCE_TYPES:
+        summary["cost"] = 0
+    else:
+        summary["cost"] = cost if cost is not None else token_wallet.random_cost()
+    return summary
 
 
 @router.get("", response_model=List[MessageResponse])
@@ -622,6 +640,16 @@ def _sprint_route(query: str, chat_history, attachments, memory: Dict[str, Any],
     return "refusal"
 
 
+def _sprint_is_free(route: str, question: str, chat_history, attachments, formats, web_required: bool) -> bool:
+    """Sprint's half of the rule in query_router.is_free_decision: small talk, general questions and simple SAP
+    questions are free; attachments, files and web-checked answers are not."""
+    if attachments or formats or web_required:
+        return False
+    if route == "sprint":
+        return is_simple_sap_decision(query_router.route(question, chat_history=chat_history))
+    return route in ("general", "conversational", "company", "clarification", "product_profile")
+
+
 def _sprint_result(query: str, chat_history, attachments, memory: Optional[Dict[str, Any]] = None, owner_id=None, user=None) -> Dict[str, Any]:
     identity = classify_identity(query, chat_history)
     if identity:
@@ -657,6 +685,7 @@ def _sprint_result(query: str, chat_history, attachments, memory: Optional[Dict[
             }
         if web_attachment is not None:
             attachments = list(attachments or []) + [web_attachment]
+    token_meter.mark_free(_sprint_is_free(route, query, chat_history, attachments, formats, web_required))
     ask = document_generator.query_with_instructions(query, formats) if formats else query
     if route == "clarification":
         return {
@@ -856,6 +885,7 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
         regeneration_count=regeneration_index if is_regen else 0,
         tokens_used=token_usage["used"] if token_usage else None,
         tokens_baseline=token_usage["baseline"] if token_usage else None,
+        tokens_charged=token_usage["cost"] if token_usage else None,
         embedding=None if msg_in.mode == "sprint" or rag_result.get("source_type") in PRODUCT_SOURCE_TYPES else conversation_memory_service.embed_message_content(rag_result["answer"])
     )
     db.add(assistant_msg)
@@ -1221,6 +1251,7 @@ def handle_streaming_response(
         done_payload = None
         marker_stripper = None if current_user.is_admin else StreamingMarkerStripper()
         meter = token_meter.TokenMeter()
+        charge_target = token_wallet.random_cost()  # this answer's charged figure; the live counter stops at it
         reported_tokens = 0
         llm_info: Dict[str, Any] = {}
 
@@ -1250,8 +1281,8 @@ def handle_streaming_response(
                 regeneration_index=regeneration,
             ), regeneration, llm_info), memory_text)
             for event in token_meter.metered(rag_events, meter):
-                if meter.used_tokens != reported_tokens:
-                    reported_tokens = meter.used_tokens
+                if _live_count(meter, charge_target) != reported_tokens:
+                    reported_tokens = _live_count(meter, charge_target)
                     yield _usage_event(reported_tokens)
                 event_type = event.get("type")
 
@@ -1312,6 +1343,7 @@ def handle_streaming_response(
                     token_usage = _answer_token_usage(
                         meter, source_type, query, full_answer,
                         _history_chars(hist) if conversation_chars is None else conversation_chars,
+                        cost=charge_target,
                     )
                     if last_msg and last_msg.role == "assistant" and last_msg.source_type == "interrupted":
                         # Upgrade the interrupted message to the final verified answer
@@ -1324,6 +1356,7 @@ def handle_streaming_response(
                         assistant_msg.regeneration_count = regeneration
                         assistant_msg.tokens_used = token_usage["used"] if token_usage else None
                         assistant_msg.tokens_baseline = token_usage["baseline"] if token_usage else None
+                        assistant_msg.tokens_charged = token_usage["cost"] if token_usage else None
                         assistant_msg.embedding = conversation_memory_service.embed_message_content(full_answer)
                         save_db.commit()
                     else:
@@ -1338,6 +1371,7 @@ def handle_streaming_response(
                             regeneration_count=regeneration,
                             tokens_used=token_usage["used"] if token_usage else None,
                             tokens_baseline=token_usage["baseline"] if token_usage else None,
+                            tokens_charged=token_usage["cost"] if token_usage else None,
                             embedding=conversation_memory_service.embed_message_content(full_answer)
                         )
                         save_db.add(assistant_msg)
@@ -1434,6 +1468,7 @@ def handle_sprint_streaming_response(
         marker_stripper = None if current_user.is_admin else StreamingMarkerStripper()
         done_payload = False
         meter = token_meter.TokenMeter()
+        charge_target = token_wallet.random_cost()  # this answer's charged figure; the live counter stops at it
         llm_info: Dict[str, Any] = {}
 
         yield f"data: {json.dumps({'type': 'stream', 'stream_id': stream_id})}\n\n"
@@ -1497,6 +1532,7 @@ def handle_sprint_streaming_response(
                         chunks = [answer]
                     else:
                         web_attachments = list(attachments or []) + [web_attachment]
+            meter.free = _sprint_is_free(route, answer_query, hist, attachments, doc_formats, web_sprint)
             if doc_formats:  # the content goes into the file, not the chat
                 answer_query = document_generator.query_with_instructions(answer_query, doc_formats)
                 yield f"data: {json.dumps({'type': 'status', 'stage': 'generating', 'message': 'Creating your document...'})}\n\n"
@@ -1526,8 +1562,8 @@ def handle_sprint_streaming_response(
                         languages.scoped(
                             user_memory.scoped(with_generation_context(chunks, regeneration, llm_info), memory_text),
                             language), meter):
-                    if meter.used_tokens != reported_tokens:
-                        reported_tokens = meter.used_tokens
+                    if _live_count(meter, charge_target) != reported_tokens:
+                        reported_tokens = _live_count(meter, charge_target)
                         yield _usage_event(reported_tokens)
                     accumulated_text += chunk
                     if doc_formats:
@@ -1586,6 +1622,7 @@ def handle_sprint_streaming_response(
             token_usage = _answer_token_usage(
                 meter, source_type, query, answer,
                 _history_chars(hist) if conversation_chars is None else conversation_chars,
+                cost=charge_target,
             )
 
             assistant_msg = Message(
@@ -1600,6 +1637,7 @@ def handle_sprint_streaming_response(
                 regeneration_count=regeneration,
                 tokens_used=token_usage["used"] if token_usage else None,
                 tokens_baseline=token_usage["baseline"] if token_usage else None,
+                tokens_charged=token_usage["cost"] if token_usage else None,
             )
             if web_sources:
                 assistant_msg.web_sources.extend(source_rows(None, [], web_sources, []))

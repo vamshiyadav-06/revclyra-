@@ -1,290 +1,42 @@
 # Next session handover
 
-## Super Admin approver + workflow test (2026-12-11) - DONE, UNCOMMITTED
-
-- **Account:** `vamshiyadav1905@gmail.com` is now a Super Admin in the **eval DB only** (id `5b6557ed-…`). Its password is random and unset; the owner must run `.\.venv\Scripts\python.exe backend\scripts\set_admin_password.py vamshiyadav1905@gmail.com` (hidden prompt, at least 12 characters). The existing `admin@revclyra-local.dev` row is unchanged (digest comparison).
-- **Code:** status flags `email.sender_is_recipient` and `email.recipients_without_admin`, with an admin-page warning; `.env.example` sender-mailbox note. One new test each in backend and frontend.
-- **Workflow test** on the throwaway copy `revclyra_emb_sa_e2e_1211` (kept): **26/26 checks passed**, as the new account with a separate sender address and no real mail server. Report §15.11 has the details.
-- **Verification:** backend 2808 passed, 0 failed; frontend 487 passed; tsc 0; lint 0; build OK.
-- **Current eval `.env`:** `KI_EMAIL_FROM` equals the approver address. The admin page now shows "Refused: KI_EMAIL_FROM is also an approver address". Email approval needs a separate sender mailbox plus its app password, then `KI_EMAIL_PROVIDER=smtp_imap`.
-- **Found, not changed:** `admin@revclyra-local.dev` set the eval source `sap-brim` to admin_upload + authorized through the admin page (audit 2026-12-10 11:48–11:49 and 2026-12-11 05:16 UTC). It is still **disabled**; left as the owner set it.
-- **Side effects:** the test run wrote `knowledge_base/documents/knowledge-updates/BRIM-UPD-0001/` (moved to the scratchpad; `.gitkeep` intact). The dev backend was restarted on the eval DB.
-- **Unverified:** live Gmail SMTP/IMAP; Gmail-to-Gmail Authentication-Results content.
-
-## Knowledge Intelligence (2026-12-10, third pass) - DONE, UNCOMMITTED
-
-**Outcome.** Approval-based SAP knowledge updates were added inside the existing app. Report: `docs/CODEBASE_OVERHAUL_REPORT_2026-12-10.md` **§15**, with gates 19–21 in §14. The production decision is unchanged: **NO-GO for production, GO for staging**. Code map: `IMPLEMENTATION_MAP.md`, top entry. The feature is **off by default** (`KI_ENABLED=False`); email is `disabled`; all 14 catalogue sources are disabled and unauthorized.
-
-**Verification.**
-- Backend full suite (`-m "not live and not external_corpus"`): **2807 passed, 0 failed**, 11 skipped, 8 deselected (206 s); baseline 2738 + 69 new.
-- One earlier full run had 1 failure: test F found a Knowledge Intelligence document left in the test DB by a previous run. The cause was not provable because teardown deleted the evidence. Fixed in the tests: test C asserts its threads finished and both start calls returned, and the fixture removes leftover KI documents before as well as after each test. The next full run passed.
-- Knowledge Intelligence tests: 69 (scenarios A–K plus unit tests; fixtures with stub embeddings and a fake mail transport).
-- Frontend: 72 files, 486 passed; tsc 0; lint 0; build passed (entry 79.9 kB).
-- Migration 0026: upgrade, downgrade and upgrade passed on a scratch DB (dropped afterwards); `alembic check` shows no drift for the new objects (the pre-existing drift is unchanged).
-- ruff F/E9 clean on the new files.
-- **Live** (scenarios A, J, I; E partly): BGE-M3 and a real LLM on the isolated DB copy `revclyra_emb_ki_live_test`, kept as evidence. It holds the synthetic "Lumen Harbor" fixture note as BRIM-UPD-0001, now ROLLED_BACK. Before: no answer (kb 0.70). After publication, with no restart: answer cites the new fact (kb 0.94, grounding 0.94). After rollback: gone again. Driver scripts were in the session scratchpad (`kilive/`); they are not needed to reproduce, see report §15.9 step 6.
-- **Not live:** email (no credentials), SAP sources (none authorized).
-
-**Defects found and fixed this pass.**
-- The relevance gate's absolute 0.45 cosine floor was uncalibrated for BGE-M3 and blocked a relevant update. It is now rank-based (top `KI_PROBE_TOP_K`), with a 0.30 degenerate-content floor. The probe uses the longest opening sentence, and the regression detail reports `hit_rate_measured`.
-- Merging `kb_state` into the access-groups query broke 26 stand-in-session tests, so it is a separate guarded query (`_hidden_document_ids`).
-
-**Side effects.**
-- Dev backend restart migrated the **eval DB to 0026** (`AUTO_MIGRATE`, additive; 9 docs active, 746 chunks intact).
-- Dev servers are running again: backend on 8000 (eval DB) and Vite on 5173.
-
-**Open (needs owner or infrastructure).**
-1. Decide whether to enable the feature (staging first; report §15.9).
-2. Mailbox credentials and `KI_EMAIL_TRUSTED_AUTHSERV_ID`. In production, an egress rule for SMTP/IMAP: the hardened stack has none, since Squid allows HTTPS only.
-3. Record agreements and permissions for any SAP source before enabling it.
-4. Rollback runbook: code older than 0026 ignores `kb_state` (see `docs/runbooks/PRODUCTION_ROLLBACK.md` step 3).
-5. Unverified assumptions:
-   - SMTP STARTTLS/SSL and IMAP have not run against a real provider.
-   - Gmail and Outlook Authentication-Results formats are parsed per RFC 8601 and the test fixtures, not observed live.
-   - Long-running behaviour (days of hourly ticks, many sources) is untested; the hard-kill lease takeover (about 75 s here, 120 s lease) was observed once.
-6. Nothing is committed.
-
-## Production-readiness second pass (2026-12-10) - DONE, UNCOMMITTED
-
-**Outcome.** The same report was updated (`docs/CODEBASE_OVERHAUL_REPORT_2026-12-10.md` §1, §5–§14). Decision: **NO-GO for production, GO for staging.** Backend **2738 passed, 0 failed**, 11 skipped, 8 deselected (234 s). Frontend 71 files / **476 passed**; tsc 0; **lint 0 warnings** (from 36; no suppressions); build passed; **entry chunk 78.15 kB** (from 509.37). pip-audit 0, npm audit 0. A Linux pip-compile of the lock gave identical versions and hashes (via sets equal). `git diff --check` clean.
-
-**Defects fixed (each with a regression test, verified red then green):**
-- Backend had direct internet egress (compose `internal` network now internal; new `edge` network for Caddy).
-- The E2E overlay answered nothing under production env (`LLM_OPENROUTER_MODELS: stub/model`).
-- DB pool exhaustion at 50 users (`answer_capacity` releases the request connection before queueing).
-- Restore rehearsals failed on the pgvector extension.
-- The KB admin page's SSE refresh used a stale tab and search.
-- Dev pins and the Dockerfile were in the image.
-- Also: `python-dotenv` declaration dropped (unused); VBRK/VBRP/VBAK/VBAP marked SME approval PENDING after DDIC check.
-
-**Gate stack.** Compose project `revclyra-gate1210`, **stopped with volumes kept**.
-- Location: env and drill files are in `D:\revclyra-gate-1210\`, outside the repo. The admin password was rotated after it was accidentally echoed once; the current one is in `gate-admin.txt`.
-- Contents: 50 synthetic load users, 3 synthetic SAP PDFs, test chats, encrypted backups.
-- Settings: `gate.env` raises only the login/auth rate limits for the load test.
-- Compose command: `docker compose --env-file D:/revclyra-gate-1210/gate.env -f docker-compose.prod.yml -f docker-compose.e2e.yml -f D:/revclyra-gate-1210/compose.gate.yml ...`. Never run `down -v`.
-
-**Open for next session.**
-1. Staging on target infrastructure: run the gate procedure in report §13.
-2. Real-provider load test (needs owner approval for provider spend).
-3. Off-host backup upload and cron; alert delivery.
-4. Rollback rehearsal with two tagged releases.
-5. Owner decisions: container vulnerabilities, credential triage. SAP SME sign-off of the registry entries.
-6. Nothing is committed.
-
-**Host notes.**
-- Docker Desktop crashed once under memory pressure. It is installed at `C:\Users\yuvar\AppData\Local\Programs\DockerDesktop`, not Program Files. The gate stack recovered by itself.
-- The test Postgres container `revclyra-emb-hardening-pg` has no restart policy: start it before running the backend suite.
-- To reclaim WSL memory between heavy steps: `docker run --rm --privileged alpine sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'`.
-- The production backup scripts need a Linux host. On Windows, run them in `docker:28-cli` with the socket mounted (see `D:\revclyra-gate-1210\drill.sh`).
-- `npm test` excludes `e2e/**`. Bare `npx vitest run` also collects the Playwright specs and reports 2 false file failures.
-
-**Unverified assumptions.**
-- The load numbers use a near-instant fake provider.
-- The TLS check used Caddy's internal CA.
-- The rollback path was not exercised.
-- The 25-user rerun after the fix was slower than the first run (cold restart). It was not repeated.
-
-## Codebase overhaul request (2026-12-10) - DONE, UNCOMMITTED (owner chose phased work with a pause before deletions)
-
-**Outcome.** Consolidated report: `docs/CODEBASE_OVERHAUL_REPORT_2026-12-10.md`. Final backend suite: **2734 passed, 0 failed**, 11 skipped, 8 deselected. Frontend: 71 files / 474 tests; tsc clean; lint 36 warnings / 0 errors; build passed. Audits 0/0; compose valid; one Alembic head. Verdict: still NO-GO for production.
-
-**Open for next session.**
-1. Docker image build and staging start; not possible here because of C: free space.
-2. A Linux `pip-compile` to confirm the hand-edited `# via` lock comments.
-3. The 2026-12-04 gates and the 2026-12-09 embedding blockers.
-4. Decide on the recommendations in report §13: route code splitting, splitting large modules, consolidating routing layers, the 36 lint warnings.
-5. The SME review of the VBRK/VBRP/VBAK/VBAP registry entries is still pending.
-6. Nothing is committed: review `git status` / `git diff` and commit when the owner asks.
-
-**Local runtime state.** The backend runs without `--reload` from a background shell with `HF_HOME=D:\revclyra-hf-cache` and `HF_HUB_OFFLINE=1`; Vite runs on 5173. Both stop when the Claude session ends. `.env` points at the eval DB (`revclyra_emb_eval_test`, BGE-M3); the eval DB now also holds the local admin and the test chats.
-
-**Checkpoint.** `D:\revclyra-checkpoints\2026-12-10-pre-overhaul`: HEAD, status, `tracked-changes.patch` (verified with `git apply --check -R`) and copies of the 4 untracked files. `.env` was deliberately not copied.
-
-**Environment.** The HF cache was moved to `D:\revclyra-hf-cache` (owner-approved) and User `HF_HOME` is set; C: now has 5.1 GB free. Shells started before the change need `HF_HOME` exported. Lint tools (ruff 0.17.6, vulture 2.16, pip-audit 2.10.0) were used from a temporary `scratch/lint-venv`, deleted at the end of the session; they are not project dependencies. The rest of `scratch/` (git-ignored) is 2026-12-09 evidence and was left in place.
-
-**Baseline (Phase 1).**
-- Backend full suite (`scratch/test-env.sh` + `--basetemp` under the scratchpad): 2711 passed, 5 failed, 11 skipped, 8 deselected, 213 s. All 5 failures pass with `RAG_DENSE_EMBEDDING_PROFILE=minilm TOP_K=50`: they are leaks of local `.env` values into tests (`conftest` does not pin these), not code defects. The code-default baseline is therefore 2716 passed.
-- Frontend: 72 files / 480 tests passed; tsc 0 errors; oxlint 36 warnings / 0 errors; vite build passed (main chunk 508.81 kB warning).
-- Counts: 855 tracked files; backend/app 205 files (48,882 py lines); frontend/src 234 files (20,989 non-test ts/tsx lines); docs 70 files.
-- Ruff F/E9: 3 unused imports.
-
-**Batch 1 implemented (owner approved all four deletion groups and deleting chatDrafts).**
-- Archived to `D:\revclyra-archive\2026-12-10`, then removed: 13 docs/artifact files, `AssistantGuideModal.tsx`, `chatDrafts.ts` and its test. Links were fixed in README, DEPLOYMENT, DOCUMENT_DISCOVERY and PRODUCTION_VERIFICATION, and an archive note was added to IMPLEMENTATION_MAP.
-- Removed the 4 dead backend functions, `KNOWN_FM_PREFIXES` and 5 orphaned imports (ruff F/E9 clean).
-- `conftest` pins `RAG_DENSE_EMBEDDING_PROFILE=minilm`; new `test_conftest_settings_isolation.py`, verified red then green.
-- `ChatPage` now uses `createStreamStopper`: one per send, with `setStreamId` in `onStreamId`, `beginSend` before start, `requestStop` in Stop, and `onError` ignored after Stop. A wiring test in `chatLoadingWiring.test.ts` was verified red then green.
-- Frontend: 71 files / 474 passed (-6 chatDrafts, -1 modal, +1 wiring); lint 36 warnings; build passed (509.37 kB).
-
-- Full backend suite after batch 1: **2717 passed, 0 failed**, 11 skipped, 8 deselected (287 s). Baseline 2711 + the 5 env-leak failures now passing + 1 isolation test.
-
-**Batch 2: scope item 9 and answer quality (live findings, 2026-12-10).**
-- The earlier `source_type=refusal` label on the identity question did not reproduce; identity turns return `product_profile` / `product_grounded`.
-- **Identity bug fixed:** "Who are you and what can RevClyra do?" repeated the introduction twice. Root cause: the `F.CAPABILITIES` slot in `product_intelligence._SLOTS` matched only "what can **you** do". The clause naming the product fell into `IdentityDecision.remainder`, which `rag_service.py:1527` re-queries, and that pass answered it with the introduction again. The slot now accepts `what (can|do|does) (you|revclyra|it) do` and `how can (you|revclyra) help`. "it" only reaches the slot once `fields_for`'s gate has found a self-reference or product context; SAP subjects ("What is SAP CI and what can it do?") stay out of identity. 6 tests added in `test_product_identity.py`, red then green; 165 identity-related tests passed. Live after restart: one introduction plus capabilities (`product_grounded`); the CI question went to the knowledge base.
-- **Leaked model note fixed:** a live CI answer ended with `[no citation needed — reference material does not describe CI]`; the model narrates prompt rule 5 (`llm_service.py:318`). `evidence_markers.remove_invalid_markers`, which runs for every user on the final answer (`rag_service` 931/975, `answer_guard`), now drops `[no citation(s) needed/required/available ...]` and `[citation(s) not needed/required/available ...]` notes; other bracketed text is kept. 5 tests in `test_claim_grounding_v2.py`, red then green; 150 marker/guard/grounding tests passed. Not verified live (the model emits it only sometimes). Admin streaming shows raw tokens until the final answer arrives.
-
-**Batch 3: dependencies, schema drift, image contents, second deletions (owner approved "Unused generator" and "Dead helper").**
-- Audits (CI-equivalent): `pip-audit 2.10.0 --strict` on the locked backend set reported no known vulnerabilities; `npm audit --omit=dev` and full `npm audit` found 0.
-- **Undeclared direct imports fixed:** `cryptography` (MFA, `security/mfa.py`; only arrived via google-auth), `psutil` (`parser_isolation.py`; via pymupdf) and `lxml` (`document_extractor.py`; via python-docx) are now in `requirements.txt`. `requests` (never imported) was removed from it but stays in the lock as a transitive dependency. The lock is Linux pip-compile output; only its 4 `# via` comments were edited, with versions and hashes untouched. A clean pip-compile on Linux should give the same result: **unverified**. `test_deployment_config` + `test_dependency_audit`: 55 passed.
-- Frontend deps: none unused (the 6 unimported ones are tooling or types).
-- Compose: prod, dev and prod+e2e overlay `config --quiet` valid (the e2e file is an overlay on prod only; `.env.e2e` is built from `STAGING_DEPLOYMENT.md:49`. The `.env.e2e.example` mentioned in an older note never existed). Deployment scripts parse; the unfilled template is refused by `validate_env.py`.
-- Migrations: single head `0025_user_mfa`; eval DB at head. `alembic check` lists raw-SQL HNSW/FTS/GIN/expression indexes and 2 FKs that the models do not declare; expected, and never autogenerate them away. Fixed the one model-ahead drift: `EmbeddingBackfillRun.embedding_key` declared `index=True` that migration 0019 never created (run-log table, 2 rows); the model now matches, with no DDL. 183 backfill/embedding tests passed.
-- `.dockerignore`: developer benchmarks, `calibrate_retrieval_threshold.py` and `export_onnx_embedding.py` (needs `onnx`, not installed) are kept out of the image; operator scripts stay. The Docker image build was **not** run (C: free space).
-- Removed (archived to `D:\revclyra-archive\2026-12-10`): `grounded_generator_service.py` (418 lines, never called by the app; AUDIT_REPORT QA-04), its 3 unit tests (the packing tests stay), `GROUNDED_GENERATOR_MODEL` / `GROUNDED_TEMPERATURE`, `scripts/run_real_samples.py` (its only driver), its prompt `app/prompts/grounded_answer.txt` with `PROMPT_PATH_GROUNDED_ANSWER`, and the zero-caller `messages.visible_content`.
-- **Evaluation metadata fix:** `run_evaluation._evaluation_metadata` recorded `prompt_version` as the hash of `grounded_answer.txt`, a prompt no live answer used. It now hashes the live `SYSTEM_PROMPT` + `REFERENCE_SYSTEM_PROMPT` + `EVIDENCE_AWARE_ANSWER_INSTRUCTIONS` (key name kept). The new test was red, then green.
-- Looked at and deliberately left: vulture's 100%-confidence hits are unused parameters on public signatures; the other low-confidence hits are decorator-registered routes, validators and parser overrides. The cross-encoder fails safe when its model is absent. The main JS chunk is 509 kB (131 kB gzip): route-level splitting would need the admin routes restructured, and `AdminLayout.test` renders those pages synchronously, so it is left as a recommendation.
-
-**Batch 4: Sprint transaction-code verification (owner chose "Verify in Sprint only").**
-- Live: Sprint answered "Which transaction starts an invoicing run in SAP CI?" with an invented `/BIC/CI_INVOICE_CREATE`. Root cause: `IntelligentQueryRouter.route` returned "disabled" (no web) whenever `INTELLIGENT_ROUTER_ENABLED=False`, the default in config, `.env.example` and the local `.env`. So Sprint's existing web-evidence check (`_sprint_web_bundle` / `_verify_sprint_web_answer`) never ran, and Sprint has no knowledge base or guard. The reference guard was not an option without evidence: it removes real codes too (FKKINV_MA, FKKINV_S, FKKINV_MON, FKKBIX_M).
-- Fix: with the router off, `mode="sprint"` still applies the t-code/identifier rule when `ROUTER_WEB_FOR_TCODES=True` (the default). The freshness rule and Scholar keep the operator flag. `.env.example` documents this. 4 tests in `test_intelligent_query_router.py` (2 red then green, 2 guards); 418 router/Sprint/chat-mode tests passed.
-- Live after restart: the same Sprint question returns `sprint_insufficient` (withheld, sources linked) in 4.9 s; "difference between CC and CI" stays direct (`sprint`, 3.4 s). Scholar answers the t-code question from the KB (FKKINV_M / FKKINV_MA with citations) in 2.3 s. Sampled Sprint questions: only those with a t-code or an extracted identifier use web.
-- Trade-off: when web sources do not confirm a real code, Sprint withholds it, and an operator without a Tavily key gets "couldn't verify" for Sprint t-code questions (fail closed, existing behaviour when the router is on).
-
-**Live end-to-end (Vite proxy, admin, streamed, eval DB, real providers), after batches 1-3:** Scholar KB answer 4.8 s total (TTFT 4.6 s), no leaked note; "What is stored in VBRK?" described as SD, not BRIM/CI (6.7 s); "configure MRP in SAP PP" refused in 0.5 s; "Who are you and what can RevClyra do?" one introduction plus capabilities (`product_grounded`, 1.9 s). Readiness 19 s after start; security headers, 401s, forged token and foreign-origin CORS checked live.
-
-**Inventory findings (Phase 2), now implemented in batch 1 above.**
-- Dead backend functions with zero references: `identifier_indexer.classify_identifier_type`, `ingestion/perf.make_doc_ref`, `document_discovery._session_values`, `embedding_runtime.describe_artifact`.
-- Frontend `AssistantGuideModal.tsx`: unmounted since 51068e5, only rendered by a test.
-- **Integration bug:** `ChatPage.handleStopGeneration` cancels server-side only if `streamIdRef` is already set. Stop before the stream id arrives leaves the server generating, saving and charging. `pages/streamStop.ts` implements the fix but was never wired in.
-- `services/chatDrafts.ts` (per-chat draft persistence) was never wired in.
-- File candidates: `requirements-current-backup.txt`, `output/pdf/...2026-11-28.pdf`, `docker-setup/README.md` (pointer only), root `AUDIT_CLEANUP_REPORT.md` / `AUDIT_FIX_LOG.md` / `CHANGELOG_AUDIT.md`, dated docs reports 2026-12-01..04. Keep `AUDIT_REPORT.md` (ACCEPTED_RISKS depends on it) and `HUMAN_ACTIONS.md` (`config.py` references it).
-
-## VBRK/VBRP component-conflict guard fix (2026-12-10) - UNCOMMITTED
-
-Owner asked to fix the reported VBRK/VBRP answer in the guard.
-
-**Root cause.**
-- All-letter names count as identifiers only when they are registered. VBRK and VBRP were not registered, so the guard never saw them.
-- The reference-mode `transaction_guard` removes only transaction/operation failures. A table wrongly attributed to CI would not have been removed even if extracted.
-
-**Fix.**
-- `sap_entity_service`: added VBRK, VBRP, VBAK and VBAP as SD tables with `module_aliases`.
-- `sap_identifier_validator`: new `_registry_component_conflict` with status `component_conflict`, which is critical. It is registry-based and needs no evidence, like `object_type_conflict`. It fires when the sentence has BRIM/CI context, does not name the owning module (SD / Sales and Distribution), and has no negation or contrast.
-- `transaction_guard`: also removes `component_conflict`.
-- `answer_guard`: a user note for the new status.
-- Regression dataset: +1 evidence record and +6 cases (`component_conflict` / `component_correct`); the runner docstring is updated.
-
-**Known conservative limit.** Any negation or contrast word in the sentence suppresses the conflict. Only the first of `VBRK/VBRP` is extracted, because `/` is excluded before all-letter tokens; the sentence is still removed.
-
-**Verified.**
-- New `test_component_registry_guard.py`: 15 passed (both modes, the exact reported sentence, 6 keep cases).
-- The 17 guard/grounding/identifier test files: 382 passed.
-- `run_guard_regression_eval`: 78 cases, false acceptance 0/42, false rejection 0/36.
-- `py_compile` and `git diff --check` clean.
-
-**Not verified.**
-- Ruff: not installed in `.venv`.
-- Full backend suite: the run hit a pytest basetemp `PermissionError` at `D:\pip-temp\pytest-of-yuvar` after 265 passed. Re-run with `--basetemp` in a writable directory.
-- Live: after the fix the same question answered successfully, but that LLM run did not generate VBRK, so the live case is not proven. It is proven deterministically.
-- SME review of the four SD entries is pending.
-
-**Environment incident (blocker for heavy work).**
-- C: had **0.1 GB free**; commit memory was nearly exhausted.
-- An in-process repro segfaulted; the `--reload` backend hung and returned 500/502.
-- `TaskStop` on a `--reload` uvicorn leaves the venv launcher and reloader orphaned, holding port 8000. Kill them by PID (they were mine, created 11:03).
-- The backend now runs **without** `--reload` (background task). The HF cache (4.5 GB) is on C: at `%USERPROFILE%\.cache\huggingface`.
-
-## Local run of the app (2026-12-10) - no code changes
-
-Owner asked to run the project. The checkout has **no root `.env`**, so `scripts/dev/start-backend.ps1` cannot be used as is. Started Docker Desktop and only container `revclyra-emb-hardening-pg` (127.0.0.1:15460). Ran the backend against `revclyra_emb_dev_test` (0 KB chunks), with process-only env from a session scratch launcher: development mode, generated JWT/admin secrets, HF offline. Ran the frontend with `npm run dev` on 127.0.0.1:5173. Verified `/health` healthy, super-admin `admin-login` via the Vite `/api` proxy, `/api/auth/me` and `/api/chats`.
-
-No LLM provider keys are set, so answers cannot be generated. The empty KB means no retrieval.
-
-**Switched to the eval KB (owner request).** The backend now runs against `revclyra_emb_eval_test`: 9 documents, 746 chunks, BGE-M3 sidecar coverage 1.0. It uses `RAG_DENSE_EMBEDDING_PROFILE=bge_m3` and the default `memory` backend. `/health/ready` reported database, schema, embedding_models and retrieval_index all true. The admin `rag-inspect/similarity-search` for a convergent-invoicing query returned 3 chunks, top rerank 0.87, internal confidence 0.84. Startup seeded super-admin `admin@revclyra-local.dev` into the eval DB, which previously had 0 users. Chats created in the app will also be written to this eval DB.
-
-**Local `.env` created (owner request).** It is generated from `.env.example`: same keys and order, plus `POSTGRES_HOST_PORT=5434`.
-- Secrets were generated: JWT, admin API key, Postgres and app DB passwords, Redis password, Fernet MFA key. The super-admin is `admin@revclyra-local.dev`.
-- Local overrides: development mode, localhost origins, no egress proxy, `COMPOSE_FILE` commented out (plain `docker compose` uses the dev file), parser isolation and sandbox False (Windows), `RAG_DENSE_EMBEDDING_PROFILE=bge_m3`.
-- `DATABASE_URL` points at the eval DB; the compose-DB URL is a commented alternative.
-- All 13 LLM/Tavily key slots are empty; the owner adds keys.
-- The backend now starts from `.env` alone (plain uvicorn from the repo root). Readiness was all true and admin login worked.
-- Do not use `scripts/dev/start-backend.ps1` for this setup: it overrides `DATABASE_URL` to `sap_brim_dev`.
-- Uvicorn `--reload` does not watch `.env`; restart the backend after adding keys.
-- The owner then filled all 13 key slots (values not inspected) and the backend was restarted.
-  - `/api/rag/query` "How does convergent invoicing work in SAP BRIM?" answered in 4.7 s: `source_type=knowledge_base`, grounding 0.51, kb_score 0.87.
-  - Accuracy observation: the answer called the CI staging tables "VBRK/VBRP-like" (SD billing tables). Fixed by the component-conflict guard above.
-
-Side effect: two super-admin rows were seeded in `revclyra_emb_dev_test`. `admin@revclyra.local` is unusable because login rejects reserved `.local` domains. `admin@revclyra-local.dev` is the working one. The `revclyra-embstage-*` containers stayed stopped. Nothing was committed.
-
-## Embedding/retrieval production remediation (2026-12-09) - UNCOMMITTED, branch `feature/embedding-production-hardening`
-
-Owner task: implement and verify every finding of `docs/EMBEDDING_ARCHITECTURE_PRODUCTION_AUDIT.md`. Start from `docs/PRODUCTION_READINESS_FINAL_REPORT.md`; the finding-by-finding status is in `docs/EMBEDDING_PRODUCTION_REMEDIATION_REPORT.md`. **No commit, push, merge or deploy has been done**; it needs explicit owner approval. All unrelated work is preserved.
-
-**Isolation.**
-- Only container `revclyra-emb-hardening-pg` (pgvector/pgvector:0.8.7-pg16, 127.0.0.1:15460) was used, with databases `revclyra_emb_test`, `_dev_test`, `_eval_test` (746-chunk stand-in corpus, BGE-M3 sidecar complete, HNSW index), `_pgvbench_test` (50k synthetic rows; unload with `benchmark_dense_backends unload` or drop) and `_ci_migrations_test`.
-- Env: `scratch/test-env.sh`.
-- The sibling project's database (port 5434) was never touched.
-- ONNX artefacts are in `D:/revclyra-onnx/`; the export venv is `scratch/export-venv`; the pip-audit venv is `scratch/audit-venv`.
-
-**Verified (project `.venv`, Python 3.12.10):**
-- Full backend `-m "not live and not external_corpus"`: **2685 passed, 11 skipped, 8 deselected, 295.6 s**. Baseline HEAD: 2597 passed.
-- Frontend `npm test`: **72 files / 480 passed**; tsc 0 errors.
-- `pip-audit 2.10.0 --strict`, 123 locked releases: no known vulnerabilities. `npm audit`: 0.
-- Migration from empty to `0025_user_mfa`: no errors.
-- `git diff --check`: clean.
-
-**Measured results:**
-- ONNX FP32 parity for both profiles (min cosine 0.9999998, top-10 overlap 1.0), so `onnx_fp32` is accepted, opt-in.
-- Scheduler: BGE-M3 13–14 QPS at 16–32 concurrent, versus about 5 before.
-- pgvector exact/HNSW reproduce the memory metrics exactly. At 50k chunks: HNSW recall@10 1.0, recall@200 0.985; API RSS −790 MB.
-- Eval: BGE-M3 production-order hit@1 0.861.
-- Thresholds unchanged (calibrated 0.60 rejects 100 % of out-of-domain cases).
-- Guard: wrong-purpose removal 22/24 → 24/24 with 0 new false removals.
-
-**Not verified:**
-- Docker image build/start (new bake step, `/health/ready` health check).
-- Memory certification on the production corpus.
-- Production DB read-only SQL and the KB audit.
-- SME review of the T-code table and the 44 labels.
-- BGE-M3-evidence guard eval after the change (the before/after used MiniLM evidence via `--evidence-cache`).
-- Load and recovery drills.
-- Image or secret scans.
-
-**Session incidents:**
-- C: filled to 0 bytes (pagefile 14.2 GB) under the BGE-M3 runs plus the 50k Postgres load. This caused one transient tokenizer failure, one segfault and a Docker Desktop crash.
-- Docker Desktop was restarted and only the isolated container was started. **The unrelated container `sweet_hertz` was running before the crash and was not restarted**; the owner should decide.
-- The system Python 3.14 differs from `.venv`: it lacks `httpx2` and has torch 2.14. Use `.venv` for tests.
-
-**Next steps:**
-1. Owner review and approval to commit.
-2. Staging Docker build and start using the `PRODUCTION_EMBEDDING_DEPLOYMENT.md` §6 checklist.
-3. Production read-only checks: audit §6 SQL and `audit_kb_identifiers`.
-4. SME review; correct the COMM_PRODUCT row in `00_Master_All_SAP_TCodes.pdf`.
-5. Re-run the BGE-M3 guard eval on a KB copy.
-6. Decide `RAG_DENSE_BACKEND` and runtime per measured host capacity.
-
-No implementation blocker remains; the open items are environment and owner decisions.
-
-## filelock dependency-security CI failure fixed (2026-12-07)
-
-Owner reported the 2026-12-07 CI job failed on filelock 4.2.8 (CVE-2026-144334/-144338/-144381/-144388) and requested a dependency/lock fix. Continued in the clean published `fix/super-admin-lockout-exemption` worktree; remote fetch confirmed e0a1a01. The production lock explicitly retained the vulnerable release via torch/Hugging Face; strict CI scans the lock rather than locally installed packages. Verified upstream 4.3.0 fixes the reported range. Added `filelock>=4.3.0` to runtime source requirements. Fully regenerated all 123 Linux/Python3.12 CPU pins with uv0.11.8, keeping all existing releases as constraints except filelock==4.3.0. Removed scratch-only constraint annotations/canonicalized the input path. Only filelock's release changed; soupsieve4.0.0 -> equivalent4.0, four existing packages gained missing distribution hashes and regenerated provenance comments. Deployment guide records this refresh; added the source/lock/audit security-floor regression. No workflow/audit ignores, owner environment, database, models or vectors changed.
-
-Reproduction: exact CI pip-audit2.10.0 `--disable-pip --no-deps --strict --progress-spinner off` against the converter's baseline123 releases exited1 with30 filelock advisories (including all four reported); against regenerated123 releases exited0, no known vulnerabilities. Actual wheel downloaded/installed using `--require-hashes --no-deps --only-binary` (download) into isolated scratch storage; cross-process exclusion/release, real torch import and Hugging Face WeakFileLock integration passed on patched4.3.0. Focused `test_dependency_audit.py` + `test_deployment_config.py`: **55 passed,26.96s**, synthetic loopback-port1 *_test settings; no deployment DB/Redis/provider access. Ruff F/E9 passed. Full app suite/Linux image install and remote CI rerun are not yet verified; Docker daemon was unavailable and was not started. No implementation blocker. Intended publication: same owner-authorized branch on remote backup only, no merge/deploy; verify remote outcome after push.
-
-## Branch publication requested (2026-12-07)
-
-Owner authorized committing/pushing this session's super admin lockout changes to `https://github.com/vamshiyadav-06/revclyra-`. Prepared `fix/super-admin-lockout-exemption` in isolated worktree `scratch/publish-super-admin-lockout` from destination main `2358605`, preserving its newer deployment kit and the original checkout's work. Seven application/test files are byte-identical to the verified originals; only the four new engineering-memory entries were transferred, preserving destination history. Verification evidence is below; no code changes since those tests, no new implementation blocker, and deployed-account behavior remains unverified. Publication must use remote `backup`, never origin/target/main, without force or deployment.
-
-## Super admin password-lockout exemption implemented (2026-12-07)
-
-Owner explicitly requested removing failed-password account locks only for super admins. This supersedes the preceding recovery guidance for current code: stored `User.is_admin=True` accounts skip persistent/shared lock checks and failure counting on all three login routes. Existing lock/key state is cleared by the next successful sign-in, so no manual recovery/migration is needed after deploying this code. Ordinary users and organisation owners/admins/members still lock and require the existing one-time key. Request/IP limits, correct passwords, active-account checks, enabled MFA and failure audits remain enforced. Admin lockouts excludes legacy super admin rows and rejects key issuance to super admins; admin login no longer renders or submits an unlock key. Preserved earlier handover edits and all unrelated work.
-
-Verification completed: full focused backend `test_audit_auth.py`, `test_admin_lock_recovery.py`, `test_redis_rate_limits.py`: **61 passed, 60.11s** using synthetic configuration/loopback port 1 (no deployment DB/Redis/provider connections); fake auth tests now bypass startup/migrations and spy audit writes. Initial narrower lockout run: 24 passed. Frontend admin/login/auth regressions: **37 passed, 5 files, 1.59s**. TypeScript/Vite production build passed (existing >500kB bundle warning); frontend lint exit 0 with existing warnings; Ruff F/E9 and final diff checks passed, relevant code/test/docs diffs reviewed. No live account/configuration/database changes, service startup/restart, commit/push or deployment. Backend restart/rebuild and frontend deployment remain necessary to activate the change in a running installation; live browser/deployed-account verification was not performed. No implementation blocker.
-
-## Super admin lockout recovery guidance (2026-12-07)
-
-Reviewed existing auth lockout implementation, admin lockouts UI, recovery/password scripts and recovery regressions for the owner's recovery question. Known-account lockout is persistent (default five failed passwords), not automatically released by the 900-second rate-limit window. Another signed-in super admin can issue a one-time key at `/admin/lockouts`; if none can sign in, `python backend/scripts/unlock_admin.py <admin-email>` in the configured backend environment clears lock state and revokes sessions, with email re-entry confirmation. Without shared Redis, restart the running backend after recovery to clear its process-local counter. Password reset is separate (`set_admin_password.py`); MFA remains required when enabled. No account/database/configuration changes or recovery commands executed, no application tests run for this guidance-only review. Actual account lock status and deployment environment remain unverified; no blocker to providing the existing recovery instructions.
-
-## Single-server deployment kit, branch deploy-ready (2026-12-05) - UNCOMMITTED
-
-Owner decision: all findings in root `AUDIT_REPORT.md` (independent audit of 973347e) are ACCEPTED for the first deployment and listed in `ACCEPTED_RISKS.md`; no finding was fixed. Work is on branch `deploy-ready`, not committed (owner will say when). Target: one Ubuntu 24.04 server.
-
-Added: `.env.production.example` (short required-only template; names must exist in `.env.example`; `.gitignore` exempts it), bundled `egress-proxy` Squid service (`docker/egress-proxy/`, same digest-pinned Debian 13 base as backend, CONNECT:443 to allowlisted hosts only, private destinations denied, internal `egress_clients` network shared only with backend; `OUTBOUND_HTTP_PROXY_URL=http://egress-proxy:3128` now default in both templates), `scripts/preflight.sh` (read-only host check), `scripts/backup.sh` (minimal pg_dump + .env copy, unencrypted, local), `scripts/deploy.sh` (pull/validate/tag/build/proxy/preflight/backup/alembic/start/smoke), `scripts/smoke_test.sh`, `DEPLOYMENT_PLAN.md`, `RUNBOOK.md`, `ACCEPTED_RISKS.md`, tests `backend/tests/test_deploy_ready.py`. Changed: `docker-compose.prod.yml` (proxy service, backend network + depends_on), `scripts/production/deploy.sh` (starts egress-proxy), two existing tests updated for the new service/network/command, `.gitattributes` (LF for proxy config).
-
-Verified on Windows authoring host only (no Docker, no Python 3.12): bash -n + shellcheck clean; validate_env rejects untouched template, accepts filled scratch copy; Fernet/secret recipes produce valid values; compose network/dependency/volume references consistent (YAML check, not `docker compose config`). Deployment tests with locked light deps on Python 3.13, `--noconftest`: 114 passed, 1 failed = `test_public_root_route_hides_service_name_version_and_docs_path_in_production` (imports full app; `anyio` absent in the scratch environment, unrelated to the change, NOT a pass). Full suite NOT run.
-
-Local production-stack test (2026-12-05, owner-approved, Docker Desktop/WSL2, Engine 29.8.2, Compose v5.6.0): separate project `COMPOSE_PROJECT_NAME=sap_brim_localtest`, `COMPOSE_ENV_FILES=.env.localtest`, `APP_ENV_FILE=.env.localtest` (git-ignored, production mode, fresh secrets, `APP_DOMAIN=revclyra.internal`, Caddy internal CA; owner's dev `.env` untouched), volumes `sap_brim_localtest_*`. Results: all 5 images built; PG/Redis/egress-proxy healthy; preflight --expect-production --check-db --check-parser PASSED; backup.sh OK (checksums, pg_restore --list); alembic upgrade head on empty DB -> `0025_user_mfa`; backend/worker/web healthy; smoke_test.sh PASSED (with `SMOKE_RESOLVE_IP=127.0.0.1 SMOKE_CA_FILE=<Caddy root CA>`); proxy: app client help.sap.com 200, example.org refused by app policy; direct via proxy example.org / 169.254.169.254 / plain http -> 403. Fixes found by this test: Squid `pinger_enable off` (no raw sockets), HTTP HEAD health probe excluded from access log, Compose major >=2 accepted by preflight.sh (v5), backup.sh copies `${APP_ENV_FILE:-.env}`, smoke_test.sh `SMOKE_CA_FILE` (+ `--ssl-no-revoke` only for Windows Schannel curl). Local stack may still be running; stop only with `docker compose -f docker-compose.prod.yml stop` under the same three variables (keeps volumes); never `down -v`. Git Bash lacks flock: backup test used a scratch-only no-op shim.
-
-UNVERIFIED (first server run required): Ubuntu 24.04 host, scripts/preflight.sh on a real server, firewall, Let's Encrypt with a real domain, deploy.sh end to end (release_id refuses the uncommitted tree; its steps were run individually), the RUNBOOK restore procedure, smoke sign-in check. Existing scripts are stored 100644 (not executable); docs use `bash <script>`; when committing, consider `git add --chmod=+x scripts/*.sh`. Pending owner values: domain, server IP, repo URL/branch, LLM key(s), admin e-mail, optional Tavily key, backup host.
+## Repository audit and Voyage CI failure (2026-12-08, later)
+
+* State: `updated-embedding-model` = `origin/updated-embedding-model`, 0 behind `origin/main`, no merge/rebase/cherry-pick/revert state, no unmerged entries or conflict markers. History: `a6aabb4` (merge of origin/main) -> `9b9849e` (admin lockout + filelock floor) -> `85a2458` (Voyage migration 0026 + tests) -> `d78909a` (revert of 85a2458).
+* CI failure cause: `85a2458` added migration 0026 (`vector(2048)`) without the Voyage application code, so 384-dim MiniLM inserts failed. It was reverted. Alembic is linear `0001_baseline` -> `0025_user_mfa` (single head); upgrade/downgrade/upgrade round trip passed on a throwaway pgvector DB, and all fixed vector columns are `vector(384)`.
+* Voyage work is preserved on the LOCAL, unpushed branch `wip/voyage-embeddings-2026-12-08` (`9708843`): migration 0026, its tests, a redacted patch of the 68-file app change from `../BRIM_backup_merge`, and a README listing blockers (destructive pad/truncate migration, forced config validator, removed MiniLM/BGE/loader code, HNSW 2000-dim limit, no API batching, no CI fake). Intended design: Voyage for embeddings only, Groq for answers, pgvector unchanged; add Voyage as a `chunk_embeddings` sidecar profile with backfill and a reversible `RAG_DENSE_EMBEDDING_PROFILE` switch.
+* SECURITY: the backup's `.env.example` and `.env.production.example` contained a real-looking key (`sk-ant-...` format) in `VOYAGE_API_KEY`. It was never committed to any ref, stash or template history here, but it should be rotated. The local ignored `.env` sets `EMBEDDING_DIM=2048` and Voyage values; with the current MiniLM code it makes local tests and dev servers create 2048-dim columns (HNSW then fails above 2000 dims). Run CI-equivalent tests from a checkout without `.env`.
+* Verification (clean worktree at `d78909a`, no `.env`, throwaway `pgvector/pgvector:0.8.7-pg16`, CI env): full backend suite **2556 passed, 11 skipped, 0 failed**; Ruff F/E9, compileall, conflict-marker scan clean; `pip-audit --strict` no known vulnerabilities; filelock 4.3.0 declared once in `requirements.txt` and once in the lock.
+* Concurrency: Codex (VS Code extension and app server) and Copilot were running against this repo; they staged files, committed `85a2458` and pushed `d78909a` without this session's involvement. Two `uvicorn --reload` servers and Vite dev also run from this folder. Coordinate or close other agents before Git work.
+* Unverified: whether the local Postgres on 5434 had migration 0026 applied (a read-only inspection was not permitted). Check `alembic_version` there before running the app.
+
+## Origin/main merge status and verification (2026-12-08)
+
+* Integration outcome: `origin/updated-embedding-model` had meanwhile advanced to `a6aabb4`, which already merges `origin/main` (`973347e`). The local in-progress merge was therefore ended with `git merge --quit` and the branch moved forward with `git reset --soft` (no file changes); the local auth/retrieval/docs edits are committed on top of `a6aabb4`. `friend/main` was not merged. Pre-integration state is preserved in local branches `backup/merge-index-snapshot-2026-12-08` and `backup/pre-push-head-2026-12-08`, plus copies in `../BRIM_push_backup_2026-12-08/`.
+* Dependency security: `filelock>=4.3.0` floor added to `backend/requirements.txt`; `backend/requirements.lock` pins `filelock==4.3.0` (both sha256 hashes checked against PyPI); regression test in `test_dependency_audit.py`. `pip-audit --strict` on the derived lock input reported no known vulnerabilities (2026-12-08).
+* 2026-12-08 verification: dependency audit 12 passed; Python compileall, Ruff F/E9, conflict-marker scan and `git diff --check` clean; frontend Vitest 474 passed (2 Playwright e2e files collected by Vitest fail without a browser/server), `tsc` passed, build passed, lint warnings only. Focused backend run: 132 passed, 18 failed. All 18 failures (`test_mfa.py`, `test_incremental_profile_compatibility.py`, one in `test_embedding_model_loader.py`) are `database "sap_brim_ai_test" does not exist` on local port 5434. They are unverified locally and need CI or a created test DB.
+* The Voyage files (`0026_voyage_embedding_dimensions.py` and its two tests) were deliberately left uncommitted by owner decision: no application code supports Voyage yet (MiniLM, 384 dims), and the migration would resize all vectors to 2048 and delete non-Voyage embeddings.
+* Historical note: the earlier `friend/main` merge was aborted after its state was snapshotted. The sole conflict in the `origin/main` merge was this handover file. All eleven historical sections remain; the incoming “Posting handoff chat title regression” entry contained only a heading, so no details were invented. The logout-CSRF section remains intact and in chronological order.
+* During the final auth review, login bypass was present but the admin lockout-management endpoints still exposed stale locked-admin records and could issue unusable unlock keys. `/api/admin/login-lockouts` now excludes admins, and key issuance for an admin returns 409. Normal users retain the unlock-key flow; per-IP limiting remains active. Per user confirmation, `LOGIN_MAX_FAILURES` now defaults to 3 in configuration and `.env.example`. The actual `.env` was not read or modified; any existing override remains outside this change.
+* Retrieval off-domain filtering now surfaces a missing tier-mapping import instead of silently treating documents as in-domain. The existing dynamic mapping lookup and filtering behavior remain covered.
+* Focused Windows verification: `test_audit_auth.py` **38 passed**; `test_deployment_config.py` **43 passed**; `test_chunking_retrieval_improvements.py` **12 passed**; `test_production_scripts.py` **35 passed** using Git for Windows Bash; MFA RFC/key tests **2 passed** (8 deselected); off-domain selection **1 passed** (11 deselected). Pytest cache-write warnings occurred in runs using the restricted workspace cache. The full backend CI-selected suite is not verified: it was stopped after repeated DB-related failures/errors and a read-only `_test` DB connection probe failed. No migrations or production DB actions were performed.
+* Frontend results from the preceding verification remain: **474 tests passed across 71 files**, TypeScript check, production build and lint exited successfully (existing bundle/lint warnings). Compose validation, Python compilation, `pip check`, Ruff F/E9 and diff checks passed previously. Linux-only sandbox enforcement and browser viewport behavior were not exercised on this Windows host. No commit, push or deployment was performed.
+* Three pre-existing untracked files remain untouched and uncommitted: `backend/migrations/versions/0026_voyage_embedding_dimensions.py`, `backend/tests/test_repo_store_embedding_provenance.py` and `backend/tests/test_voyage_embedding_migration.py`.
+* Git status also reported access denied while enumerating `.pytest-rag-isolation-temp/`; it was not inspected, modified or removed.
+
+## Admin login account-lockout separation (2026-12-07)
+
+* Both individual sign-in endpoints now use trusted `User.is_admin` from the backend account lookup to bypass per-account failure counters, persistent lockouts, and one-time unlock-key verification for admins. The per-IP login rate limit remains enabled. Incorrect admin passwords return the usual 401 invalid-credentials response; a later correct password can sign in and clear any stale lockout fields.
+* Non-admin login lockout and one-time Admin Key verification remain unchanged. No schema, frontend, session, JWT, registration, or permission changes were made.
+* `backend/tests/test_audit_auth.py`: **34 passed**. Focused fake-session cases exercised three admin password failures then successful/repeated sign-ins, both admin login routes, independent admin/user counters, and the normal-user three-failure unlock flow. The initial test run could not start app lifespan because local PostgreSQL was unavailable; the fake-session test fixture now skips lifespan startup. Pytest emitted an existing cache-write permission warning. No database or Docker action was taken.
+
+## Mobile responsiveness hardening (2026-12-04)
+
+* Added mobile-only viewport sizing for the workspace shell and chat, safe-area padding for the chat header/composer, horizontal overflow protection, and touch overscroll containment for the message list. Existing desktop layout and chat/API behavior are unchanged.
+* Mobile sidebar opening now locks document body scrolling and restores the prior body styles when closed/unmounted. Sidebar toggle buttons expose `aria-expanded` and `aria-controls` for the drawer relationship.
+* The mobile header now uses a hamburger icon, and the composer is a sticky, full-width, translucent bottom bar with safe-area padding. The existing attachments, voice, send and stop controls remain unchanged.
+* Mobile conversation rows now use a borderless ChatGPT-style flow, with compact right-aligned user bubbles, wider assistant content, safe URL wrapping, scrollable code blocks, and touch-scrollable tables. Added focused structure coverage in `answerHeader.test.tsx`.
+* Full frontend suite: **467 passed** across 70 files. Frontend production build passed. Frontend lint passed with the repository's existing warnings. `git diff --check` passed. No browser viewport run was performed in this session; Playwright/staging credentials and live feature flows remain unverified.
 
 ## Parser isolation CI fix (2026-12-04)
 
@@ -369,11 +121,12 @@ Approval blockers: Docker Scout metadata-upload risk was rejected; safe local of
 * A real Groq call passed a fake-system-message identity challenge in 1.38 s. Gemini/OpenRouter fallback consistency is automated with fake providers; no successful live fallback claim. The initial network-restricted multi-provider probe failed/stalled and was interrupted. No live corpus-grounded mixed-answer or complete RFP-generation/export check, linguistic review, browser visual check or production load test was performed.
 * Read `docs/REVCLYRA_IDENTITY_IMPLEMENTATION.md` for architecture, file list, examples, verification details and deployment instructions. No database migration, re-ingestion, re-embedding, `.env` change, commit, push or deployment. The owner's `:8000` application was not restarted. Preserve the pre-existing user change in `backend/app/ingestion/incremental.py`.
 
-## Posting handoff chat title regression (2026-12-02)
 ## Corrected cookie-backed logout CSRF regression (2026-12-03)
 
 * Restored the required `X-Refresh-Request: 1` proof for every logout request carrying a refresh cookie, including requests that also carry an Authorization bearer token. This keeps the refresh-token session active when the header is missing or has value `0`.
 * Updated the audit and pending-password logout fixtures to send the required header when their shared `TestClient` carries the refresh cookie. The logout route continues to audit successful logout and permits it while a password change is pending.
+
+## Posting handoff chat title regression (2026-12-02)
 
 ## CI run 47066121795 / PR #13 targeted fixes (2026-12-03)
 

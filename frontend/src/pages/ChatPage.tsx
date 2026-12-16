@@ -12,6 +12,7 @@ import { isRfpCreationRequest } from '../components/chat/documentDiscovery';
 import { rfpDiscoveryPreviewSession } from '../components/chat/documentDiscoveryPreview';
 import { WelcomeScreen } from '../components/chat/WelcomeScreen';
 import { TokenSavedToast } from '../components/chat/TokenSavedToast';
+import { liveTokens } from '../components/chat/liveTokens';
 import { revealStep } from '../components/chat/reveal';
 import { useAuth } from '../context/AuthContext';
 import { useOrgSharedMessageIds } from '../hooks/useOrgSharedMessageIds';
@@ -454,6 +455,7 @@ export const ChatPage: React.FC = () => {
     setStreamingMeta(null);
     setSavedToast(null);
     setIsUserScrolledUp(false);
+    liveTokens.reset(); // every answer's token counter starts from zero
 
     accumulatedTargetRef.current = '';
     displayedTextRef.current = '';
@@ -532,7 +534,11 @@ export const ChatPage: React.FC = () => {
         setStreamingMeta(null);
         if (meta.token_usage) setSavedToast(meta.token_usage);
         if (typeof meta.token_balance === 'number') {
-          const wallet = { balance: meta.token_balance, refillAt: tokenBalance?.refillAt ?? user?.token_refill_at };
+          const wallet = {
+            balance: meta.token_balance,
+            refillAt: tokenBalance?.refillAt ?? user?.token_refill_at,
+            allowance: tokenBalance?.allowance ?? user?.token_allowance,
+          };
           setTokenBalance(wallet);
           if (user?.id) rememberTokenWallet(user.id, wallet);
         }
@@ -592,10 +598,16 @@ export const ChatPage: React.FC = () => {
         answersInProgress.append(getChatId(), token);
         if (isActive()) accumulatedTargetRef.current += token;
       },
+      onUsage: (tokens: number) => {
+        if (isActive()) liveTokens.set(tokens);
+      },
       onDone: (doneMeta: StreamMetadata, finalText?: string) => {
         answersInProgress.finish(getChatId());
         if (!isActive()) return;
         const effectiveMeta = { ...streamMetaRef, ...doneMeta };
+        // The final, provider-reconciled figure charged for this answer (capped per answer by the server).
+        const charged = effectiveMeta.token_usage?.cost ?? effectiveMeta.token_usage?.used;
+        if (typeof charged === 'number') liveTokens.set(charged);
         if (finalText && finalText.length > accumulatedTargetRef.current.length) {
           accumulatedTargetRef.current = finalText;
         }
@@ -820,6 +832,7 @@ export const ChatPage: React.FC = () => {
           onRegenerateSection={(session, sectionId) => { void runRfpGeneration(session, sectionId); }}
         />
       )}
+      <TokenSavedToast usage={savedToast} onClose={closeSavedToast} />
       <ChatInput
         onSendMessage={handleSendMessage}
         onStop={backgroundAnswer && !isLoading ? handleStopBackgroundAnswer : handleStopGeneration}
@@ -828,8 +841,6 @@ export const ChatPage: React.FC = () => {
         onModeChange={handleModeChange}
         initialInput={prefillPrompt}
       />
-
-      <TokenSavedToast usage={savedToast} onClose={closeSavedToast} />
 
     </div>
   );

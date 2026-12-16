@@ -208,6 +208,14 @@ def _reset_rate_limits():
 
 
 @pytest.fixture(autouse=True)
+def _reset_live_token_ratio():
+    """The live token figure's learned ratio is process-wide; every test starts from the documented default."""
+    from backend.app.services import token_meter
+    token_meter.reset_live_ratio()
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_model_cooldowns():
     """A fake 404/429 in one test must not make later tests skip that model name."""
     from backend.app.services.llm_service import model_cooldowns
