@@ -32,7 +32,7 @@ from backend.app.services.product_intelligence import PRODUCT_SOURCE_TYPES
 from backend.app.services.llm_service import (
     SPRINT_CASUAL_SYSTEM_PROMPT, UNAVAILABLE_RESPONSE, filter_generated_links, generation_context, llm_service, with_generation_context,
 )
-from backend.app.services.query_router import QueryRoute, query_router
+from backend.app.services.query_router import QueryRoute, is_simple_sap_decision, query_router
 from backend.app.services.intent_analyzer import intent_analyzer
 from backend.app.services import document_generator
 from backend.app.services.grounding_service import grounding_service
@@ -200,16 +200,29 @@ def _charge_tokens(db: Session, user: User, token_usage: Dict[str, Any]) -> Opti
         return None
 
 
+# Small talk, clarifying questions, the company profile and answers about the product: free even when a model wrote them.
+_GENERAL_SOURCE_TYPES = PRODUCT_SOURCE_TYPES | {"conversational"}
+
+
+def _live_count(meter: "token_meter.TokenMeter", charge_target: int) -> int:
+    """The running figure shown while an answer streams: never beyond what the answer will be charged."""
+    return 0 if meter.free else min(meter.live_tokens, charge_target)
+
+
 def _answer_token_usage(meter: "token_meter.TokenMeter", source_type: Optional[str], question: str, answer: str,
                         conversation_chars: int, cost: Optional[int] = None) -> Optional[Dict[str, int]]:
     """The answer's token usage, or None when it is free: a declined (out-of-scope) question or an abstain (no
     usable evidence) costs nothing. Shared by every answer endpoint so they all charge by the same rule. `used`
     is the real consumption; `cost` is what is charged and shown: `cost` when given (a stream draws it up front
-    for its live counter), otherwise a fresh random figure; 0 when no model was called."""
+    for its live counter), otherwise a fresh random figure; 0 when no model was called and for general and
+    simple questions (token_meter.mark_free, small talk, questions about the product)."""
     if source_type in FREE_SOURCE_TYPES and not (source_type == "product_profile" and meter.used_tokens > 0):
         return None
     summary = meter.summary(question=question, answer=answer, conversation_chars=conversation_chars)
-    summary["cost"] = 0 if summary["used"] <= 0 else (cost if cost is not None else token_wallet.random_cost())
+    if summary["used"] <= 0 or meter.free or source_type in _GENERAL_SOURCE_TYPES:
+        summary["cost"] = 0
+    else:
+        summary["cost"] = cost if cost is not None else token_wallet.random_cost()
     return summary
 
 
@@ -627,6 +640,16 @@ def _sprint_route(query: str, chat_history, attachments, memory: Dict[str, Any],
     return "refusal"
 
 
+def _sprint_is_free(route: str, question: str, chat_history, attachments, formats, web_required: bool) -> bool:
+    """Sprint's half of the rule in query_router.is_free_decision: small talk, general questions and simple SAP
+    questions are free; attachments, files and web-checked answers are not."""
+    if attachments or formats or web_required:
+        return False
+    if route == "sprint":
+        return is_simple_sap_decision(query_router.route(question, chat_history=chat_history))
+    return route in ("general", "conversational", "company", "clarification", "product_profile")
+
+
 def _sprint_result(query: str, chat_history, attachments, memory: Optional[Dict[str, Any]] = None, owner_id=None, user=None) -> Dict[str, Any]:
     identity = classify_identity(query, chat_history)
     if identity:
@@ -662,6 +685,7 @@ def _sprint_result(query: str, chat_history, attachments, memory: Optional[Dict[
             }
         if web_attachment is not None:
             attachments = list(attachments or []) + [web_attachment]
+    token_meter.mark_free(_sprint_is_free(route, query, chat_history, attachments, formats, web_required))
     ask = document_generator.query_with_instructions(query, formats) if formats else query
     if route == "clarification":
         return {
@@ -1257,8 +1281,8 @@ def handle_streaming_response(
                 regeneration_index=regeneration,
             ), regeneration, llm_info), memory_text)
             for event in token_meter.metered(rag_events, meter):
-                if min(meter.live_tokens, charge_target) != reported_tokens:
-                    reported_tokens = min(meter.live_tokens, charge_target)  # never beyond the charged figure
+                if _live_count(meter, charge_target) != reported_tokens:
+                    reported_tokens = _live_count(meter, charge_target)
                     yield _usage_event(reported_tokens)
                 event_type = event.get("type")
 
@@ -1508,6 +1532,7 @@ def handle_sprint_streaming_response(
                         chunks = [answer]
                     else:
                         web_attachments = list(attachments or []) + [web_attachment]
+            meter.free = _sprint_is_free(route, answer_query, hist, attachments, doc_formats, web_sprint)
             if doc_formats:  # the content goes into the file, not the chat
                 answer_query = document_generator.query_with_instructions(answer_query, doc_formats)
                 yield f"data: {json.dumps({'type': 'status', 'stage': 'generating', 'message': 'Creating your document...'})}\n\n"
@@ -1537,8 +1562,8 @@ def handle_sprint_streaming_response(
                         languages.scoped(
                             user_memory.scoped(with_generation_context(chunks, regeneration, llm_info), memory_text),
                             language), meter):
-                    if min(meter.live_tokens, charge_target) != reported_tokens:
-                        reported_tokens = min(meter.live_tokens, charge_target)  # never beyond the charged figure
+                    if _live_count(meter, charge_target) != reported_tokens:
+                        reported_tokens = _live_count(meter, charge_target)
                         yield _usage_event(reported_tokens)
                     accumulated_text += chunk
                     if doc_formats:

@@ -84,6 +84,7 @@ class Settings(BaseSettings):
     TOKEN_MAX_CHARGE_PER_ANSWER: int = Field(default=2_000, gt=0, le=1_000_000_000)
     # Owner decision 2026-12-15: an answer that called a model is charged (and shown) a random figure from
     # TOKEN_RANDOM_CHARGE_MIN to TOKEN_MAX_CHARGE_PER_ANSWER; the real consumption is still recorded (tokens_used).
+    # General and simple questions cost 0 (2026-12-16, query_router.is_free_decision).
     TOKEN_RANDOM_CHARGE_MIN: int = Field(default=200, gt=0, le=1_000_000_000)
     REGISTRATION_ENABLED: bool = os.getenv("REGISTRATION_ENABLED", "False").lower() in ("true", "1")
     DEFAULT_ACCESS_GROUP: str = os.getenv("DEFAULT_ACCESS_GROUP", "all")

@@ -31,37 +31,31 @@ export const formatTokenCost = (cost: number): string => {
 };
 
 export interface SavingsMessage {
-  saved: boolean;
-  emoji: string;
-  title: string;
+  /** The pop-up's single line. */
+  text: string;
+  /** Shown on hover: what the saving is compared with. */
   detail: string;
 }
 
 /**
  * What the popup says after every answer: always a saving, never "none". The saving is the estimate against
- * a typical chatbot; when that estimate is not positive, it is the answer's cost in Clyptus tokens (the
- * 0 to 1 the user was charged) against the tokens the same question takes in a typical chatbot.
+ * a typical chatbot; when that estimate is not positive, it is the tokens the user was charged against the
+ * tokens the same question takes in a typical chatbot.
  */
 export const savingsMessage = (usage: TokenUsage): SavingsMessage => {
   const baseline = Math.max(0, usage.baseline);
   const charged = typeof usage.cost === 'number' ? usage.cost : null;
   const saved = usage.saved > 0 ? usage.saved : charged !== null ? Math.max(0, Math.round(baseline - charged)) : 0;
-  if (saved > 0) {
-    const percent = baseline > 0 ? Math.min(99, Math.max(1, Math.round((saved / baseline) * 100))) : 0;
+  if (saved <= 0) {
     return {
-      saved: true,
-      emoji: '😊',
-      title: `You saved ${tokensLabel(saved)}! 🎉`,
-      detail: percent
-        ? `That's ${percent}% fewer tokens than other AI chatbots would use for this question, counted 1 token for 1 token. 😊`
-        : 'Fewer tokens than other AI chatbots would use for this question, counted 1 token for 1 token. 😊',
+      text: 'You saved tokens on this answer',
+      detail: 'RevClyra uses fewer tokens than other AI chatbots for the same question.',
     };
   }
+  const percent = baseline > 0 ? Math.min(99, Math.max(1, Math.round((saved / baseline) * 100))) : 0;
   return {
-    saved: true,
-    emoji: '😊',
-    title: 'You saved tokens on this answer! 🎉',
-    detail: 'RevClyra uses fewer tokens than other AI chatbots for the same question. 😊',
+    text: `You saved ${tokensLabel(saved)}`,
+    detail: `${percent ? `That's ${percent}% fewer` : 'Fewer'} tokens than other AI chatbots would use for this question.`,
   };
 };
 

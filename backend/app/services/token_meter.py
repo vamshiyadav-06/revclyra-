@@ -109,6 +109,8 @@ class TokenMeter:
     # whether its provider count has been applied (later reply text of the same call is then already included).
     call_chars: int = 0
     call_reported: bool = False
+    # A general or simple question (see mark_free): its use is recorded, but nothing is charged or counted live.
+    free: bool = False
     _lock: Any = field(default_factory=threading.Lock, repr=False, compare=False)
 
     def stage(self, prompt_chars: int, system_chars: int) -> None:
@@ -231,6 +233,13 @@ def record_usage(usage: Any) -> int:
     if meter is not None and tokens:
         meter.apply_usage(tokens)
     return tokens
+
+
+def mark_free(free: bool = True) -> None:
+    """Called by a pipeline once it knows the question's route: a general or simple question is not charged."""
+    meter = _active.get()
+    if meter is not None:
+        meter.free = free
 
 
 def record_retrieved(passages: Optional[Iterable[Dict[str, Any]]]) -> None:

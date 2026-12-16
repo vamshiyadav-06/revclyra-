@@ -130,7 +130,7 @@ def _sprint_events(monkeypatch, *, user, memory=None, conversation_chars=None):
     monkeypatch.setattr(messages_api.llm_service, "stream_sprint_reply", _fake_sprint_stream)
     monkeypatch.setattr(conversation_memory_service, "update_rolling_summary", lambda *_a, **_k: None)
     response = messages_api.handle_sprint_streaming_response(
-        "chat-id", "Explain SAP BRIM", chat_history=[], current_user=user, attachments=[],
+        "chat-id", RAG_QUESTION, chat_history=[], current_user=user, attachments=[],
         user_message_id="user-message-id", memory=memory, conversation_chars=conversation_chars,
     )
     return _sse_events(response)

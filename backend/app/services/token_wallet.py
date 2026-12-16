@@ -7,7 +7,8 @@ Each answer that called a model is charged a random figure from settings.TOKEN_R
 settings.TOKEN_MAX_CHARGE_PER_ANSWER (2,000), drawn once per answer (owner decision 2026-12-15) and stored with
 the message (messages.tokens_charged) so the wallet, the badge and the history agree. The real consumption, the
 providers' input plus output tokens (services/token_meter.py), is still recorded in messages.tokens_used for
-statistics. Answers that needed no model call (conversation memory, refusals) cost 0. The charge is one atomic
+statistics. Answers that needed no model call (conversation memory, refusals) and general or simple questions
+(query_router.is_free_decision, owner decision 2026-12-16) cost 0. The charge is one atomic
 subtraction that never goes below 0. Balances are stored in thousandths of a token (whole tokens are charged).
 Administrators and organisation members are not metered.
 """

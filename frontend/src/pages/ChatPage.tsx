@@ -832,6 +832,7 @@ export const ChatPage: React.FC = () => {
           onRegenerateSection={(session, sectionId) => { void runRfpGeneration(session, sectionId); }}
         />
       )}
+      <TokenSavedToast usage={savedToast} onClose={closeSavedToast} />
       <ChatInput
         onSendMessage={handleSendMessage}
         onStop={backgroundAnswer && !isLoading ? handleStopBackgroundAnswer : handleStopGeneration}
@@ -840,8 +841,6 @@ export const ChatPage: React.FC = () => {
         onModeChange={handleModeChange}
         initialInput={prefillPrompt}
       />
-
-      <TokenSavedToast usage={savedToast} onClose={closeSavedToast} />
 
     </div>
   );

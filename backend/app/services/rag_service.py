@@ -49,7 +49,7 @@ from backend.app.services.conversation_memory_service import (
     conversation_memory_service,
     MemoryIntent,
 )
-from backend.app.services.query_router import query_router, QueryRoute, QueryRoutingDecision
+from backend.app.services.query_router import is_free_decision, query_router, QueryRoute, QueryRoutingDecision
 from backend.app.services.intent_analyzer import intent_analyzer
 from backend.app.services.intelligent_query_router import intelligent_query_router
 from backend.app.services import document_generator
@@ -1741,6 +1741,7 @@ class RAGService:
         query, analysis, routing_decision = self._route_with_intent(
             query, chat_history, has_attachments, db=db, access_groups=access_groups
         )
+        token_meter.mark_free(not has_attachments and is_free_decision(routing_decision))
         direct_query = analysis.standalone_question if analysis else query
         selected_route = routing_decision.route
         semantic_identity = analyzed_identity(analysis)
@@ -2190,6 +2191,10 @@ class RAGService:
                     "follow_up_questions": [],
                     "selection_summary": "Query rejected as outside SAP scope."
                 }
+
+            if selected_route == QueryRoute.OUT_OF_DOMAIN:
+                # Off-topic by its own words, but it continues an SAP conversation: an SAP answer, charged as one.
+                token_meter.mark_free(False)
 
         # The final typed decision is made after rewrite and the scope gate. The earlier pre-route is only
         # a guard against a simple-answer fast path bypassing required T-code/freshness web verification.
@@ -2994,6 +2999,7 @@ class RAGService:
         query, analysis, routing_decision = self._route_with_intent(
             query, chat_history, has_attachments, db=db, access_groups=access_groups
         )
+        token_meter.mark_free(not has_attachments and is_free_decision(routing_decision))
         direct_query = analysis.standalone_question if analysis else query
         selected_route = routing_decision.route
         semantic_identity = analyzed_identity(analysis)
