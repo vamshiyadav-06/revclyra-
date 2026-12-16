@@ -19,6 +19,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiOrgShareAnswer, apiSetFeedback } from '../../services/api';
 import { BRAND_NAME, brandMark } from '../../brand';
 import { ThinkingIndicator } from './ThinkingIndicator';
+import { TokenConsumedCounter } from './TokenConsumedCounter';
 
 interface ChatMessageProps {
   message: Message;
@@ -299,10 +300,13 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
               {!isUser && (
                 <div className="flex h-6 shrink-0 items-center">
-                  <TokenMeterBadge streaming={isStreaming} usage={message.token_usage} wallet={tokenWallet} />
+                  <TokenMeterBadge usage={message.token_usage} wallet={tokenWallet} />
                 </div>
               )}
             </div>
+
+            {/* Live token count under the loading animation (aligned with its label) while the answer is generated. */}
+            {!isUser && isStreaming && <TokenConsumedCounter indent={isThinking} />}
 
             {/* Body Content */}
             {isUser && isEditing ? (

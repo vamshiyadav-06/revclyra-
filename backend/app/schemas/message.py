@@ -91,8 +91,8 @@ class TokenUsage(BaseModel):
     used: int
     baseline: int
     saved: int
-    # Free tokens this answer cost the user (0 to 1), see services/token_wallet.py.
-    cost: float = 0.0
+    # Free tokens this answer cost the user: the LLM tokens it consumed, see services/token_wallet.py.
+    cost: int = 0
 
 
 class TokenSavingsSummary(BaseModel):
@@ -109,7 +109,9 @@ def stored_token_usage(message) -> Optional[TokenUsage]:
     if used is None or baseline is None:
         return None
     from backend.app.services import token_wallet  # local: the wallet imports the models
-    return TokenUsage(used=used, baseline=baseline, saved=max(0, baseline - used), cost=token_wallet.cost_tokens(used))
+    charged = getattr(message, "tokens_charged", None)
+    cost = charged if isinstance(charged, int) else token_wallet.cost_tokens(used)
+    return TokenUsage(used=used, baseline=baseline, saved=max(0, baseline - used), cost=cost)
 
 
 class MessageResponse(BaseModel):

@@ -311,6 +311,7 @@ PostgreSQL 16 with the pgvector extension, managed by Alembic.
 | `0015_question_language` | Question language (`users.question_language`) |
 | `0016_auth_security_controls` | Persisted registration switch and login-lockout/unlock-key columns |
 | `0017_token_allowance_100` | Free token allowance 1,000 → 100: new column default, balances above 100 capped |
+| `0027_token_allowance_1m` | Free token allowance 100 → 1,000,000 per three days, charged at the LLM tokens each answer consumes: `users.token_balance_milli` becomes BIGINT, existing wallets raised to the new allowance once (refill dates kept); downgrade caps at 100 |
 
 - **Downgrades.** Revisions `0016` down to `0002` downgrade one step at a time (verified on a scratch database; `0016` drops only the registration switch and lockout state, not user rows). `0001_baseline` refuses to downgrade by design: restore from a backup instead.
 - **Startup.** With `AUTO_MIGRATE=True` (default) the backend migrates at startup. With `False` it refuses to start on an outdated schema; run `python -m alembic -c backend/alembic.ini upgrade head` instead. Migrations take an advisory lock, so only one worker migrates at a time.

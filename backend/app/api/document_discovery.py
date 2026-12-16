@@ -20,7 +20,7 @@ from backend.app.api.chats import verify_chat_ownership
 from backend.app.services import document_discovery as discovery
 from backend.app.services.capacity import answer_capacity
 from backend.app.services.chat_titles import name_chat_from_first_question
-from backend.app.services import rfp_generation_service
+from backend.app.services import rfp_generation_service, token_wallet
 
 router = APIRouter(prefix="/document-discovery", tags=["Document discovery"])
 logger = logging.getLogger(__name__)
@@ -474,8 +474,10 @@ def _generation_stream(session_id: str, chat_id: str, owner_id: str, user_messag
                     assistant = charge_db.query(Message).filter(Message.id == assistant_id, Message.chat_id == chat_id).first()
                     account = charge_db.query(User).filter(User.id == owner_id).first()
                     if assistant:
+                        usage["cost"] = token_wallet.random_cost() if usage["used"] > 0 else 0
                         assistant.tokens_used = usage["used"]
                         assistant.tokens_baseline = usage["baseline"]
+                        assistant.tokens_charged = usage["cost"]
                         if account:
                             _charge_tokens(charge_db, account, usage)
                         charge_db.commit()

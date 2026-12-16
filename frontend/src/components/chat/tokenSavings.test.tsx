@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TokenMeterBadge } from './TokenMeterBadge';
 import { TokenSavedToast } from './TokenSavedToast';
-import { formatTokens, savingsMessage } from './tokenSavings';
+import { compactTokens, formatTokens, savingsMessage } from './tokenSavings';
 
 const SAVED = { used: 900, baseline: 4000, saved: 3100 };
 const NOTHING_SAVED = { used: 700, baseline: 500, saved: 0 };
@@ -44,6 +44,19 @@ describe('savingsMessage', () => {
     expect(message.title).toBe('You saved ~500 tokens! 🎉');
   });
 
+  it('writes token counts in thousands or millions, never the raw number', () => {
+    expect(compactTokens(0)).toBe('0k');
+    expect(compactTokens(40)).toBe('<0.1k');
+    expect(compactTokens(742)).toBe('0.7k');
+    expect(compactTokens(1000)).toBe('1k');
+    expect(compactTokens(1234)).toBe('1.2k');
+    expect(compactTokens(1960)).toBe('2k');
+    expect(compactTokens(998_714)).toBe('998.7k');
+    expect(compactTokens(999_960)).toBe('1M');
+    expect(compactTokens(1_000_000)).toBe('1M');
+    expect(compactTokens(-5)).toBe('0k');
+  });
+
   it('formats whole, non-negative token counts', () => {
     expect(formatTokens(12345.6)).toBe('12,346');
     expect(formatTokens(-3)).toBe('0');
@@ -51,24 +64,22 @@ describe('savingsMessage', () => {
 });
 
 describe('TokenMeterBadge', () => {
-  it('shows a counting indicator without numbers while the answer streams', () => {
-    const html = renderToStaticMarkup(<TokenMeterBadge streaming />);
-
-    expect(html).toContain('😊');
-    expect(html).toContain('Counting tokens…');
-    expect(html).not.toContain('Saved');
+  it('shows nothing until the answer is complete (the live count is under the loader)', () => {
+    expect(renderToStaticMarkup(<TokenMeterBadge />)).toBe('');
   });
 
-  it('shows the free tokens this answer used, with a smile', () => {
-    const html = renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 0.5 }} />);
+  it('shows the tokens this answer consumed in thousands, with a lightning bolt in the logo green and orange', () => {
+    const html = renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 1286 }} />);
 
-    expect(html).toContain('aria-label="You used only 0.5 tokens"');
-    expect(html).toContain('😊');
-    expect(html).not.toContain('3,100');
+    expect(html).toContain('aria-label="1.3k consumed"');
+    expect(html).toContain('<span aria-hidden="true">⚡</span>');
+    expect(html).not.toContain('😊');
+    expect(html).toContain('from-[#A1CCB8]/40 to-[#FF6439]/20');
+    expect(html).not.toContain('1,286');
   });
 
-  it('says "1 token" for a full-cost answer and nothing without a cost', () => {
-    expect(renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 1 }} />)).toContain('You used only 1 token<');
+  it('marks a tiny answer as under 0.1k and shows nothing without a cost', () => {
+    expect(renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 1 }} />)).toContain('&lt;0.1k consumed<');
     expect(renderToStaticMarkup(<TokenMeterBadge usage={SAVED} />)).toBe('');
     expect(renderToStaticMarkup(<TokenMeterBadge />)).toBe('');
   });
@@ -80,6 +91,9 @@ describe('TokenSavedToast', () => {
 
     expect(html).toContain('role="status"');
     expect(html).toContain('You saved ~3,100 tokens!');
+    expect(html).toContain('w-64'); // compact pop-up (was 24rem wide with a 2xl emoji)
+    expect(html).not.toContain('sm:w-96');
+    expect(html).not.toContain('text-2xl');
   });
 
   it('pops up after every answer and always says tokens were saved', () => {
@@ -96,10 +110,17 @@ describe('TokenSavedToast', () => {
 });
 
 describe('TokenMeterBadge with the wallet', () => {
-  it('puts what is left of the 100 beside the tokens used', () => {
+  it('puts what is left of the 1M beside the tokens consumed', () => {
     const html = renderToStaticMarkup(
-      <TokenMeterBadge usage={{ ...SAVED, cost: 0.5 }} wallet={{ balance: 99.5, refillAt: null }} />,
+      <TokenMeterBadge usage={{ ...SAVED, cost: 1_200 }} wallet={{ balance: 998_800, refillAt: null }} />,
     );
-    expect(html).toContain('You used only 0.5 tokens · 99.5 of 100 left');
+    expect(html).toContain('1.2k consumed · 998.8k of 1M left');
+  });
+
+  it('uses the allowance the server reports', () => {
+    const html = renderToStaticMarkup(
+      <TokenMeterBadge usage={{ ...SAVED, cost: 900 }} wallet={{ balance: 49_100, refillAt: null, allowance: 50_000 }} />,
+    );
+    expect(html).toContain('0.9k consumed · 49.1k of 50k left');
   });
 });

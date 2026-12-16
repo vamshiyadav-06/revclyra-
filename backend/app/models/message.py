@@ -29,6 +29,8 @@ class Message(Base):
     # Estimated tokens this answer used and what a generic chatbot would have used (token_meter); NULL = unknown.
     tokens_used = Column(Integer, nullable=True)
     tokens_baseline = Column(Integer, nullable=True)
+    # What the answer was charged and shown as consumed (services/token_wallet.py); NULL for older answers.
+    tokens_charged = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
 
     chat = relationship("Chat", back_populates="messages")

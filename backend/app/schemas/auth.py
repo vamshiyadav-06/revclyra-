@@ -54,6 +54,8 @@ class UserResponse(BaseModel):
     must_change_password: bool = False
     # Free tokens left (individual accounts); see services/token_wallet.py.
     token_balance: float = 0.0
+    # What the wallet is topped back up to every TOKEN_REFILL_DAYS days (settings.TOKEN_ALLOWANCE).
+    token_allowance: int = 0
     token_refill_at: Optional[datetime] = None
     preferred_language: str = "en"
     question_language: Optional[str] = None

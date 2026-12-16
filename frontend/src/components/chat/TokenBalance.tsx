@@ -1,7 +1,6 @@
 import React from 'react';
-import { OUT_OF_TOKENS_MESSAGE, TOKEN_ALLOWANCE, refillText, type TokenWallet } from './tokenWallet';
-
-const fmt = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 3 });
+import { compactTokens } from './tokenSavings';
+import { OUT_OF_TOKENS_MESSAGE, refillText, walletAllowance, type TokenWallet } from './tokenWallet';
 
 /** The token wallet (individual accounts), shown above the message box: what is left of the allowance and
  *  when it refills. Null means the account is not metered. */
@@ -18,7 +17,7 @@ export const TokenBalance: React.FC<{ wallet: TokenWallet | null; now?: number }
           : 'bg-orange-50 dark:bg-orange-950/30 text-accent-text border-orange-200 dark:border-orange-800/50'
       }`}
     >
-      {empty ? OUT_OF_TOKENS_MESSAGE : `${fmt(wallet.balance)} of ${fmt(TOKEN_ALLOWANCE)} tokens left`}
+      {empty ? OUT_OF_TOKENS_MESSAGE : `${compactTokens(wallet.balance)} of ${compactTokens(walletAllowance(wallet))} tokens left`}
       {refill ? ` · refills ${refill}` : ''}
     </p>
   );

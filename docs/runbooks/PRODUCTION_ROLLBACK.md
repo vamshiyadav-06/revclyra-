@@ -19,6 +19,10 @@ downgrades as a routine application rollback.
    List them first: `SELECT id, filename, kb_state FROM documents WHERE kb_state <> 'active';`. If any
    exist, either keep the service closed until code with 0026 is back, or have the owner remove those
    documents in Documents & ingestion (a deliberate deletion). Do not drop the new tables.
+   Migration `0027_token_allowance_1m` widens `users.token_balance_milli` to BIGINT and raises wallets to
+   1,000,000 tokens. Older code reads the balance unchanged but charges 0 to 1 token per answer and shows
+   "of 100 left"; its refill would reset balances to 100. Running `alembic downgrade 0026_knowledge_intelligence`
+   caps balances at 100 tokens and restores INTEGER (lossy for balances, no other data affected).
 4. After compatibility/security approval, use the exact previous image tag:
 
    ```bash
