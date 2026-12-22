@@ -21,6 +21,7 @@ from backend.app.services.embedding_storage import build_active_profile_rows
 from backend.app.services.document_service import bind_document_metadata_cache, document_service
 from backend.app.services.corpus_service import corpus_service
 from backend.app.services.embedding_service import embedding_service
+from backend.app.services.embedding_profiles import model_aliases
 from backend.app.services.retrieval_service import retrieval_service
 # Shared with the upload queue (executor.py); imported here so run_ingestion keeps calling them by these names
 # (tests patch ingest.reset_document_release / ingest.record_document_release).
@@ -146,7 +147,7 @@ def run_ingestion(db: Session = None, force: bool = False) -> List[Dict[str, Any
                         chunks = db.query(DocumentChunk).filter(DocumentChunk.document_id == existing_doc.id)
                         chunk_count = chunks.count()
                         compatible_count = chunks.filter(
-                            DocumentChunk.embedding_model == embedding_service.embedding_model,
+                            DocumentChunk.embedding_model.in_(model_aliases(embedding_service.embedding_model)),
                             DocumentChunk.embedding_version == embedding_service.embedding_version,
                         ).count()
                         if chunk_count > 0 and compatible_count == chunk_count:

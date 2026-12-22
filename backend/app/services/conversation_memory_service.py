@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from backend.app.models.message import Message
 from backend.app.models.chat import Chat
 from backend.app.services.embedding_service import embedding_service
+from backend.app.services.embedding_profiles import same_model
 
 logger = logging.getLogger(__name__)
 
@@ -387,7 +388,7 @@ class ConversationMemoryService:
             if (
                 query_emb
                 and msg.embedding
-                and msg.embedding_model == embedding_service.embedding_model
+                and same_model(msg.embedding_model, embedding_service.embedding_model)
                 and msg.embedding_version == embedding_service.embedding_version
             ):
                 try:

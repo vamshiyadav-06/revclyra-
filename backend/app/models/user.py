@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Boolean, DateTime, Integer, text
+from sqlalchemy import BigInteger, Column, String, Boolean, DateTime, Integer, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import relationship
 from backend.app.config import settings
@@ -34,9 +34,10 @@ class User(Base):
     login_locked_at = Column(DateTime, nullable=True)
     login_unlock_key_hash = Column(String(64), nullable=True)
     login_unlock_key_expires_at = Column(DateTime, nullable=True)
-    # Free token wallet in thousandths of a token (services/token_wallet.py); every account starts with 100.
-    token_balance_milli = Column(Integer, nullable=False, default=lambda: settings.TOKEN_ALLOWANCE * 1000,
-                                 server_default=text("100000"))
+    # Free token wallet in thousandths of a token (services/token_wallet.py); every account starts with the
+    # allowance (1,000,000 tokens). BIGINT: 1,000,000 tokens in thousandths is already half the INTEGER range.
+    token_balance_milli = Column(BigInteger, nullable=False, default=lambda: settings.TOKEN_ALLOWANCE * 1000,
+                                 server_default=text("1000000000"))
     # Language answers are written in (Settings); services/languages.py.
     preferred_language = Column(String(8), nullable=False, default="en", server_default=text("'en'"))
     # Language questions are written in (Settings); NULL = same as the answer language.
@@ -55,6 +56,10 @@ class User(Base):
     @property
     def token_balance(self):
         return round((self.token_balance_milli or 0) / 1000, 2)
+
+    @property
+    def token_allowance(self):
+        return settings.TOKEN_ALLOWANCE
 
     @property
     def organization_name(self):

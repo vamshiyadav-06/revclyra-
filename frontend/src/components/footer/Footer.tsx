@@ -4,6 +4,9 @@ import { Link } from 'react-router-dom';
 import { BrandLogo } from '../navbar/BrandLogo';
 import { BRAND_NAME, BRAND_TAGLINE } from '../../brand';
 
+// Read once when the page loads: a render must not depend on the clock (React purity).
+const COPYRIGHT_YEAR = new Date().getFullYear();
+
 export const Footer: React.FC = () => {
   return (
     <footer className="footer">
@@ -26,7 +29,7 @@ export const Footer: React.FC = () => {
         </div>
       </div>
       <div className="footer-bottom">
-        <span>© {new Date().getFullYear()} {BRAND_NAME}</span>
+        <span>© {COPYRIGHT_YEAR} {BRAND_NAME}</span>
         <span>SAP-focused · RAG-powered · Grounded in retrieved knowledge</span>
       </div>
     </footer>

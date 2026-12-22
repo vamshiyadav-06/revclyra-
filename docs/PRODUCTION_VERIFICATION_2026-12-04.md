@@ -1,11 +1,12 @@
 # RevClyra production verification
 
 Review date: 4 December 2026 (Asia/Calcutta). This continues
-[the preceding architecture review](PRODUCTION_READINESS_REVIEW_2026-12-04.md)
-and [the embedding lifecycle investigation](HF_EMBEDDING_LIFECYCLE_2026-12-04.md).
-Earlier reports are historical evidence; this report updates their outstanding gates.
+the preceding architecture review (`PRODUCTION_READINESS_REVIEW_2026-12-04.md`)
+and the embedding lifecycle investigation (`HF_EMBEDDING_LIFECYCLE_2026-12-04.md`); both were archived on
+2026-12-10 and remain in git history. Earlier reports are historical evidence; this report updates their
+outstanding gates.
 
-Subsequent CI correction: [managed-Python parser isolation fix](PARSER_ISOLATION_CI_FIX_2026-12-04.md)
+Subsequent CI correction: the managed-Python parser isolation fix (`PARSER_ISOLATION_CI_FIX_2026-12-04.md`, archived)
 documents the six reproduced failures and their resolution. The image IDs and earlier
 suite results below describe the prior candidate, before that small source correction;
 deployment requires an approved rebuild. The production NO-GO gates remain unchanged.

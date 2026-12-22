@@ -3,7 +3,8 @@ import { ChevronLeft, ChevronRight, Plus, RefreshCw, Search, UserRound } from 'l
 import type { IndividualUser, IndividualUsersResponse } from '../../types';
 import { apiAdminCreateIndividualUser, apiAdminListIndividualUsers, apiAdminSetUserStatus } from '../../services/api';
 import { ConfirmDialog } from '../organisation/OrgDialog';
-import { RevealButton, usePasswordReveal } from '../ui/PasswordReveal';
+import { RevealButton } from '../ui/PasswordReveal';
+import { usePasswordReveal } from '../../hooks/usePasswordReveal';
 import { useRefreshSpinner } from '../ui/useRefreshSpinner';
 import { formatDate, formatDateTime } from '../organisation/orgFormat';
 import { AdminCardHeader } from './shell/AdminCardHeader';
@@ -29,6 +30,7 @@ export function IndividualUsersAdminPanel({ currentUserId }: { currentUserId?: s
   const [createBusy, setCreateBusy] = useState(false);
   const passwordReveal = usePasswordReveal();
   const spinner = useRefreshSpinner();
+  const stopSpinner = spinner.stop; // stable callback
 
   const createUser = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -73,17 +75,17 @@ export function IndividualUsersAdminPanel({ currentUserId }: { currentUserId?: s
         if (cancelled) return;
         setData({ ...res, key: requestKey });
         setError(null);
-        spinner.stop();
+        stopSpinner();
       })
       .catch((err) => {
         if (cancelled) return;
         setError(err instanceof Error ? err.message : 'Could not load users.');
-        spinner.stop();
+        stopSpinner();
       });
     return () => {
       cancelled = true;
     };
-  }, [query, offset, reloadCount]);
+  }, [query, offset, reloadCount, stopSpinner]);
 
   const loading = (!data || data.key !== key) && !error;
   const users = data?.users ?? [];

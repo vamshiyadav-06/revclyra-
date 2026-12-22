@@ -96,6 +96,42 @@ def test_feature_flag_off_restores_legacy_routing_without_forced_web(monkeypatch
     assert "disabled" in decision.reason
 
 
+def test_sprint_verifies_transaction_codes_even_with_the_router_flag_off(monkeypatch):
+    # Live 2026-12-10: with INTELLIGENT_ROUTER_ENABLED=False (the default) Sprint stated an invented
+    # transaction (/BIC/CI_INVOICE_CREATE). Sprint has no knowledge base, so ROUTER_WEB_FOR_TCODES alone decides.
+    monkeypatch.setattr(settings, "INTELLIGENT_ROUTER_ENABLED", False)
+    query = "Which transaction starts an invoicing run in SAP Convergent Invoicing?"
+    decision = router_module.intelligent_query_router.route(query, query, mode="sprint")
+    assert decision.requires_web_search is True
+    assert decision.requires_identifier_verification is True
+    assert decision.requires_kb_retrieval is False
+    # Scholar keeps the operator's flag: it already verifies identifiers against the knowledge base.
+    assert router_module.intelligent_query_router.route(query, query).requires_web_search is False
+
+
+def test_sprint_tcode_verification_follows_its_own_flag_when_the_router_is_off(monkeypatch):
+    monkeypatch.setattr(settings, "INTELLIGENT_ROUTER_ENABLED", False)
+    monkeypatch.setattr(settings, "ROUTER_WEB_FOR_TCODES", False)
+    query = "Which transaction starts an invoicing run in SAP Convergent Invoicing?"
+    assert router_module.intelligent_query_router.route(query, query, mode="sprint").requires_web_search is False
+
+
+def test_sprint_without_router_flag_withholds_an_unverifiable_tcode_answer(monkeypatch):
+    monkeypatch.setattr(settings, "INTELLIGENT_ROUTER_ENABLED", False)
+    query = "Which transaction starts an invoicing run in SAP Convergent Invoicing?"
+    monkeypatch.setattr(messages_api.intent_analyzer, "analyze", lambda *_a, **_k: _analysis(query))
+    monkeypatch.setattr(messages_api.web_search_service, "search_sap_authoritative", lambda *_a, **_k: [])
+    monkeypatch.setattr(messages_api.llm_service, "generate_sprint_reply", lambda *_a, **_k: pytest.fail("must not answer without web evidence"))
+    result = messages_api._sprint_result(query, [], [])
+    assert result["source_type"] == "insufficient_evidence"
+
+
+def test_sprint_ordinary_question_stays_direct_with_the_router_flag_off(monkeypatch):
+    monkeypatch.setattr(settings, "INTELLIGENT_ROUTER_ENABLED", False)
+    query = "How does convergent invoicing differ from SD billing?"
+    assert router_module.intelligent_query_router.route(query, query, mode="sprint").requires_web_search is False
+
+
 def test_sprint_forced_web_failure_fails_closed_without_llm_or_kb(monkeypatch):
     query = "Which T-Code displays a billing document in SAP BRIM?"
     monkeypatch.setattr(messages_api.intent_analyzer, "analyze", lambda *_a, **_k: _analysis(query))

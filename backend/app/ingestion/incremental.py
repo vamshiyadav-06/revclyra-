@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -15,30 +15,71 @@ from backend.app.models.chunk import DocumentChunk
 from backend.app.models.chunk_embedding import ChunkEmbedding
 from backend.app.models.document import Document
 from backend.app.services.document_service import document_service
-from backend.app.services.embedding_profiles import get_profile
+from backend.app.services.embedding_profiles import PROFILES, canonical_model_id, get_profile, model_aliases
 from backend.app.services.embedding_service import embedding_service
 
 
+def _signature(parts) -> str:
+    raw = "|".join(parts)
+    return f"p3:{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]}"
+
+
+def _token_part() -> List[str]:
+    if getattr(settings, "INGESTION_TOKEN_AWARE_CHUNKING_ENABLED", False):
+        return [
+            f"ta=1:{getattr(settings, 'INGESTION_TOKEN_CHUNK_TARGET', 230)}:"
+            f"{getattr(settings, 'INGESTION_TOKEN_CHUNK_OVERLAP', 35)}:"
+            f"{getattr(settings, 'INGESTION_TOKEN_MAX_CONTENT', 254)}"
+        ]
+    return []
+
+
 def current_processing_signature() -> str:
-    """Compact fingerprint of extraction, chunking, and embedding settings (fits Document.version <= 50 chars)."""
+    """Fingerprint of what document processing produces: extraction, chunking and the base (core column)
+    embedding. Fits Document.version <= 50 chars.
+
+    The dense retrieval profile is deliberately NOT part of it (audit M-2): its vectors live in the
+    chunk_embeddings sidecar and are filled by backend/scripts/backfill_embedding_profile.py, so switching
+    profiles never re-extracts, re-OCRs, re-chunks or re-embeds the base column. The model name is canonical,
+    so "all-MiniLM-L6-v2" and "sentence-transformers/all-MiniLM-L6-v2" give the same signature.
+    """
     parts = [
         f"ext={getattr(settings, 'INGESTION_EXTRACTION_VERSION', '1')}",
         f"cs={getattr(settings, 'INGESTION_CHUNK_SIZE', 1200)}",
         f"co={getattr(settings, 'INGESTION_CHUNK_OVERLAP', 200)}",
-        f"em={embedding_service.embedding_model}",
+        f"em={canonical_model_id(embedding_service.embedding_model)}",
         f"ev={embedding_service.embedding_version}",
-        f"ep={settings.RAG_DENSE_EMBEDDING_PROFILE}",
+    ] + _token_part()
+    return _signature(parts)
+
+
+def accepted_processing_signatures() -> Set[str]:
+    """The current signature plus every legacy signature that denotes the same extraction, chunking and base
+    embedding: written before the canonical model id (either spelling of the model) and before the dense
+    profile was dropped from the fingerprint (any registered profile). None of them needs re-processing."""
+    head = [
+        f"ext={getattr(settings, 'INGESTION_EXTRACTION_VERSION', '1')}",
+        f"cs={getattr(settings, 'INGESTION_CHUNK_SIZE', 1200)}",
+        f"co={getattr(settings, 'INGESTION_CHUNK_OVERLAP', 200)}",
     ]
+    accepted = {current_processing_signature()}
+    for model in model_aliases(embedding_service.embedding_model):
+        base = head + [f"em={model}", f"ev={embedding_service.embedding_version}"]
+        accepted.add(_signature(base + _token_part()))
+        for profile_key in PROFILES:
+            accepted.add(_signature(base + [f"ep={profile_key}"] + _token_part()))
+    return accepted
 
-    if getattr(settings, "INGESTION_TOKEN_AWARE_CHUNKING_ENABLED", False):
-        parts.append(
-            f"ta=1:{getattr(settings, 'INGESTION_TOKEN_CHUNK_TARGET', 230)}:"
-            f"{getattr(settings, 'INGESTION_TOKEN_CHUNK_OVERLAP', 35)}:"
-            f"{getattr(settings, 'INGESTION_TOKEN_MAX_CONTENT', 254)}"
-        )
 
-    raw = "|".join(parts)
-    return f"p3:{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]}"
+def _legacy_default_signatures() -> Set[str]:
+    """Documents stored with version "" / "1.0" predate signatures; they match the default settings."""
+    accepted = set()
+    for model in model_aliases(embedding_service.embedding_model):
+        base = ["ext=1", "cs=1200", "co=200", f"em={model}", f"ev={embedding_service.embedding_version}"]
+        accepted.add(_signature(base))
+        for profile_key in PROFILES:
+            accepted.add(_signature(base + [f"ep={profile_key}"]))
+    return accepted
 
 
 def evaluate_document_ingestion(
@@ -82,13 +123,10 @@ def evaluate_document_ingestion(
         return True, "content_changed", disk_hash
 
     version = doc.version or ""
-    sig = current_processing_signature()
-    default_raw = (
-        f"ext=1|cs=1200|co=200|em={embedding_service.embedding_model}|"
-        f"ev={embedding_service.embedding_version}|ep={settings.RAG_DENSE_EMBEDDING_PROFILE}"
-    )
-    default_sig = f"p3:{hashlib.sha256(default_raw.encode('utf-8')).hexdigest()[:16]}"
-    if (version.startswith("p3:") and version != sig) or (version in ("", "1.0") and sig != default_sig):
+    if version.startswith("p3:"):
+        if version not in accepted_processing_signatures():
+            return True, "config_changed", disk_hash
+    elif version in ("", "1.0") and not (accepted_processing_signatures() & _legacy_default_signatures()):
         return True, "config_changed", disk_hash
 
     chunk_count = (
@@ -105,7 +143,7 @@ def evaluate_document_ingestion(
         db.query(func.count(DocumentChunk.id))
         .filter(
             DocumentChunk.document_id == doc.id,
-            DocumentChunk.embedding_model == embedding_service.embedding_model,
+            DocumentChunk.embedding_model.in_(model_aliases(embedding_service.embedding_model)),
             DocumentChunk.embedding_version == embedding_service.embedding_version,
         )
         .scalar()
@@ -135,6 +173,11 @@ def evaluate_document_ingestion(
         )
 
         if profile_count != chunk_count:
-            return True, "profile_embedding_mismatch", disk_hash
+            if getattr(settings, "INGESTION_PROFILE_CHANGE_ACTION", "backfill") == "reingest":
+                return True, "profile_embedding_mismatch", disk_hash
+            # Only sidecar vectors are missing or stale: extraction, chunks and base vectors are current.
+            # backfill_embedding_profile.py fills exactly those rows; dense retrieval skips the chunks meanwhile
+            # (BM25 and identifier channels still see them) and the admin coverage view reports the gap.
+            return False, "profile_backfill_required", disk_hash
 
     return False, "already_up_to_date", disk_hash

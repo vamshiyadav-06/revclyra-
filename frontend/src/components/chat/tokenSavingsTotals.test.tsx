@@ -31,7 +31,8 @@ describe('ChatSavingsLine', () => {
   it('shows the saving for the whole chat', () => {
     const html = renderToStaticMarkup(<ChatSavingsLine messages={[message('assistant', 3400)]} />);
     expect(html).toContain('~3,400 tokens saved in this chat');
-    expect(html).toContain('title="Estimated at about 4 characters per token.');
+    expect(html).toContain('title="Tokens used are the AI model&#x27;s own count');
+    expect(html).toContain('The saving is estimated at about 4 characters per token');
   });
 
   it('shows nothing until something was saved', () => {

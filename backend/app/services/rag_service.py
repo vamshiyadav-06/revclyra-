@@ -8,6 +8,7 @@ from typing import Dict, Any, List, Generator, Optional, Set
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
+from backend.app.services.retrieval_thresholds import retrieval_threshold
 from backend.app.services.company_info import COMPANY_ANSWER, is_company_question
 from backend.app.services.identity_service import analyzed_identity, classify_identity, identity_payload
 from backend.app.core.product_identity import PRODUCT
@@ -48,7 +49,7 @@ from backend.app.services.conversation_memory_service import (
     conversation_memory_service,
     MemoryIntent,
 )
-from backend.app.services.query_router import query_router, QueryRoute, QueryRoutingDecision
+from backend.app.services.query_router import is_free_decision, query_router, QueryRoute, QueryRoutingDecision
 from backend.app.services.intent_analyzer import intent_analyzer
 from backend.app.services.intelligent_query_router import intelligent_query_router
 from backend.app.services import document_generator
@@ -539,7 +540,7 @@ class RAGService:
                 min((row["score"] for row in aspect_results), default=0.0),
             )
             data["should_trigger_tavily"] = any(
-                row["score"] < settings.INTERNAL_EVIDENCE_THRESHOLD or row["evidence_count"] == 0
+                row["score"] < retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD") or row["evidence_count"] == 0
                 for row in aspect_results
             ) or data["should_trigger_tavily"]
             data["reason"] = "Per-part evidence assessment: " + "; ".join(
@@ -577,7 +578,7 @@ class RAGService:
             remaining = MAX_CORRECTIVE_QUERIES - len(queried)
             weak_confidence = bool(confidence_data.get("should_trigger_tavily")) or float(
                 confidence_data.get("confidence", 0.0) or 0.0
-            ) < settings.INTERNAL_EVIDENCE_THRESHOLD
+            ) < retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD")
             pending = [
                 q for q in corrective_queries(
                     query, assessment.missing, max_queries=remaining, first_round=first_round,
@@ -659,6 +660,8 @@ class RAGService:
         ("<identifier> <part>") earns identifier bonuses in hybrid_search and rerank_kb, so its score is not a score
         for the part. The first-round part scores (and the weakest of them, the document match score) stay the
         inputs of the web-fallback and thin-evidence decisions.
+        For the same reason its passages are capped at the lowest first-round passage score: they fill the places
+        the first round left free and never push out, or rescore, a passage found for the question itself.
         Hard deadline (rag_stages/deadline.py): each follow-up's retrieval and rerank run in a worker and get only
         the optional budget that is left; the retrieval uses the worker's own database session, never `db`. A
         follow-up still running at the deadline is abandoned (its late result is never merged), and so is the hop
@@ -669,6 +672,11 @@ class RAGService:
         remaining = max(int(settings.RAG_MAX_HOP_QUERIES), 0)
         rounds = 0
         stop = False
+
+        def rank_score(item: Dict[str, Any]) -> float:
+            return float(item.get("rerank_score", item.get("score", 0)) or 0)
+
+        first_round_floor = min((rank_score(item) for item in merged.values()), default=0.0)
         for _ in range(max(int(settings.RAG_MAX_EXTRA_HOPS), 0)):
             ran = False
             for aspect in aspects:
@@ -686,6 +694,8 @@ class RAGService:
                         remaining -= 1
                         ran = True
                     if step.ranked is not None:
+                        for item in step.ranked:
+                            item["rerank_score"] = min(rank_score(item), first_round_floor)
                         merge_ranked(aspect, step.ranked)
                     if step.stop:
                         stop = True
@@ -923,7 +933,8 @@ class RAGService:
             verification = grounding_service.verify_answer(query, answer, passages, source_type=source_type)
         if effective_reference_mode():
             from backend.app.services.transaction_guard import guard_transaction_claims
-            transaction_guard = guard_transaction_claims(query, answer, passages)
+            transaction_guard = guard_transaction_claims(
+                query, answer, passages, knows_identifier=getattr(self.retrieval, "knows_identifier", None))
             answer = transaction_guard["answer"]
             if transaction_guard["applied"]:
                 verification = {**verification, "verification_status": "unverified", "passes_grounding_gate": False}
@@ -1008,7 +1019,7 @@ class RAGService:
     def _should_auto_compare(document_match_score: float, confidence_data: Dict[str, Any]) -> bool:
         """Weak document evidence may trigger the GitHub/web comparator, but only when an operator has
         explicitly enabled an extra source (AUDIT_REPORT F-49); the default flags never do."""
-        threshold = float(getattr(settings, "DOCUMENT_MATCH_THRESHOLD", 0.80))
+        threshold = retrieval_threshold("DOCUMENT_MATCH_THRESHOLD")
         sources_enabled = bool(
             getattr(settings, "REPO_SOURCE_ENABLED", False) or getattr(settings, "MULTI_SOURCE_COMPARE_ENABLED", False)
         )
@@ -1028,7 +1039,7 @@ class RAGService:
             getattr(settings, "AUTO_MULTI_SOURCE_FALLBACK", True)
             and getattr(settings, "WEB_FALLBACK_ENABLED", True)
             and (
-                float(document_match_score) < float(getattr(settings, "DOCUMENT_MATCH_THRESHOLD", 0.80))
+                float(document_match_score) < retrieval_threshold("DOCUMENT_MATCH_THRESHOLD")
                 or confidence_data.get("should_trigger_tavily", False)
             )
         )
@@ -1730,6 +1741,7 @@ class RAGService:
         query, analysis, routing_decision = self._route_with_intent(
             query, chat_history, has_attachments, db=db, access_groups=access_groups
         )
+        token_meter.mark_free(not has_attachments and is_free_decision(routing_decision))
         direct_query = analysis.standalone_question if analysis else query
         selected_route = routing_decision.route
         semantic_identity = analyzed_identity(analysis)
@@ -2179,6 +2191,10 @@ class RAGService:
                     "follow_up_questions": [],
                     "selection_summary": "Query rejected as outside SAP scope."
                 }
+
+            if selected_route == QueryRoute.OUT_OF_DOMAIN:
+                # Off-topic by its own words, but it continues an SAP conversation: an SAP answer, charged as one.
+                token_meter.mark_free(False)
 
         # The final typed decision is made after rewrite and the scope gate. The earlier pre-route is only
         # a guard against a simple-answer fast path bypassing required T-code/freshness web verification.
@@ -2638,7 +2654,7 @@ class RAGService:
             "source_type": selected_source_type,
             "grounding_score": final_grounding_score,
             "grounded_score": final_grounding_score,
-            "is_in_rag_pipeline": internal_conf >= settings.INTERNAL_EVIDENCE_THRESHOLD,
+            "is_in_rag_pipeline": internal_conf >= retrieval_threshold("INTERNAL_EVIDENCE_THRESHOLD"),
             "kb_score": round(document_match_score, 4),
             "web_score": round(max((c["calibrated_relevance_score"] for c in comp_result.get("all_candidates", []) if c["source_type"] == "web"), default=0.0), 4) if comp_result else round(selected_quality, 4) if should_trigger_tavily else 0.0,
             "winning_score": round(selected_quality, 4),
@@ -2983,6 +2999,7 @@ class RAGService:
         query, analysis, routing_decision = self._route_with_intent(
             query, chat_history, has_attachments, db=db, access_groups=access_groups
         )
+        token_meter.mark_free(not has_attachments and is_free_decision(routing_decision))
         direct_query = analysis.standalone_question if analysis else query
         selected_route = routing_decision.route
         semantic_identity = analyzed_identity(analysis)

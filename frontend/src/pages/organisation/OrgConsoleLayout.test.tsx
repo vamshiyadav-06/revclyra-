@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { User } from '../../types';
 
 const session = vi.hoisted(() => ({ path: '/app', user: null as User | null }));
@@ -14,8 +14,10 @@ vi.mock('react-router-dom', async (importOriginal) => {
   };
 });
 vi.mock('../../context/AuthContext', () => ({
-  AuthProvider: ({ children }: { children: ReactNode }) => children,
   useAuth: () => ({ user: session.user, loading: false, logout: vi.fn() }),
+}));
+vi.mock('../../context/AuthProvider', () => ({
+  AuthProvider: ({ children }: { children: ReactNode }) => children,
 }));
 
 const { default: App } = await import('../../App');
@@ -29,6 +31,23 @@ function render(path: string, user: User | null = owner) {
   session.user = user;
   return renderToStaticMarkup(<App />);
 }
+
+// App loads its pages lazily and a static render cannot wait for them. Load the page modules these routes
+// reach (including the redirect targets), then render each route a few times so every nested lazy page has
+// resolved before the assertions run.
+beforeAll(async () => {
+  await Promise.all([
+    import('../../layouts/AppLayout'), import('../ChatPage'), import('../LoginPage'), import('../OnboardingPage'),
+    import('./OrgKnowledgeHubPage'), import('./OrgAdminPage'), import('./OrgLoginPage'), import('./OrgChangePasswordPage'),
+  ]);
+  const users = [owner, member, { ...member, account_type: 'individual' as const }, null, { ...owner, must_change_password: true }];
+  for (let pass = 0; pass < 4; pass += 1) {
+    for (const path of [hubPath, adminPath, `${adminPath}/activity`, `${adminPath}/settings`]) {
+      for (const user of users) render(path, user);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+});
 
 describe('Organisation Admin Console routes', () => {
   it.each([

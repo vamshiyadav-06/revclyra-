@@ -25,6 +25,9 @@ class Document(Base):
     stage = Column(String(100), default="Indexed", nullable=False)
     error_message = Column(Text, nullable=True)
     vector_indexed = Column(Boolean, default=True, nullable=False)
+    # active = searchable; staged = Knowledge Intelligence update awaiting validation; superseded / rolled_back =
+    # kept but out of retrieval (recoverable). Only active documents are ever retrieved.
+    kb_state = Column(String(16), default="active", server_default=text("'active'"), nullable=False, index=True)
     # Explicit applicable SAP release (NULL = unknown) and when ingestion last examined the document for it.
     sap_release = Column(String(100), nullable=True)
     release_checked_at = Column(DateTime, nullable=True)

@@ -16,6 +16,8 @@ services:
   backend:
     environment:
       LLM_ALLOWED_PROVIDERS: openrouter
+      # Production .env blocks ":free" models (LLM_ALLOW_FREE_TIER=False); the stub model name survives that.
+      LLM_OPENROUTER_MODELS: stub/model
       OPENROUTER_BASE_URL: http://stub-llm:9100/v1
       OPENROUTER_API_KEY: e2e-stub-key
       GROQ_API_KEY: ""

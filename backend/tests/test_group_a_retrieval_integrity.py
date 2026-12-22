@@ -184,8 +184,10 @@ def test_module_aware_ranking_in_retrieval_and_reranking(monkeypatch):
     db.query.side_effect = [
         MagicMock(count=lambda: 2),
         MagicMock(scalar=lambda: 2),
+        MagicMock(scalar=lambda: None),  # newest knowledge version
         MagicMock(order_by=lambda *a: MagicMock(all=lambda: [c_other, c_cc])),
         MagicMock(all=lambda: doc_rows),
+        MagicMock(filter=lambda *a: MagicMock(all=lambda: [])),  # unpublished documents
         MagicMock(all=lambda: tier_rows),
         MagicMock(all=lambda: rel_rows),
     ]

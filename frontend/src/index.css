@@ -849,6 +849,11 @@ h1,h2,h3,p{margin-top:0}
 .modal-backdrop{position:fixed;inset:0;z-index:100;background:color-mix(in srgb,var(--scrim) 38%,transparent);display:grid;place-items:center;padding:20px;backdrop-filter:blur(3px)}
 .project-modal{width:min(100%,430px);border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:23px;box-shadow:0 24px 70px rgba(21,26,32,.2);animation:modal-enter .18s ease-out}
 @keyframes modal-enter{from{opacity:0;transform:translateY(7px) scale(.99)}to{opacity:1;transform:translateY(0) scale(1)}}
+/* "You saved" pop-up (TokenSavedToast.tsx): wiped away from left to right while dust drifts off. */
+.toast-dissolve{mask-image:linear-gradient(to right,transparent 45%,#000 55%);mask-size:220% 100%;mask-repeat:no-repeat;animation:toast-wipe .65s linear both}
+@keyframes toast-wipe{from{mask-position:100% 0}to{mask-position:0% 0}}
+.toast-dust{position:absolute;border-radius:50%;background:currentColor;opacity:0;animation:toast-dust .65s ease-out both}
+@keyframes toast-dust{0%{opacity:0;transform:none}15%{opacity:.9}100%{opacity:0;transform:translate(var(--dust-x),var(--dust-y)) scale(.3)}}
 .project-modal-heading{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:21px}
 .project-modal-heading h2{font:700 23px/1.2 "Manrope",sans-serif;letter-spacing:-.05em;margin:9px 0 0}
 .project-modal form{display:grid;gap:8px}

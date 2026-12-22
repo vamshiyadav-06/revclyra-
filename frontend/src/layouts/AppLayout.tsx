@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import {
   Building2,
@@ -111,25 +111,19 @@ const AccountWorkspace: React.FC = () => {
   const [chats, setChats] = useState<Chat[]>([]);
   const [chatsLoading, setChatsLoading] = useState(true);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [pinnedChatIds, setPinnedChatIds] = useState<string[]>([]);
+  const [pinnedChatIds, setPinnedChatIds] = useState<string[]>(() => readPinnedChats(user?.id));
+  // Account switch: reload the pins and drop the previous account's projects (adjusted during render).
+  const [pinnedOwner, setPinnedOwner] = useState(user?.id);
+  if (pinnedOwner !== user?.id) {
+    setPinnedOwner(user?.id);
+    setPinnedChatIds(readPinnedChats(user?.id));
+    if (!user?.id) setProjects([]);
+  }
 
   const location = useLocation();
   const navigate = useNavigate();
 
   const isConversation = location.pathname === '/app' || location.pathname.includes('/chat/');
-
-  useEffect(() => {
-    if (!user?.id) {
-      setProjects([]);
-      setPinnedChatIds([]);
-      return;
-    }
-    try {
-      setPinnedChatIds(JSON.parse(localStorage.getItem(userStorageKey(user.id, 'pinned_chats')) || '[]'));
-    } catch {
-      setPinnedChatIds([]);
-    }
-  }, [user?.id]);
 
   // Projects live on the server; reload them when any page creates, changes or deletes one.
   useEffect(() => {
@@ -187,21 +181,13 @@ const AccountWorkspace: React.FC = () => {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  useEffect(() => {
+  // Close the mobile sidebar on navigation (adjusted during render, not in an effect).
+  const routeKey = `${location.pathname}${location.search}`;
+  const [sidebarRoute, setSidebarRoute] = useState(routeKey);
+  if (sidebarRoute !== routeKey) {
+    setSidebarRoute(routeKey);
     setSidebarOpen(false);
-  }, [location.pathname, location.search]);
-
-  // Keyboard shortcut: Cmd/Ctrl + K for New Chat
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        handleNewChat();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -253,6 +239,21 @@ const AccountWorkspace: React.FC = () => {
       navigate('/app');
     }
   };
+
+  // Keyboard shortcut: Cmd/Ctrl + K for New Chat
+  const onNewChatShortcut = useEffectEvent(() => {
+    void handleNewChat();
+  });
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        onNewChatShortcut();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   const handleDeleteChat = async (chatId: string) => {
     if (!window.confirm('Delete this conversation?')) return;
@@ -826,8 +827,10 @@ const AccountWorkspace: React.FC = () => {
           </header>
         )}
 
-        {/* Content Route */}
-        <Outlet />
+        {/* Pages load lazily (App.tsx); the sidebar and header stay while one downloads. */}
+        <Suspense fallback={null}>
+          <Outlet />
+        </Suspense>
       </main>
 
       {projectModalOpen && (
@@ -842,6 +845,17 @@ const AccountWorkspace: React.FC = () => {
       )}
     </div>
   );
+};
+
+/** The chats this account pinned in this browser; none when signed out or unreadable. */
+const readPinnedChats = (userId?: string): string[] => {
+  if (!userId) return [];
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(userStorageKey(userId, 'pinned_chats')) || '[]');
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
 };
 
 export const AppLayout: React.FC = () => {

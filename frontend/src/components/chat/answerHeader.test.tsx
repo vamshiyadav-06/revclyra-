@@ -10,7 +10,7 @@ vi.mock('../../context/AuthContext', () => ({ useAuth: () => auth }));
 
 const { ChatMessage } = await import('./ChatMessage');
 const { GroundingScoreBadge } = await import('./GroundingScoreBadge');
-const { thinkingTopic } = await import('./ThinkingIndicator');
+const { thinkingTopic } = await import('./thinkingTopic');
 
 const answer = (overrides: Partial<Message> = {}): Message => ({
   id: '7f1c2a9e-0000-4000-8000-000000000002',
@@ -21,7 +21,7 @@ const answer = (overrides: Partial<Message> = {}): Message => ({
   citations: [],
   web_sources: [],
   regeneration_count: 1,
-  token_usage: { used: 400, baseline: 1600, saved: 1200, cost: 0.07 },
+  token_usage: { used: 400, baseline: 1600, saved: 1200, cost: 400 },
   ...overrides,
 });
 
@@ -130,7 +130,11 @@ describe('answer header', () => {
     expect(html).not.toContain('>RevClyra</span>');
     expect(html).not.toContain('clyptusap-icon.png');
     expect(html).not.toContain('shadow-orange-500/25');
-    expect(html).toContain('Counting tokens…');
+    // Under the unchanged loader: the status line and the live token count, starting at zero.
+    expect(html).not.toContain('Counting tokens…');
+    expect(html).toMatch(/<\/div><div class="mt-1 flex flex-col gap-1 text-xs text-secondary select-none pl-10"><span>Generating response\.\.\.<\/span>/);
+    expect(html).toMatch(/<span class="tabular-nums font-semibold text-ink">0k<\/span><span>consumed<\/span>/);
+    expect(html.indexOf('signature-rc-loader.svg')).toBeLessThan(html.indexOf('>consumed<'));
   });
 
   it('starts with a reveal even if generation is already reported on mount', () => {
@@ -159,7 +163,8 @@ describe('answer header', () => {
       expect(streaming).not.toContain('clyptusap-icon.png');
       expect(streaming).toContain('RevClyra');
       expect(streaming).toContain('Convergent Invoicing groups billable items');
-      expect(streaming).toContain('Counting tokens…');
+      expect(streaming).toContain('>consumed<'); // the live count stays while the text streams
+      expect(streaming).not.toContain('pl-10');
       const historical = render(answer({ source_type: 'knowledge_base', grounding_score: 0.82 }));
       expect(historical).toMatch(/<img src="[^"]*signature-rc\.svg[^"]*" alt="" class="size-8 shrink-0"\/>/);
       expect(historical).not.toContain('signature-rc-loader.svg');
@@ -224,7 +229,7 @@ describe('answer header', () => {
     expect(classBefore(html, '>RevClyra</span>', 'div', 1)).not.toContain('items-center');
     // The name and the saved badge both sit in a 24px first line, centred the same way.
     expect(classBefore(html, '>RevClyra</span>', 'span')).toContain('leading-6');
-    expect(html).toMatch(/<div class="flex h-6 shrink-0 items-center"><span title="[^"]*" aria-label="You used only/);
+    expect(html).toMatch(/<div class="flex h-6 shrink-0 items-center"><span title="[^"]*" aria-label="0.4k consumed/);
   });
 
   it('gives the admin grounding badge the same text size as the other badges', () => {
