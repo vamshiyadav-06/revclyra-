@@ -4,7 +4,12 @@
 - **Branch:** `feature/revclyra-production-deployment` from `ae2a8fd`. What changed: CHANGELOG and DECISIONS, 2026-12-28.
 - **Verified:** full backend suite in Linux containers with the locked dependencies: 4203 passed, 18 skipped, 2 xfailed, 8 failed. Seven failures were parser-sandbox tests that cannot run on a Windows-mounted folder (they pass with the code copied into the container); the eighth, `test_ingestion_and_chat_reuse_the_same_pinned_profile_encoder[False]` (cold model load), fails the same way on `ae2a8fd`. Isolated Docker networks with the real Squid image and fake providers: `ae2a8fd` reached no provider; this version reached all, streaming included.
 - **Not verified:** real providers, real keys, and the Ubuntu server's DNS and firewall. First check there: `preflight --check-providers`.
-- **Next (needs approval):** fix the backend image build first (KNOWN_ISSUES, 2026-12-28); it blocks every deployment.
+
+## Deployment Phase 2A: image builds and Docker CI (2026-12-28) - DONE LOCALLY, NOT PUSHED, AWAITING OWNER REVIEW
+- **Branch:** same as Phase 1. What changed: CHANGELOG, 2026-12-28.
+- **Verified:** full backend suite inside the production image plus test dependencies: 4213 passed, 1 failed (the timing-sensitive test in KNOWN_ISSUES), 18 skipped, 2 xfailed. All five images built without cache; disposable stack: HTTPS, sign-in, upload, and the worker parsed and embedded a document; worker and backend health checks healthy; clean stops (exit 0).
+- **Not verified:** the `images` job on GitHub (cache, runner disk space, duration) and anything on the Ubuntu server.
+- **Owner decisions:** GitHub ingestion network and the timing-sensitive test (KNOWN_ISSUES, 2026-12-28).
 
 ## Repository cleanup, templates and setup guide (2026-12-28)
 - **Removed (all recoverable from Git history):** `.temp-audit/`, dated reports nothing current depends on (codebase overhaul, embedding architecture audit and remediation, identity and client-answer reports, the October `engineering-memory/AUDIT_REPORT.md` and `IMPLEMENTATION_STATUS.md`), `docs/superpowers/` plans, reports, screenshots and benchmark files (two specs cited by code are kept), and unused code: `evaluation/generate_dataset.py`, `TokenBalance.tsx` with its test, two generated corpus outputs. Older entries below still name some of these.

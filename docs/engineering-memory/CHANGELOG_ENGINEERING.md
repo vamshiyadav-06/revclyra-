@@ -1,3 +1,9 @@
+## 2026-12-28 - Production image builds and Docker CI validation (branch `feature/revclyra-production-deployment`)
+- **Image build:** `embedding_model_loader` imported `EmbeddingUnavailable` from `embedding_scheduler`, which pulls in the application, before that code is in the image. The class now lives in the loader (standard library only at import) and the scheduler imports it. The Dockerfile is unchanged.
+- **Worker health check:** it accepted only a heartbeat from PID 1, but `tini` is PID 1 in the image, so every production worker was reported unhealthy. It now also accepts direct children of PID 1.
+- **CI:** job `images` builds everything `docker-compose.prod.yml` builds (Bake), then runs `scripts/check_images.sh`. No push, no secrets; only `main` writes the layer cache.
+- **Verified:** full backend suite inside the production image plus test dependencies: 4213 passed, 1 failed (the timing-sensitive test in KNOWN_ISSUES), 18 skipped, 2 xfailed. All five images built without cache; disposable stack: HTTPS, sign-in, upload, and the worker parsed and embedded a document; worker and backend health checks healthy; clean stops (exit 0).
+
 ## 2026-12-28 - Provider connectivity through the outbound proxy (branch `feature/revclyra-production-deployment`)
 - **Cause:** since the backend's networks became internal (2026-12-10), the provider SDKs had no route or DNS, and `url_policy` refused every web fetch because its local lookup failed.
 - **Fix:** `provider_clients` sends Groq, OpenRouter, vision, Gemini (gRPC) and Tavily through `OUTBOUND_HTTP_PROXY_URL` and refuses when it is required but missing; `url_policy` leaves unresolvable names to the proxy; Squid refuses the same address ranges as the app and unapproved names before any lookup; `preflight --check-providers` runs in all three deploy scripts; health checks report `provider_outage` separately from `unreachable`.

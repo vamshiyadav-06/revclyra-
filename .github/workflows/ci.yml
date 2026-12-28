@@ -1,6 +1,7 @@
-# Runs on every push and pull request: backend tests, frontend tests/build/audit, and the production
-# Compose configuration. Nothing here deploys anything and no secret is used: the tests run against a
-# throwaway PostgreSQL service and provider calls are disabled (tests marked "live" are skipped).
+# Runs on every push and pull request: backend tests, frontend tests/build/audit, the production Compose
+# configuration and the production images. Nothing here deploys or publishes anything and no secret is used:
+# the tests run against a throwaway PostgreSQL service and provider calls are disabled (tests marked "live" are
+# skipped).
 name: CI
 
 on:
@@ -157,3 +158,42 @@ jobs:
         run: for f in scripts/production/*.sh scripts/staging/*.sh; do bash -n "$f"; done
       - name: The unfilled template is refused by the production env check
         run: "! python3 scripts/production/validate_env.py .env.example"
+
+  # Every image docker-compose.prod.yml builds, from that same file, so CI cannot drift from production. The
+  # ingest-worker runs the backend image, which is built once. Images stay on the runner: nothing is pushed.
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Compose refuses to parse without these. They are runtime settings and never reach an image.
+      APP_ENV_FILE: .env.example
+      APP_DOMAIN: ci.invalid
+      POSTGRES_PASSWORD: ci
+      SAP_BRIM_DB_PASSWORD: ci
+      REDIS_PASSWORD: ci
+      IMAGE_TAG: ci
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Pull requests only read the layer cache; main writes it. mode=max also keeps the frontend's build stage
+      # (npm ci); the other images have a single stage.
+      - name: Build all production images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        with:
+          source: .
+          files: docker-compose.prod.yml
+          load: true
+          provenance: false
+          set: |
+            backend.cache-from=type=gha,scope=image-backend
+            web.cache-from=type=gha,scope=image-web
+            postgres.cache-from=type=gha,scope=image-postgres
+            redis.cache-from=type=gha,scope=image-redis
+            egress-proxy.cache-from=type=gha,scope=image-egress-proxy
+            ${{ github.event_name == 'push' && 'backend.cache-to=type=gha,scope=image-backend,ignore-error=true' || '' }}
+            ${{ github.event_name == 'push' && 'web.cache-to=type=gha,scope=image-web,mode=max,ignore-error=true' || '' }}
+            ${{ github.event_name == 'push' && 'postgres.cache-to=type=gha,scope=image-postgres,ignore-error=true' || '' }}
+            ${{ github.event_name == 'push' && 'redis.cache-to=type=gha,scope=image-redis,ignore-error=true' || '' }}
+            ${{ github.event_name == 'push' && 'egress-proxy.cache-to=type=gha,scope=image-egress-proxy,ignore-error=true' || '' }}
+      - name: The images contain what they need to start
+        run: bash scripts/check_images.sh ci
