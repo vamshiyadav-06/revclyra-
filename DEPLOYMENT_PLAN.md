@@ -187,10 +187,16 @@ stack, so you do not need to provide anything.
   redeploy (step 8).
 
 **Alternative:** if your company has its own outbound proxy, set `OUTBOUND_HTTP_PROXY_URL=http://<host>:<port>`
-in `.env`. The bundled proxy then still runs, but nothing uses it.
+in `.env`. The bundled proxy then still runs, but nothing uses it. Your proxy must:
 
-**Known limit (accepted risk SEC-08):** the LLM SDKs (Groq, Gemini, OpenRouter, Tavily) do not use this proxy.
-They connect directly. The proxy covers the app's own web fetches.
+- be reachable from the backend's internal Docker networks, with an `http://` address (Gemini cannot use any other);
+- allow HTTPS tunnels to every host in `allowed_domains.txt`;
+- refuse private, loopback, link-local and metadata addresses itself. The backend has no DNS for public names,
+  so it cannot check the address behind a name.
+
+**AI providers use this proxy too:** Groq, Gemini, OpenRouter and Tavily have no other route out. A host missing
+from the allowlist makes that provider unreachable. Step 6 of `scripts/deploy.sh` (preflight) contacts the
+configured LLM providers through the proxy, free of charge, and stops the deployment if none can answer.
 
 ## Step 8: First deployment, including the first database migration (changes the server)
 

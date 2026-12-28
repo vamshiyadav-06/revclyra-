@@ -1,5 +1,11 @@
 # Next session handover
 
+## Deployment Phase 1: provider connectivity (2026-12-28) - DONE LOCALLY, NOT PUSHED, AWAITING OWNER REVIEW
+- **Branch:** `feature/revclyra-production-deployment` from `ae2a8fd`. What changed: CHANGELOG and DECISIONS, 2026-12-28.
+- **Verified:** full backend suite in Linux containers with the locked dependencies: 4203 passed, 18 skipped, 2 xfailed, 8 failed. Seven failures were parser-sandbox tests that cannot run on a Windows-mounted folder (they pass with the code copied into the container); the eighth, `test_ingestion_and_chat_reuse_the_same_pinned_profile_encoder[False]` (cold model load), fails the same way on `ae2a8fd`. Isolated Docker networks with the real Squid image and fake providers: `ae2a8fd` reached no provider; this version reached all, streaming included.
+- **Not verified:** real providers, real keys, and the Ubuntu server's DNS and firewall. First check there: `preflight --check-providers`.
+- **Next (needs approval):** fix the backend image build first (KNOWN_ISSUES, 2026-12-28); it blocks every deployment.
+
 ## Repository cleanup, templates and setup guide (2026-12-28)
 - **Removed (all recoverable from Git history):** `.temp-audit/`, dated reports nothing current depends on (codebase overhaul, embedding architecture audit and remediation, identity and client-answer reports, the October `engineering-memory/AUDIT_REPORT.md` and `IMPLEMENTATION_STATUS.md`), `docs/superpowers/` plans, reports, screenshots and benchmark files (two specs cited by code are kept), and unused code: `evaluation/generate_dataset.py`, `TokenBalance.tsx` with its test, two generated corpus outputs. Older entries below still name some of these.
 - **Kept on purpose:** root `AUDIT_REPORT.md` (code comments and ACCEPTED_RISKS cite it), `generate_*_docs.py` (a test and the identifier audit read them).

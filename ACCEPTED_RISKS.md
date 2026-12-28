@@ -36,7 +36,7 @@ one line on the danger and one on the fix to make later.
 | REL-02 | Admin "ingest all" running alongside the queue can duplicate chunks. | Route it through the queue, plus a unique index on `(document_id, chunk_index)`. |
 | PERF-06 | Caches and access-group changes are per process. Scaling out would leak documents across access groups. | **Keep one API process** (the default) until invalidation is shared. |
 | OPS-03 | No metrics, alerting or access logs. Users notice failures first. | An external uptime probe on `/health` with alerts, plus access logs and basic metrics. |
-| SEC-08 | The LLM and Tavily SDKs connect directly, so the bundled egress proxy covers only the app's own web fetches. | Pass a proxied HTTP client to each SDK. Remove the backend's direct internet route. |
+| SEC-08 | **Fixed in code 2026-12-28.** The backend has no direct internet route, and the LLM and Tavily SDKs now use the egress proxy too. | Confirm on the server: `preflight --check-providers` (part of `scripts/deploy.sh`) must pass. |
 
 ## Additional notes from the deployment work
 

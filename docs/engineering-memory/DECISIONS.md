@@ -1,5 +1,13 @@
 # Engineering decisions
 
+## 2026-12-28 — Outbound proxy decisions
+
+- **Each SDK client gets the proxy explicitly**, not through process-wide `HTTPS_PROXY`. Gemini is the exception: its SDK speaks gRPC without a proxy option, so `gemini_sdk` sets `grpc_proxy`, which only gRPC reads.
+- **DNS:** behind the proxy, a failed local lookup is accepted and Squid decides on the address. A lookup that succeeds locally must still be public. Without a proxy nothing changed (resolve, check, pin).
+- **Squid must refuse every range `_is_safe_ip` refuses.** `test_deploy_ready.py` compares the two.
+- **Preflight fails only when no LLM provider can answer.** One working provider, or only throttled ones, gives warnings. Tavily is optional and is contacted without its key, because Tavily documents no free endpoint that checks one.
+- **`ingest-worker` keeps no outbound route** (it parses untrusted files).
+
 ## 2026-12-09 — Embedding remediation decisions
 
 - **Keep both models and their pinned revisions** (BGE-M3 `5617a9f6…`, MiniLM `1110a243…`); no re-embedding. Option A of the audit.

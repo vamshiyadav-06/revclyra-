@@ -2,6 +2,7 @@
 scripts/{preflight,backup,deploy,smoke_test}.sh. Pure file checks plus `bash -n`: no Docker or network."""
 
 import importlib.util
+import ipaddress
 import re
 import shutil
 import subprocess
@@ -187,8 +188,30 @@ def test_squid_allows_only_https_tunnels_to_allowlisted_public_hosts():
     for required in ("http_access deny !CONNECT", "http_access deny CONNECT !SSL_ports",
                      "http_access deny private_destinations"):
         assert rules.index(required) < rules.index("http_access allow CONNECT allowed_domains")
-    assert "169.254.0.0/16" in conf and "127.0.0.0/8" in conf
+    # A name that is not approved is refused before the address rule makes Squid look it up.
+    assert rules.index("http_access deny !allowed_domains") < rules.index("http_access deny private_destinations")
+    assert re.search(r"^acl allowed_domains dstdomain -n ", conf, re.MULTILINE)
     assert "cache deny all" in conf
+
+
+def test_squid_refuses_every_address_the_application_would_refuse():
+    # The backend has no DNS for public names, so Squid alone decides on the address behind an approved name.
+    from backend.app.security.url_policy import _is_safe_ip
+
+    conf = _code((PROXY_DIR / "squid.conf").read_text(encoding="utf-8"))
+    ranges = [ipaddress.ip_network(value) for line in re.findall(r"^acl private_destinations dst (.+)$", conf, re.MULTILINE)
+              for value in line.split()]
+
+    def refused(address):
+        return any(ipaddress.ip_address(address) in network for network in ranges)
+
+    samples = [f"{first}.{second}.{last}" for first in range(256) for second in range(256) for last in ("0.1", "255.254")]
+    samples += ["192.0.0.1", "192.0.2.1", "198.51.100.1", "203.0.113.1", "255.255.255.255", "169.254.169.254",
+                "::1", "fc00::1", "fd12::1", "fe80::1", "ff02::1", "64:ff9b:1::1", "100::1", "2001::1",
+                "2001:db8::1", "2002:a00:1::1", "3fff::1"]
+    assert [address for address in samples if not _is_safe_ip(address) and not refused(address)] == []
+    for public in ("8.8.8.8", "104.18.2.115", "172.217.16.202", "2606:4700::6812:273", "2a00:1450:4001:82a::200a"):
+        assert _is_safe_ip(public) and not refused(public)
 
 
 def test_proxy_allowlist_covers_every_configured_outbound_domain():
@@ -230,7 +253,7 @@ def test_new_scripts_never_delete_volumes(name):
 def test_deploy_pulls_builds_backs_up_then_migrates_before_starting():
     script = _code(_script("deploy.sh"))
     markers = ("git pull --ff-only", "validate_env.py", "release_id.py", '"${COMPOSE[@]}" build',
-               "up -d --no-deps --no-build egress-proxy", "--expect-production --check-db --check-parser",
+               "up -d --no-deps --no-build egress-proxy", "--expect-production --check-db --check-parser --check-providers",
                "scripts/backup.sh", "alembic -c backend/alembic.ini upgrade head",
                'up -d --no-deps --no-build backend ingest-worker web', "scripts/smoke_test.sh")
     positions = [script.index(marker) for marker in markers]
@@ -241,8 +264,18 @@ def test_deploy_pulls_builds_backs_up_then_migrates_before_starting():
 
 def test_existing_production_deploy_also_starts_the_egress_proxy():
     script = _code(_script("production/deploy.sh"))
-    assert script.index("up -d --no-deps --no-build egress-proxy") < script.index(
-        "up -d --no-deps --no-build backend ingest-worker web")
+    # Before the preflight: its AI provider check goes through this proxy.
+    order = [script.index(marker) for marker in (
+        "up -d --no-deps --no-build egress-proxy", "--check-parser --check-providers",
+        "up -d --no-deps --no-build backend ingest-worker web")]
+    assert order == sorted(order)
+
+
+def test_staging_deploy_starts_the_egress_proxy_before_checking_the_providers():
+    script = _code(_script("staging/deploy.sh"))
+    order = [script.index(marker) for marker in (
+        "--wait-timeout 60 egress-proxy", "--expect-staging --check-providers", "up -d --remove-orphans")]
+    assert order == sorted(order)
 
 
 def test_minimal_backup_dumps_verifies_and_copies_the_secrets_file_privately():

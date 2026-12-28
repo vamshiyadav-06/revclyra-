@@ -38,10 +38,25 @@ def _service():
     return llm_service
 
 
+# gRPC reports "could not connect" and "the service is down" with the same code (503); only the text differs.
+_CONNECTION_TERMS = ("failed to connect", "connection ", "proxy", "dns resolution", "handshake", "socket closed")
+
+
 def _category(error: BaseException) -> str:
+    """Why a check failed: auth_rejected, insufficient_credits, rate_limited, timeout, provider_outage (it
+    answered with a server error), unreachable (no connection to it) or invalid_response."""
     from backend.app.services.llm_service import LLMService
+    status = getattr(error, "status_code", None) or getattr(error, "code", None)  # groq/openai, Google
+    status = status if isinstance(status, int) else None
+    text = f"{type(error).__name__} {error}".lower()
     category = LLMService._provider_failure_category(error)
-    return {"auth_error": "auth_rejected", "provider_error": "unreachable"}.get(category, category)
+    if category == "auth_error" or status in (401, 403) or (status == 400 and "api key" in text):
+        return "auth_rejected"  # Google answers 400 for a bad key
+    if "deadlineexceeded" in text:
+        return "timeout"
+    if status is not None and status >= 500 and not any(term in text for term in _CONNECTION_TERMS):
+        return "provider_outage"
+    return "unreachable" if category == "provider_error" or (status or 0) >= 500 else category
 
 
 # ------------------------------------------------------------------------------------------ active checks
@@ -55,11 +70,12 @@ def _list_models(provider: str, key: str) -> List[str]:
         client.get("/key", cast_to=object)  # authenticates the key; the model list below is public
         return [m.id for m in client.models.list().data]
     if provider == "gemini":
-        import google.generativeai as genai
         from backend.app.services.provider_keys import gemini_key_gate
         with gemini_key_gate.use(key, wait_seconds=CHECK_TIMEOUT_SECONDS):
-            genai.configure(api_key=key)
-            return [str(m.name).removeprefix("models/") for m in genai.list_models()]
+            genai = provider_clients.gemini_sdk(key)
+            # Without retry=None the SDK repeats a refused connection for 60 s, whatever the timeout is.
+            options = {"timeout": CHECK_TIMEOUT_SECONDS, "retry": None}
+            return [str(m.name).removeprefix("models/") for m in genai.list_models(request_options=options)]
     raise ValueError(provider)
 
 
@@ -213,7 +229,8 @@ def _provider_status(configured: bool, circuit: Dict[str, Any], check: Optional[
         return DOWN, [f"circuit open after {circuit['consecutive_failures']} consecutive failures"]
     if check and check.get("keys") and check.get("authenticated_keys") == 0:
         statuses = sorted({k["status"] for k in check["keys"]})
-        if all(status in ("unreachable", "timeout", "auth_rejected", "insufficient_credits") for status in statuses):
+        if all(status in ("unreachable", "timeout", "provider_outage", "auth_rejected", "insufficient_credits")
+               for status in statuses):
             return DOWN, ["no key passed the last check: " + ", ".join(statuses)]
         reasons.append("no key passed the last check: " + ", ".join(statuses))  # e.g. rate limited: reachable
     if all(m["status"] == "unavailable" for m in usable):

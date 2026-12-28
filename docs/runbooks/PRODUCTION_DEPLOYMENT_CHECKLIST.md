@@ -49,10 +49,10 @@ python3 scripts/production/validate_env.py .env
 docker compose -f docker-compose.prod.yml config --quiet
 docker compose -f docker-compose.prod.yml build
 docker compose -f docker-compose.prod.yml run --rm --no-deps backend \
-  python -m backend.app.preflight --expect-production --check-db --check-parser
+  python -m backend.app.preflight --expect-production --check-db --check-parser --check-providers
 ```
 
-The database/Redis must already be healthy for preflight. Linux parser containment
+The database, Redis and egress proxy must already be healthy for preflight. Linux parser containment
 requires Landlock ABI >= 3 and libseccomp2. An unsupported kernel fails closed;
 do not disable the containment controls to make deployment pass.
 

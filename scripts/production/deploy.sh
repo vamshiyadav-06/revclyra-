@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Deploy (or update) the production stack. Nothing is replaced until every check has passed.
 #   scripts/production/deploy.sh
-# Order: validate .env -> build images -> start database+Redis -> preflight inside the new image (with a
-# database connection) -> verified backup of the running installation -> start the new version -> health check.
+# Order: validate .env -> build images -> start database, Redis and egress proxy -> preflight inside the new
+# image (with a database connection and an AI provider check through the proxy) -> verified backup of the
+# running installation -> start the new version -> health check.
 # It never runs `down -v` and never deletes a volume.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -31,12 +32,14 @@ previous=''
 # Initialize a fresh installation or start existing stateful services without
 # replacing their images. Infrastructure upgrades need a separate backed-up plan.
 "${COMPOSE[@]}" up -d --no-recreate postgres redis
+# The backend's outbound HTTPS, and so the preflight below, goes through this stateless proxy.
+"${COMPOSE[@]}" up -d --no-deps --no-build egress-proxy
 for _ in $(seq 1 30); do
-  [[ "$("${COMPOSE[@]}" ps --format '{{.Health}}' postgres redis | grep -c healthy)" == "2" ]] && break
+  [[ "$("${COMPOSE[@]}" ps --format '{{.Health}}' postgres redis egress-proxy | grep -c '^healthy$')" == "3" ]] && break
   sleep 2
 done
 
-"${COMPOSE[@]}" run --rm --no-deps backend python -m backend.app.preflight --expect-production --check-db --check-parser
+"${COMPOSE[@]}" run --rm --no-deps backend python -m backend.app.preflight --expect-production --check-db --check-parser --check-providers
 
 if "${COMPOSE[@]}" ps --status running --services | grep -qx backend; then
   echo "Backing up the running installation before replacing it..."
@@ -45,8 +48,6 @@ else
   echo "No running backend: first deployment, backup skipped."
 fi
 
-# The backend's outbound HTTPS goes through this proxy (OUTBOUND_HTTP_PROXY_URL); --no-deps below skips it.
-"${COMPOSE[@]}" up -d --no-deps --no-build egress-proxy
 "${COMPOSE[@]}" up -d --no-deps --no-build backend ingest-worker web
 
 for _ in $(seq 1 60); do

@@ -1,5 +1,11 @@
 # Known issues
 
+## Found during the provider connectivity work (2026-12-28)
+
+- **The backend image does not build** (`backend/Dockerfile`, embedding bake step): `embedding_model_loader.py` imports `backend.app.services.embedding_scheduler`, which is not in the image at that step (`ModuleNotFoundError: No module named 'backend'`). Reproduced on `ae2a8fd`. CI does not build images. **Blocks every deployment.**
+- **GitHub ingestion cannot run in the production stack:** with `INGESTION_WORKER_MODE=external` the crawler runs in `ingest-worker`, which is only on the internal `database` network and cannot reach `egress-proxy` (read from the Compose file, not tested).
+- **Slow Gemini fallback:** when Gemini cannot be reached, the SDK's own retry may repeat a generation call for up to 600 s before the next provider is tried. Existing behaviour, unchanged; the health check and preflight disable it.
+
 ## Phase 4 answer quality: open items (2026-12-26)
 
 - **Expert review pending:** all 119 rows of `sap_brim_eval_v3.jsonl` are `draft`; every figure is provisional until an SAP BRIM expert returns `backend/evaluation/results/review/sap_brim_eval_v3_review_round1.xlsx` (import with `backend/evaluation/review/import_review.py`).

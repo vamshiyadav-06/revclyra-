@@ -67,8 +67,8 @@ for _ in $(seq 1 60); do
 done
 (( healthy )) || { echo "postgres, redis or egress-proxy did not become healthy." >&2; "${COMPOSE[@]}" ps >&2; exit 1; }
 
-step "6/9 Preflight inside the new backend image (settings, database connection, parser sandbox)"
-"${COMPOSE[@]}" run --rm --no-deps backend python -m backend.app.preflight --expect-production --check-db --check-parser
+step "6/9 Preflight inside the new backend image (settings, database, parser sandbox, AI providers)"
+"${COMPOSE[@]}" run --rm --no-deps backend python -m backend.app.preflight --expect-production --check-db --check-parser --check-providers
 
 step "7/9 Back up database and .env BEFORE migrating"
 bash scripts/backup.sh

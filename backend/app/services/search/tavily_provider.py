@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from typing import List, Optional, Dict, Any
 
 from backend.app.config import settings
+from backend.app.services import provider_clients
 from backend.app.services.search.base import (
     SearchHit,
     ImageHit,
@@ -32,8 +33,7 @@ class TavilySearchProvider:
         # values would otherwise be inherited. Empty env values can be ignored by BaseSettings.
         if self.api_key and self.api_key.strip().lower() not in {"disabled", "none", "off"}:
             try:
-                from tavily import TavilyClient
-                self._client = TavilyClient(api_key=self.api_key)
+                self._client = provider_clients.tavily_client(self.api_key)
             except Exception as exc:
                 logger.warning("[Tavily] Failed to initialize TavilyClient: %s", exc)
                 self._client = None

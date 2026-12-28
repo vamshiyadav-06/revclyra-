@@ -2247,8 +2247,7 @@ QUESTION TO ANSWER NOW:
         if not self._provider_enabled("gemini") or not slot.key:
             return None
         try:
-            import google.generativeai as genai
-            genai.configure(api_key=slot.key)
+            genai = provider_clients.gemini_sdk(slot.key)
         except Exception as e:
             meta.failure_category = self._provider_failure_category(e)
             logger.warning(f"[Tier 2: Gemini] Client initialization failed: {e}")
@@ -3096,8 +3095,7 @@ Return the client-ready answer. Keep applicable supported claims and their match
         if not self._provider_enabled("gemini") or not slot.key:
             return
         try:
-            import google.generativeai as genai
-            genai.configure(api_key=slot.key)
+            genai = provider_clients.gemini_sdk(slot.key)
         except Exception as e:
             logger.warning(f"[Tier 2: Gemini] Stream client init failed: {e}")
             return

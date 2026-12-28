@@ -1,6 +1,7 @@
 """Deployment preflight: validates the backend configuration before containers are (re)started.
 
-    python -m backend.app.preflight [--check-db] [--expect-staging | --expect-production]
+    python -m backend.app.preflight [--check-db] [--check-parser] [--check-providers]
+                                    [--expect-staging | --expect-production]
 
 Prints one line per check ("OK", "WARN" or "FAIL" plus the setting NAME, never a value) and exits 1 when
 any check fails. scripts/staging/deploy.sh runs it inside the freshly built backend image, so a broken
@@ -12,6 +13,7 @@ import argparse
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 from urllib.parse import urlparse
@@ -194,10 +196,88 @@ def _connect(s: Settings) -> None:
         engine.dispose()
 
 
+_CHECK_FAILURES = {
+    "unreachable": "no connection (check egress-proxy, its allowlist and the server's DNS)",
+    "timeout": "no reply in time",
+    "provider_outage": "provider outage (server error)",
+    "auth_rejected": "API key rejected",
+    "insufficient_credits": "no credit left",
+    "rate_limited": "throttled",
+    "invalid_response": "unexpected reply",
+}
+
+
+def check_providers() -> Report:
+    """Can this image reach the AI providers that answers depend on? Calls only endpoints without a charge (model
+    lists), with the application's own clients, proxy, keys and models, and follows its fallback order: one
+    provider that can answer is enough, the others are warnings."""
+    from backend.app.services.llm_health import check_provider
+    from backend.app.services.llm_service import llm_service
+
+    report = Report()
+    chain = [p for p in llm_service._provider_order(regeneration_index=0)
+             if llm_service._has_api_key(p) and getattr(llm_service, f"{p.upper()}_MODELS", [])]
+    if not chain:
+        report.fail("no allowed LLM provider has both an API key and an eligible model")
+        return report
+    with ThreadPoolExecutor(max_workers=len(chain)) as pool:
+        checks = list(pool.map(check_provider, chain))
+
+    working, throttled, problems = [], [], []
+    for provider, check in zip(chain, checks):
+        statuses = [key["status"] for key in check["keys"]]
+        offered = check["models"].values()
+        failures = ", ".join(_CHECK_FAILURES.get(status, status) for status in sorted(set(statuses) - {"ok"}))
+        if "ok" in statuses and any(offered):
+            working.append(provider)
+            if failures:
+                problems.append(f"{provider}: {statuses.count('ok')} of {len(statuses)} keys work; {failures}")
+        elif "ok" in statuses:
+            problems.append(f"{provider}: offers none of the configured models (LLM_{provider.upper()}_MODELS)")
+        else:
+            if "rate_limited" in statuses:
+                throttled.append(provider)
+            problems.append(f"{provider}: {failures}")
+    for problem in problems:
+        report.warn(problem)
+    if working:
+        report.ok("LLM providers reachable and signed in: " + ", ".join(working))
+    elif throttled:
+        report.warn("no LLM provider is free right now; reachable but throttled: " + ", ".join(throttled))
+    else:
+        report.fail("no configured LLM provider can answer: every answer would be 'unavailable'")
+    return report
+
+
+def check_web_search(s: Settings) -> Report:
+    """Web evidence is optional, so this only warns. The request carries no key: Tavily documents no free endpoint
+    that checks one, and any HTTP reply already proves the route."""
+    from backend.app.security.safe_http import SafeHttpError, safe_http
+    from backend.app.security.ssrf_protection import OutboundPolicy
+
+    report = Report()
+    if not s.WEB_FALLBACK_ENABLED or s.WEB_SEARCH_API_KEY.strip().lower() in ("", "disabled", "none", "off"):
+        return report
+    status = 200
+    try:
+        safe_http(OutboundPolicy("tavily", ("api.tavily.com",), 65536, 8.0)).get_bytes("https://api.tavily.com/search")
+    except SafeHttpError as exc:
+        status = exc.status_code
+    if status is None:
+        report.warn("web search (Tavily): " + _CHECK_FAILURES["unreachable"])
+    elif status >= 500:
+        report.warn("web search (Tavily): " + _CHECK_FAILURES["provider_outage"])
+    else:
+        report.ok("web search (Tavily) reachable; its API key is not checked")
+    return report
+
+
 def main(argv: Optional[List[str]] = None, settings_factory: Callable[[], Settings] = Settings) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check-db", action="store_true", help="also connect to DATABASE_URL")
     parser.add_argument("--check-parser", action="store_true", help="exercise required parser containment using synthetic text")
+    parser.add_argument("--check-providers", action="store_true",
+                        help="also contact the configured AI providers through the outbound proxy (no charge)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--expect-staging", action="store_true",
                       help="require production mode, closed sign-up and rate limits")
@@ -221,6 +301,10 @@ def main(argv: Optional[List[str]] = None, settings_factory: Callable[[], Settin
             report.ok("isolated document parser")
         except Exception as exc:
             report.fail(f"isolated document parser unavailable ({type(exc).__name__})")
+    if args.check_providers:
+        for provider_report in (check_providers(), check_web_search(s)):
+            report.lines.extend(provider_report.lines)
+            report.failed = report.failed or provider_report.failed
     for line in report.lines:
         print(line)
     print("PREFLIGHT FAILED" if report.failed else "PREFLIGHT PASSED")

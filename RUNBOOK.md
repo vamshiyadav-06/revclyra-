@@ -187,7 +187,7 @@ Notes:
 | 3 Release tag | Nothing changed | The tree is not clean. `git status`; commit or remove local changes. |
 | 4 Build | Nothing changed; old version still serving | Read the build error. Check disk space (`df -h`) and outbound internet. Rerun. |
 | 5 Start DB/Redis/proxy | Old app still serving | `docker compose ps`; `docker compose logs postgres redis egress-proxy`. |
-| 6 Preflight | Old app still serving | The message names the setting or check. A "parser sandbox" failure means a kernel or Docker issue (`bash scripts/preflight.sh`). |
+| 6 Preflight | Old app still serving | The message names the setting or check. A "parser sandbox" failure means a kernel or Docker issue (`bash scripts/preflight.sh`). For "no configured LLM provider can answer", see "AI providers cannot be reached" below. |
 | 7 Backup | Old app still serving; DB not migrated | Fix the cause (disk space, postgres). **Do not skip the backup.** Rerun. |
 | 8 Migrate | DB unchanged (one transaction); old app still serving | Read the alembic error. Report it to the developers. Do not edit the database by hand. |
 | 9 Start / health | New app containers unhealthy; DB already migrated | `docker compose logs --tail=200 backend`. If not fixable quickly: section 8, Rollback. |
@@ -213,6 +213,23 @@ Notes:
 docker compose exec backend python backend/scripts/unlock_admin.py <admin e-mail>
 docker compose exec backend python backend/scripts/set_admin_password.py <admin e-mail>   # optional new password
 ```
+
+**AI providers cannot be reached.** Every answer is "unavailable", or the preflight stops the deployment. Check from the
+new image (free of charge, never prints a key):
+
+```bash
+docker compose run --rm --no-deps backend python -m backend.app.preflight --check-providers
+```
+
+| Message | Meaning | Action |
+| --- | --- | --- |
+| no connection | The proxy is down, refuses the host, or cannot resolve it | `docker compose logs egress-proxy`: `TCP_DENIED/403` = not in the allowlist; `503` = server DNS or firewall |
+| no reply in time | The connection opened but stayed silent | Retry; check the server's firewall |
+| API key rejected / no credit left | The provider refused the key | Fix the key or the account |
+| throttled | The provider limits this key for now | Wait. This alone does not stop a deployment |
+| provider outage | The provider returned a server error | Check the provider's status page, then retry |
+
+One LLM provider that can answer is enough; the others are only warnings, as is Tavily.
 
 **An outbound web fetch is blocked.** `docker compose logs egress-proxy` shows `TCP_DENIED/403 ... <host>`. To allow the host:
 1. Add it to both `docker/egress-proxy/allowed_domains.txt` and `SSRF_ALLOWED_DOMAINS` in `.env`.
