@@ -1,4 +1,5 @@
-"""Knowledge Intelligence: approval-based updates of the knowledge base (migration 0026_knowledge_intelligence).
+"""Knowledge Intelligence: approval-based updates of the knowledge base (migrations 0026_knowledge_intelligence
+and 0027_knowledge_discovery).
 
 A KnowledgeSource is a registered SAP source with explicit, separate permissions (discover, collect, store, embed,
 redistribute). A KnowledgeUpdate is one detected revision of one item of a source; it moves through the state machine
@@ -29,7 +30,7 @@ class KnowledgeSource(Base):
     name = Column(String(200), nullable=False)
     product_category = Column(String(64), nullable=False)
     official_location = Column(String(1000), nullable=True)
-    # admin_upload | http_document | email_subscription | official_api | licensed_feed | not_configured
+    # admin_upload | http_document | auto_discovery | email_subscription | official_api | licensed_feed | not_configured
     access_mechanism = Column(String(32), nullable=False, default="not_configured")
     # unauthorized | authorized | revoked. Only "authorized" lets the permissions below take effect.
     authorization_status = Column(String(16), nullable=False, default="unauthorized")
@@ -45,7 +46,7 @@ class KnowledgeSource(Base):
     authorized_at = Column(DateTime, nullable=True)
     # Access groups given to documents from this source (document-level access control).
     allowed_groups = Column(JSON, nullable=False, default=lambda: ["all"])
-    # Mechanism settings without secrets, e.g. {"urls": [...]} or {"sender_addresses": [...]}.
+    # Mechanism settings without secrets, e.g. {"urls": [...]} or {"keywords": [...]}.
     config = Column(JSON, nullable=False, default=dict)
     enabled = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     sync_interval_hours = Column(Integer, nullable=False, default=24)
@@ -59,6 +60,8 @@ class KnowledgeSource(Base):
     last_error_code = Column(String(64), nullable=True)
     # Per-item conditional-request state ({url: {"etag": ..., "last_modified": ..., "fingerprint": ...}}).
     fetch_state = Column(JSON, nullable=False, default=dict)
+    # Report of the last automatic discovery scan (auto_discovery sources only).
+    last_scan = Column(JSON, nullable=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
@@ -111,6 +114,29 @@ class KnowledgeUpdate(Base):
     attempts = Column(Integer, nullable=False, default=0)
     created_at = Column(DateTime, nullable=False, default=utcnow)
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class KnowledgeDiscoveredDocument(Base):
+    """Discovery history: one document found by an auto_discovery source, and what became of it."""
+    __tablename__ = "knowledge_discovered_documents"
+    __table_args__ = (UniqueConstraint("source_id", "doc_key", name="uq_knowledge_discovered_document"),)
+
+    id = Column(String(36), primary_key=True, default=_uuid)
+    source_id = Column(String(36), ForeignKey("knowledge_sources.id", ondelete="CASCADE"), nullable=False)
+    doc_key = Column(String(64), nullable=False)  # sha256 of the SAP document id, or of the canonical URL
+    url = Column(String(1000), nullable=False)
+    title = Column(String(500), nullable=False)
+    sap_document_id = Column(String(255), nullable=True)
+    version = Column(String(64), nullable=True)  # as stated by the source
+    source_updated = Column(String(64), nullable=True)  # as stated by the source
+    found_by = Column(JSON, nullable=False, default=list)  # provider names
+    status = Column(String(16), nullable=False)  # pending | checked | no_access | failed
+    last_outcome = Column(String(64), nullable=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    update_id = Column(String(36), ForeignKey("knowledge_updates.id", ondelete="SET NULL"), nullable=True)
+    first_seen_at = Column(DateTime, nullable=False, default=utcnow)
+    last_seen_at = Column(DateTime, nullable=False, default=utcnow)
+    last_checked_at = Column(DateTime, nullable=True)
 
 
 class KnowledgeUpdateEvent(Base):

@@ -1,5 +1,6 @@
 from backend.app.services.greeting_patterns import REWRITER_GREETINGS
 import re
+import time
 import logging
 from typing import List, Dict, Any, Tuple
 from backend.app.services import provider_clients
@@ -7,7 +8,7 @@ from backend.app.config import settings
 from backend.app.core.product_identity import identity_system_prompt
 from backend.app.services.data_redaction import redact_external_text
 from backend.app.services import token_meter
-from backend.app.services.llm_service import model_cooldowns
+from backend.app.services.llm_service import LLMService, model_cooldowns
 from backend.app.services import provider_keys
 
 logger = logging.getLogger(__name__)
@@ -309,7 +310,7 @@ class QueryRewriter:
                 if not settings.LLM_ALLOW_FREE_TIER:
                     candidate_models = [m for m in candidate_models if ":free" not in m.lower()]
                 for model in candidate_models:
-                    if not model_cooldowns.available("groq", model):
+                    if not model_cooldowns.admit("groq", model, (len(user_msg) + len(system_prompt)) // 4 + 300):
                         continue
                     try:
                         safe_msg, counts = redact_external_text(user_msg)
@@ -322,6 +323,7 @@ class QueryRewriter:
                         except Exception as audit_exc:
                             logger.warning("LLM rewrite audit event failed (%s)", type(audit_exc).__name__)
                         token_meter.stage_prompt(safe_msg, system_prompt)
+                        started = time.perf_counter()
                         res = self.client.chat.completions.create(
                             model=model,
                             messages=[
@@ -333,6 +335,8 @@ class QueryRewriter:
                         )
                         token_meter.record_usage(getattr(res, "usage", None))
                         token_meter.record_reply(res.choices[0].message.content)
+                        LLMService._report_success("groq", model, round((time.perf_counter() - started) * 1000, 1), res,
+                                                   system_prompt + safe_msg, res.choices[0].message.content or "")
                         rewritten = res.choices[0].message.content.strip().strip('"\'')
                         if rewritten and len(rewritten) > 3:
                             return {

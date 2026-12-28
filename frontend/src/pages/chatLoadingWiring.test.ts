@@ -6,6 +6,16 @@ import { describe, expect, it } from 'vitest';
 const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf-8');
 
 describe('chat screens load through the race-safe helpers', () => {
+  it('routes RFP creation requests to Document Discovery even when attachments are present', () => {
+    const chatPage = source('./ChatPage.tsx');
+    expect(chatPage).toContain("import { isRfpCreationRequest, needsRfpIntentCheck } from '../components/chat/documentDiscovery';");
+    expect(chatPage).toMatch(/let opensRfpQuestionnaire = !forceNormalChat && isRfpCreationRequest\(content\);/);
+    expect(chatPage).toMatch(/!opensRfpQuestionnaire && needsRfpIntentCheck\(content\)\) \{\s*\/\/[^\n]*\n\s*setIsLoading\(true\);\s*opensRfpQuestionnaire = await apiCheckRfpIntent\(content\);/);
+    expect(chatPage).toMatch(/if \(opensRfpQuestionnaire\) \{/);
+    expect(chatPage).toMatch(/apiStartDocumentDiscovery\(targetChatId, content, attachments\)/);
+    expect(chatPage).not.toMatch(/isRfpCreationRequest\(content\).*attachments/);
+  });
+
   it('the chat page opens a chat with loadChatForScreen, so a slow response cannot show under another chat', () => {
     const chatPage = source('./ChatPage.tsx');
     expect(chatPage).toContain("import { loadChatForScreen } from './chatLoading';");

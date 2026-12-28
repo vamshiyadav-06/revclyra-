@@ -9,6 +9,7 @@ any check fails. scripts/staging/deploy.sh runs it inside the freshly built back
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from dataclasses import dataclass, field
@@ -47,6 +48,53 @@ def _provider_key(s: Settings, provider: str) -> str:
     return getattr(s, PROVIDER_KEYS[provider], "") or legacy or next(iter(_fallback_keys(s, provider)), "")
 
 
+def _eligible_models(s: Settings, provider: str) -> List[str]:
+    """The models LLMService may call for a provider: the same rules as LLMService._configured_models
+    (LLM_<PROVIDER>_MODELS, LLM_MODEL first for the preferred provider, ':free' models dropped unless
+    LLM_ALLOW_FREE_TIER)."""
+    models = [m.strip() for m in (getattr(s, f"LLM_{provider.upper()}_MODELS", "") or "").split(",") if m.strip()]
+    primary = s.LLM_MODEL.strip()
+    if primary and s.LLM_PROVIDER.strip().lower() == provider:
+        models = [primary] + [m for m in models if m != primary]
+    if not s.LLM_ALLOW_FREE_TIER:
+        models = [m for m in models if ":free" not in m.lower()]
+    return models
+
+
+def _pricing(s: Settings) -> Optional[dict]:
+    """LLM_MODEL_PRICING parsed like llm_metrics.pricing(), or None when it is set but not valid."""
+    raw = (s.LLM_MODEL_PRICING or "").strip()
+    if not raw:
+        return {}
+    try:
+        return {str(name).strip(): (float(price.get("input", 0)), float(price.get("output", 0)))
+                for name, price in json.loads(raw).items()}
+    except Exception:
+        return None
+
+
+def _check_routing(s: Settings, report: Report, usable: List[str]) -> None:
+    """Smart-routing settings (services/llm_routing.py): warnings only, never a deploy failure."""
+    if (s.LLM_ROUTING_STRATEGY or "").strip().lower() not in ("priority", "adaptive"):
+        report.warn("LLM_ROUTING_STRATEGY is not 'priority' or 'adaptive': the configured order ('priority') is used")
+    prices = _pricing(s)
+    if prices is None:
+        report.warn("LLM_MODEL_PRICING is not valid JSON {\"provider:model\": {\"input\": x, \"output\": y}}: "
+                    "all costs are reported as unknown and budgets cannot be enforced")
+        prices = {}
+    if (s.LLM_DAILY_BUDGET_USD > 0 or s.LLM_MONTHLY_BUDGET_USD > 0) and not prices:
+        report.warn("LLM_DAILY_BUDGET_USD/LLM_MONTHLY_BUDGET_USD set without LLM_MODEL_PRICING: "
+                    "no cost is known, so the budget is never reached")
+    if s.LLM_REQUIRE_FREE_MODELS:
+        def zero_cost(provider: str, model: str) -> bool:
+            price = prices.get(f"{provider}:{model}")
+            return (price is not None and price == (0.0, 0.0)) or (":free" in model.lower() and s.LLM_ALLOW_FREE_TIER)
+        if not any(zero_cost(p, m) for p in usable for m in _eligible_models(s, p)):
+            report.warn("LLM_REQUIRE_FREE_MODELS is True but no keyed provider has a zero-cost model "
+                        "(priced 0/0 in LLM_MODEL_PRICING, or ':free' with LLM_ALLOW_FREE_TIER): every answer "
+                        "would be 'unavailable'")
+
+
 def check_settings(s: Settings, expect_staging: bool = False, expect_production: bool = False) -> Report:
     report = Report()
     for problem in security_settings_errors(s):
@@ -79,6 +127,12 @@ def check_settings(s: Settings, expect_staging: bool = False, expect_production:
             f"{p} (+{len(_fallback_keys(s, p))} fallback)" if _fallback_keys(s, p) else p for p in usable))
     else:
         report.fail("no allowed LLM provider has an API key: every answer would be 'unavailable'")
+    for provider in usable:
+        if not _eligible_models(s, provider):
+            # The fallback chain skips such a provider without a call, so its keys never answer.
+            report.warn(f"{provider} has an API key but no eligible model (LLM_{provider.upper()}_MODELS lists only "
+                        "':free' models and LLM_ALLOW_FREE_TIER=False): provider fallback never reaches it")
+    _check_routing(s, report, usable)
     if s.LLM_REQUEST_DEADLINE_SECONDS < 30:
         report.warn("LLM_REQUEST_DEADLINE_SECONDS below 30 s cuts off most Scholar answers")
     if s.WEB_FALLBACK_ENABLED and not s.WEB_SEARCH_API_KEY:

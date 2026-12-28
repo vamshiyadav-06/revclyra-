@@ -133,7 +133,7 @@ def test_search_result_reuse_and_batch_sequential_optimization(monkeypatch):
         embed_calls["single"] += 1
         return list(vec_a)
 
-    def fake_embed_batch(qs):
+    def fake_embed_batch(qs, **_kw):
         embed_calls["batch"] += 1
         return [list(vec_a) if "fpe1" in q.lower() else list(vec_b) for q in qs]
 

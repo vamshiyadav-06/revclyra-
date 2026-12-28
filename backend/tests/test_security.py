@@ -47,8 +47,9 @@ def test_admin_ingestion_blocked_for_normal_users():
 def test_admin_ingestion_allowed_with_admin_key(monkeypatch):
     from backend.app.api import admin
 
-    ingest = Mock(return_value={"processed": 0})
-    monkeypatch.setattr(admin, "run_ingestion", ingest)
+    queued = Mock(return_value={"status": "started", "message": "Queued 2 document(s) for processing.",
+                                "job_id": "job-1", "queued": 2, "progress": {"internal": "not returned"}})
+    monkeypatch.setattr(admin.document_processing_service, "start_processing", queued)
     key = secrets.token_urlsafe(48)
     monkeypatch.setattr(settings, "ADMIN_API_KEY", key)
 
@@ -56,9 +57,20 @@ def test_admin_ingestion_allowed_with_admin_key(monkeypatch):
         "/api/admin/documents/ingest",
         headers={"X-Admin-Key": key},
     )
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "success"
-    ingest.assert_called_once()
+    assert resp.status_code == 202
+    assert resp.json() == {"status": "started", "message": "Queued 2 document(s) for processing.",
+                           "job_id": "job-1", "queued": 2}
+    queued.assert_called_once()
+
+
+def test_legacy_ingest_route_goes_through_the_queue_not_the_in_request_ingestion():
+    # 2026-12-24 audit: the route ran ingest.run_ingestion inside the request, bypassing the queue's worker
+    # ownership, leases, source-path checks and duplicate protection.
+    import inspect
+    from backend.app.api import admin
+
+    assert not hasattr(admin, "run_ingestion")
+    assert "start_processing" in inspect.getsource(admin.trigger_ingestion)
 
 
 def test_admin_key_rejected_when_wrong_or_unset(monkeypatch):
@@ -203,6 +215,7 @@ def test_invalid_jwt_token_rejected():
     ({"REDIS_URL": "http://redis.test:6379"}, "REDIS_URL"),
     ({"OUTBOUND_HTTP_PROXY_URL": ""}, "OUTBOUND_HTTP_PROXY_URL"),
     ({"OUTBOUND_HTTP_PROXY_URL": "file:///private/proxy"}, "OUTBOUND_HTTP_PROXY_URL"),
+    ({"ADMIN_API_KEY": "Zq8" * 16}, "ADMIN_API_KEY"),
 ])
 def test_production_startup_cannot_bypass_required_controls(change, expected):
     from backend.app.config import Settings, security_settings_errors
@@ -215,3 +228,12 @@ def test_production_startup_cannot_bypass_required_controls(change, expected):
                   SSRF_REQUIRE_PROXY=True, OUTBOUND_HTTP_PROXY_URL="http://approved-proxy.test:8080")
     errors = security_settings_errors(Settings(_env_file=None, **{**values, **change}))
     assert any(expected in error for error in errors)
+
+
+@pytest.mark.parametrize("environment", ["development", "staging"])
+def test_a_strong_admin_key_is_still_accepted_outside_production(environment):
+    from backend.app.config import Settings, security_settings_errors
+
+    settings = Settings(_env_file=None, ENVIRONMENT=environment, DEBUG=False, JWT_SECRET="j" * 48,
+                        ADMIN_API_KEY="Zq8" * 16, SUPER_ADMIN_EMAIL="", SUPER_ADMIN_PASSWORD="")
+    assert not [error for error in security_settings_errors(settings) if "ADMIN_API_KEY" in error]

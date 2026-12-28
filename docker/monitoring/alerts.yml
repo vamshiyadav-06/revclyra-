@@ -1,0 +1,171 @@
+# Prometheus alert rules for RevClyra (Phase 3 observability; DEPLOYMENT.md, "Monitoring and Redis").
+#
+# Every rule but RevClyraBackendDown mirrors a check of the admin operations page
+# (backend/app/observability/operations.py, ALERT_CHECKS): same name, severity, threshold and minimum volume,
+# over the same 15-minute window. backend/tests/test_observability_alert_rules.py keeps the two in step.
+# The two RevClyraEval rules read the latest weekly answer-quality evaluation run instead of a window
+# (DEPLOYMENT.md, "Weekly answer-quality evaluation"); before the first run there is nothing for them to read.
+# Counters start at zero when the backend restarts; increase() handles the reset. A counter series that is
+# created by its first event (a new provider/model/error combination) only counts from its second event.
+groups:
+  - name: revclyra
+    rules:
+      - alert: RevClyraBackendDown
+        expr: up{job="revclyra-backend"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Prometheus cannot scrape the RevClyra backend (down, unreachable or wrong METRICS_TOKEN).
+
+      - alert: RevClyraAllLLMProvidersFailing
+        expr: >-
+          sum(increase(revclyra_llm_failures_total[15m])) > 0
+          and on()
+          (sum(increase(revclyra_llm_request_seconds_count[15m])) or vector(0)) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Every LLM provider call failed in the last 15 minutes; questions get no generated answer.
+
+      - alert: RevClyraLLMProviderFailing
+        expr: >-
+          (
+            sum by (provider) (increase(revclyra_llm_failures_total[15m]))
+            /
+            (
+              sum by (provider) (increase(revclyra_llm_failures_total[15m]))
+              +
+              (sum by (provider) (increase(revclyra_llm_request_seconds_count[15m]))
+                or sum by (provider) (increase(revclyra_llm_failures_total[15m])) * 0)
+            )
+          ) > 0.5
+          and
+          (
+            sum by (provider) (increase(revclyra_llm_failures_total[15m]))
+            +
+            (sum by (provider) (increase(revclyra_llm_request_seconds_count[15m]))
+              or sum by (provider) (increase(revclyra_llm_failures_total[15m])) * 0)
+          ) >= 5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.provider }}: more than half of the calls failed in the last 15 minutes."
+
+      - alert: RevClyraDegradedAnswersHigh
+        expr: >-
+          sum(increase(revclyra_answers_degraded_total[15m])) / sum(increase(revclyra_questions_total[15m])) > 0.1
+          and
+          sum(increase(revclyra_questions_total[15m])) >= 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 10% of answers used keyword search only (the embedding model was unavailable).
+
+      - alert: RevClyraUnavailableAnswersHigh
+        expr: >-
+          sum(increase(revclyra_questions_total{outcome="unavailable"}[15m]))
+            / sum(increase(revclyra_questions_total[15m])) > 0.1
+          and
+          sum(increase(revclyra_questions_total[15m])) >= 5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 10% of questions got no answer because no provider was available.
+
+      - alert: RevClyraFailedAnswersHigh
+        expr: >-
+          sum(increase(revclyra_questions_total{outcome="error"}[15m]))
+            / sum(increase(revclyra_questions_total[15m])) > 0.1
+          and
+          sum(increase(revclyra_questions_total[15m])) >= 5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 10% of questions failed with an error and got no answer.
+
+      - alert: RevClyraHttp5xxHigh
+        expr: >-
+          sum(increase(revclyra_http_requests_total{status=~"5.."}[15m]))
+            / sum(increase(revclyra_http_requests_total[15m])) > 0.05
+          and
+          sum(increase(revclyra_http_requests_total[15m])) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: More than 5% of requests ended in a server error in the last 15 minutes.
+
+      - alert: RevClyraRetrievalSlow
+        expr: >-
+          histogram_quantile(0.95,
+            sum by (le) (increase(revclyra_answer_stage_seconds_bucket{stage="retrieval"}[15m]))) > 2
+          and
+          sum(increase(revclyra_answer_stage_seconds_count{stage="retrieval"}[15m])) >= 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Retrieval took more than 2 seconds at the 95th percentile in the last 15 minutes.
+
+      - alert: RevClyraIngestionStuck
+        expr: >-
+          sum(revclyra_ingestion_tasks{status=~"queued|retry_wait"}) >= 1
+          and on()
+          sum(revclyra_ingestion_jobs{status="running"}) > 0
+          and on()
+          sum(revclyra_ingestion_live_workers) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Ingestion tasks are waiting in a running job and no ingestion worker is online.
+
+      - alert: RevClyraIngestionBacklogOld
+        expr: >-
+          max(revclyra_ingestion_oldest_queued_seconds) > 1800
+          and on()
+          sum(revclyra_ingestion_tasks{status=~"queued|retry_wait"}) >= 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The oldest waiting ingestion task has waited more than 30 minutes.
+
+      - alert: RevClyraMemoryHigh
+        expr: max(revclyra_memory_used_ratio) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The backend uses more than 85% of its memory limit.
+
+      - alert: RevClyraQueryEmbeddingTimeouts
+        expr: >-
+          sum(increase(revclyra_embedding_events_total{event="timeouts_interactive"}[15m])) >= 3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Three or more question embeddings timed out in the last 15 minutes.
+
+      - alert: RevClyraEvalRegression
+        expr: max(revclyra_eval_regressions) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: The latest answer-quality evaluation got worse than the accepted run (see the Operations card).
+
+      - alert: RevClyraEvalStale
+        expr: time() - max(revclyra_eval_last_run_timestamp_seconds) > 691200
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: The latest answer-quality evaluation is more than 8 days old; check the weekly run.

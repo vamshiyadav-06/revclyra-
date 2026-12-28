@@ -19,6 +19,7 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  ShieldCheck,
 } from 'lucide-react';
 import { apiExtractDocument, apiExtractUrl } from '../../services/api';
 import {
@@ -222,18 +223,18 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
   const getFileBadgeColor = (ext: string) => {
     switch (ext) {
       case 'pdf':
-        return 'bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30';
+        return 'bg-error-soft text-error border-error/30';
       case 'docx':
       case 'doc':
       case 'rtf':
       case 'odt':
-        return 'bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30';
+        return 'bg-surface-alt text-ink border-control/50';
       case 'png':
       case 'jpg':
       case 'jpeg':
       case 'webp':
       case 'bmp':
-        return 'bg-violet-500/15 text-violet-600 dark:text-violet-400 border-violet-500/30';
+        return 'bg-surface-strong text-accent-text border-primary/20';
       case 'pptx':
       case 'ppt':
       case 'odp':
@@ -241,17 +242,17 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
       case 'url':
       case 'html':
       case 'htm':
-        return 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30';
+        return 'bg-panel text-secondary border-control/50';
       case 'csv':
       case 'xlsx':
       case 'xlsm':
       case 'xls':
       case 'ods':
-        return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30';
+        return 'bg-success-soft text-success border-success/30';
       case 'json':
       case 'xml':
       case 'sql':
-        return 'bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30';
+        return 'bg-warning-soft text-warning border-warning/30';
       default:
         return 'bg-secondary/15 text-secondary border-divider/30';
     }
@@ -516,7 +517,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
       />
 
       {notice && (
-        <div className="mb-2 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300/60 dark:border-amber-700/50 text-xs text-amber-800 dark:text-amber-200 flex items-start justify-between gap-2">
+        <div className="mb-2 px-3 py-2 rounded-xl bg-warning-soft border border-warning/60 text-xs text-warning flex items-start justify-between gap-2">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)} className="font-bold shrink-0" aria-label="Dismiss">✕</button>
         </div>
@@ -524,9 +525,9 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
 
       {/* Voice error toast */}
       {voiceError && (
-        <div className="mb-2 px-3 py-2 rounded-xl bg-rose-950/60 border border-rose-700/50 text-xs text-rose-300 flex items-center justify-between gap-2">
+        <div className="mb-2 px-3 py-2 rounded-xl bg-error-soft border border-error/50 text-xs text-error flex items-center justify-between gap-2">
           <span>{voiceError}</span>
-          <button onClick={() => setVoiceError(null)} className="text-rose-400 hover:text-rose-200 transition font-bold shrink-0">✕</button>
+          <button onClick={() => setVoiceError(null)} className="text-error hover:text-error/70 transition font-bold shrink-0">✕</button>
         </div>
       )}
 
@@ -536,17 +537,17 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`relative bg-input border rounded-2xl shadow-sm transition-all duration-200 flex flex-col ${
+        className={`relative bg-input border rounded-[28px] shadow-sm transition-all duration-200 flex flex-col ${
           isDragging
             ? 'border-orange-500 ring-2 ring-orange-500/30 bg-orange-50/20 dark:bg-orange-950/10'
             : isListening
-            ? 'border-rose-500/70 ring-2 ring-rose-500/25'
+            ? 'border-error/70 ring-2 ring-error/25'
             : 'border-divider focus-within:border-orange-500 focus-within:ring-2 focus-within:ring-orange-500/20 focus-within:shadow-md'
         }`}
       >
         {/* Drag Overlay indicator */}
         {isDragging && (
-          <div className="absolute inset-0 z-30 bg-orange-500/10 dark:bg-orange-500/15 backdrop-blur-[2px] rounded-2xl flex items-center justify-center border-2 border-dashed border-orange-500 pointer-events-none">
+          <div className="absolute inset-0 z-30 bg-orange-500/10 dark:bg-orange-500/15 backdrop-blur-[2px] rounded-[28px] flex items-center justify-center border-2 border-dashed border-orange-500 pointer-events-none">
             <div className="flex items-center gap-2 px-4 py-2 rounded-xl bg-input border border-orange-500/40 text-accent-text text-xs font-semibold shadow-lg">
               <Plus className="w-4 h-4" />
               <span>Drop documents here to attach</span>
@@ -574,7 +575,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                     <img
                       src={att.thumbUrl}
                       alt=""
-                      className="w-8 h-8 rounded-md object-cover border border-violet-500/30 shrink-0"
+                      className="w-8 h-8 rounded-md object-cover border border-divider shrink-0"
                     />
                   ) : (
                   <div className={`p-1 rounded-md border shrink-0 ${getFileBadgeColor(att.file_type)}`}>
@@ -608,7 +609,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                       )}
                       {att.status === 'ready' && (
                         <>
-                          <CheckCircle2 className="w-2.5 h-2.5 text-emerald-500" />
+                          <CheckCircle2 className="w-2.5 h-2.5 text-success" />
                           <span>
                             {isImage
                               ? `${att.analysis_method === 'ocr' ? 'Text read (OCR)' : 'Image analysed'} · `
@@ -619,8 +620,8 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                       )}
                       {att.status === 'error' && (
                         <>
-                          <AlertCircle className="w-2.5 h-2.5 text-rose-500" />
-                          <span className="text-rose-500 truncate max-w-[130px]">{att.errorMessage || 'Failed'}</span>
+                          <AlertCircle className="w-2.5 h-2.5 text-error" />
+                          <span className="text-error truncate max-w-[130px]">{att.errorMessage || 'Failed'}</span>
                         </>
                       )}
                     </span>
@@ -641,125 +642,119 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
           </div>
         )}
 
-        {/* Text Input */}
-        <textarea
-          ref={textareaRef}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-          placeholder={
-            isListening
-              ? 'Listening... speak now'
-              : attachments.length > 0
-              ? 'Ask about your attached document, or press Enter for a summary…'
-              : 'Ask RevClyra about SAP BRIM: billing, invoicing, FI-CA or subscriptions…'
-          }
-          rows={1}
-          // Stays editable while an answer is generated (like ChatGPT); handleSubmit refuses to send until it ends.
-          className="w-full bg-transparent text-ink placeholder-secondary text-sm px-4 pt-3.5 pb-12 focus:outline-none resize-none max-h-48 min-h-[52px]"
-        />
+        {/* One row, like ChatGPT: +, the question, then High, voice and send */}
+        <div className="composer-row flex items-end gap-1 px-2 py-2">
+          {/* '+' Add Button */}
+          <div className="relative shrink-0">
+            <button
+              ref={attachButtonRef}
+              type="button"
+              onClick={() => setShowAttachMenu((prev) => !prev)}
+              title="Add files, folders or links"
+              className={`flex items-center justify-center w-8 h-8 rounded-full transition duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${
+                showAttachMenu
+                  ? 'bg-hover text-ink'
+                  : 'text-secondary hover:bg-hover hover:text-ink'
+              }`}
+            >
+              <Plus className={`w-4 h-4 transition-transform duration-200 ${showAttachMenu ? 'rotate-45' : ''}`} />
+            </button>
 
-        {/* Bottom Actions Bar */}
-        <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between pointer-events-auto">
-          {/* Left side: ChatGPT-Style '+' Button & Mic Status */}
-          <div className="relative flex items-center gap-2">
-            {/* '+' Add Button */}
-            <div className="relative">
-              <button
-                ref={attachButtonRef}
-                type="button"
-                onClick={() => setShowAttachMenu((prev) => !prev)}
-                title="Add files, folders or links"
-                className={`flex items-center justify-center w-8 h-8 rounded-xl transition duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${
-                  showAttachMenu
-                    ? 'bg-selected text-ink shadow-xs ring-2 ring-control'
-                    : 'bg-hover hover:bg-hover text-ink dark:text-secondary hover:text-ink'
-                }`}
+            {/* Attachment popup: a flat list, one icon and one label per row (like ChatGPT) */}
+            {showAttachMenu && (
+              <div
+                ref={menuRef}
+                role="menu"
+                className="absolute bottom-11 left-0 z-40 w-64 bg-panel border border-divider rounded-2xl shadow-lg p-1.5 animate-in fade-in zoom-in-95 duration-150"
               >
-                <Plus className={`w-4 h-4 transition-transform duration-200 ${showAttachMenu ? 'rotate-45' : ''}`} />
-              </button>
-
-              {/* Attachment popup: a flat list, one icon and one label per row (like ChatGPT) */}
-              {showAttachMenu && (
-                <div
-                  ref={menuRef}
-                  role="menu"
-                  className="absolute bottom-11 left-0 z-40 w-64 bg-panel border border-divider rounded-2xl shadow-lg p-1.5 animate-in fade-in zoom-in-95 duration-150"
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setShowAttachMenu(false); filesInputRef.current?.click(); }}
+                  className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-ink hover:bg-hover transition-colors cursor-pointer"
                 >
+                  <Paperclip className="w-[18px] h-[18px] shrink-0 text-secondary" />
+                  <span>Upload files</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setShowAttachMenu(false); folderInputRef.current?.click(); }}
+                  className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-ink hover:bg-hover transition-colors cursor-pointer"
+                >
+                  <FolderOpen className="w-[18px] h-[18px] shrink-0 text-secondary" />
+                  <span>Upload a folder</span>
+                </button>
+                {showLinkInput ? (
+                  <div className="flex items-center gap-2 px-3 py-1.5">
+                    <Link2 className="w-[18px] h-[18px] shrink-0 text-secondary" />
+                    <input
+                      type="url"
+                      value={linkDraft}
+                      autoFocus
+                      onChange={(e) => setLinkDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); void submitLinkDraft(); }
+                        if (e.key === 'Escape') { setShowLinkInput(false); setLinkDraft(''); }
+                      }}
+                      placeholder="Paste a link and press Enter"
+                      aria-label="Link address"
+                      className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder-secondary focus:outline-none"
+                    />
+                  </div>
+                ) : (
                   <button
                     type="button"
                     role="menuitem"
-                    onClick={() => { setShowAttachMenu(false); filesInputRef.current?.click(); }}
+                    onClick={() => setShowLinkInput(true)}
                     className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-ink hover:bg-hover transition-colors cursor-pointer"
                   >
-                    <Paperclip className="w-[18px] h-[18px] shrink-0 text-secondary" />
-                    <span>Upload files</span>
+                    <Link2 className="w-[18px] h-[18px] shrink-0 text-secondary" />
+                    <span>Add a link</span>
                   </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => { setShowAttachMenu(false); folderInputRef.current?.click(); }}
-                    className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-ink hover:bg-hover transition-colors cursor-pointer"
-                  >
-                    <FolderOpen className="w-[18px] h-[18px] shrink-0 text-secondary" />
-                    <span>Upload a folder</span>
-                  </button>
-                  {showLinkInput ? (
-                    <div className="flex items-center gap-2 px-3 py-1.5">
-                      <Link2 className="w-[18px] h-[18px] shrink-0 text-secondary" />
-                      <input
-                        type="url"
-                        value={linkDraft}
-                        autoFocus
-                        onChange={(e) => setLinkDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') { e.preventDefault(); void submitLinkDraft(); }
-                          if (e.key === 'Escape') { setShowLinkInput(false); setLinkDraft(''); }
-                        }}
-                        placeholder="Paste a link and press Enter"
-                        aria-label="Link address"
-                        className="min-w-0 flex-1 bg-transparent text-sm text-ink placeholder-secondary focus:outline-none"
-                      />
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => setShowLinkInput(true)}
-                      className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left text-sm text-ink hover:bg-hover transition-colors cursor-pointer"
-                    >
-                      <Link2 className="w-[18px] h-[18px] shrink-0 text-secondary" />
-                      <span>Add a link</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <ModeToggle mode={mode} onModeChange={onModeChange} />
-
-            {/* Listening status */}
-            {isListening && (
-              <span className="flex items-center gap-1.5 text-[11px] text-rose-500 font-medium animate-pulse">
-                <span className="w-2 h-2 rounded-full bg-rose-500 inline-block animate-pulse" />
-                Listening...
-              </span>
+                )}
+              </div>
             )}
           </div>
 
-          {/* Right side: Voice + Send Buttons */}
-          <div className="flex items-center gap-1.5">
+          {/* Text Input: grows upward when the question wraps; the buttons stay on its last line */}
+          <textarea
+            ref={textareaRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+            placeholder={
+              isListening
+                ? 'Listening... speak now'
+                : attachments.length > 0
+                ? 'Ask about your attached document, or press Enter for a summary…'
+                : 'Ask RevClyra'
+            }
+            rows={1}
+            // Stays editable while an answer is generated (like ChatGPT); handleSubmit refuses to send until it ends.
+            className="min-h-8 max-h-48 min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-5 text-ink placeholder-secondary focus:outline-none"
+          />
+
+          <div className="flex shrink-0 items-center gap-1">
+            {/* Listening status */}
+            {isListening && (
+              <span className="flex items-center gap-1.5 text-[11px] text-error font-medium animate-pulse">
+                <span className="w-2 h-2 rounded-full bg-error inline-block animate-pulse" />
+                Listening...
+              </span>
+            )}
+            <ModeToggle mode={mode} onModeChange={onModeChange} />
             {/* Mic Button */}
             {voiceSupported && (
               <button
                 type="button"
                 onClick={toggleVoice}
                 title={isListening ? 'Stop recording' : 'Voice input'}
-                className={`flex items-center justify-center w-8 h-8 rounded-xl transition duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`flex items-center justify-center w-8 h-8 rounded-full transition duration-150 disabled:opacity-40 disabled:cursor-not-allowed ${
                   isListening
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-md shadow-rose-600/30 animate-pulse'
-                    : 'bg-hover hover:bg-hover text-secondary hover:text-ink'
+                    ? 'bg-error hover:bg-error/85 text-on-action animate-pulse'
+                    : 'text-secondary hover:bg-hover hover:text-ink'
                 }`}
               >
                 {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
@@ -772,7 +767,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                 type="button"
                 onClick={onStop}
                 title="Stop generating"
-                className="flex items-center justify-center w-8 h-8 rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-md shadow-rose-600/30 transition duration-150 cursor-pointer"
+                className="flex items-center justify-center w-8 h-8 rounded-full bg-error hover:bg-error/85 text-on-action transition duration-150 cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
               </button>
@@ -781,7 +776,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
                 type="submit"
                 disabled={(!input.trim() && !attachments.some((a) => a.status === 'ready' && !!a.text)) || isExtracting}
                 title={isExtracting ? 'Reading your files and links...' : 'Send message'}
-                className="flex items-center justify-center w-8 h-8 rounded-xl bg-orange-500 hover:bg-[var(--orange-hover)] disabled:opacity-40 disabled:hover:bg-orange-500 text-on-orange shadow-xs transition duration-150 disabled:cursor-not-allowed cursor-pointer"
+                className="ml-1 flex items-center justify-center w-8 h-8 rounded-full bg-primary hover:bg-primary-hover disabled:opacity-40 disabled:hover:bg-primary text-on-primary transition duration-150 disabled:cursor-not-allowed cursor-pointer"
               >
                 {isExtracting ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -794,11 +789,11 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onSendMessage, onStop, isL
         </div>
       </form>
 
-      <div className="text-center mt-2 flex items-center justify-center gap-1.5 flex-wrap">
-        <span className="text-[11px] text-secondary">
-          Click <strong className="text-accent-text font-semibold">+</strong> to add files, folders or links (or drop them here, or paste a link or screenshot). RevClyra reads them and answers from them.
-        </span>
-      </div>
+      {/* True by default: questions outside SAP BRIM are declined (backend brim_scope). No "100%" claims (PROJECT_CONTEXT). */}
+      <p className="pt-2 text-center text-[11px] text-secondary">
+        <ShieldCheck size={12} aria-hidden="true" className="mr-1.5 inline-block align-[-2px] text-accent-text" />
+        <span><strong className="font-semibold text-ink">SAP BRIM answers only</strong> · Convergent Invoicing, Charging, SOM and FI-CA</span>
+      </p>
     </div>
   );
 };

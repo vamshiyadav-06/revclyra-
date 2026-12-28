@@ -4,6 +4,7 @@ from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse, JSONResponse
+from backend.app.services.llm_resources.streaming import scope_bound
 from sqlalchemy.orm import Session
 from datetime import datetime, timezone
 
@@ -20,6 +21,11 @@ from backend.app.security.auth import get_current_user
 from backend.app.services import token_meter
 from backend.app.services.evidence_markers import StreamingMarkerStripper
 from backend.app.services.public_payload import public_done_event
+from backend.app.services.retrieval_notice import label_degraded_result
+from backend.app.observability.metrics import record_answer
+from backend.app.services.retrieval_service import (
+    RetrievalModeTracker, lexical_fallback_on_embedding_error, with_lexical_fallback,
+)
 from backend.app.services.llm_service import (
     RequestDeadline, current_deadline, deadline_scope, generation_context, with_generation_context,
 )
@@ -121,8 +127,9 @@ def query_rag(
     llm_info: Dict[str, Any] = {}
 
     def run_query():
-        with generation_context(0, llm_info):
-            return token_meter.metered_call(
+        # When the embedding model fails, the answer is built from keyword search and says so (Phase 2).
+        with generation_context(0, llm_info), lexical_fallback_on_embedding_error() as retrieval_tracker:
+            result = token_meter.metered_call(
                 meter, rag_service.process_query,
                 db,
                 request.query,
@@ -130,6 +137,9 @@ def query_rag(
                 user=current_user,
                 chat_id=chat.id if chat else None
             )
+        labelled = label_degraded_result(result, retrieval_tracker)
+        record_answer("rag", "scholar", labelled)
+        return labelled
 
     try:
         if current_deadline() is None:
@@ -159,16 +169,23 @@ def query_rag(
 
     is_admin = bool(getattr(current_user, "is_admin", False))
     if not is_admin:
-        return JSONResponse(content={
+        # The same public contract as the chat stream's done event (services/public_payload.py): source type,
+        # grounding score and the external-search flag are retrieval internals, so the legacy keys stay with
+        # neutral values, and a verification status is given only when no answer could be produced
+        # (2026-12-24 audit: this endpoint returned them to every user).
+        public = public_done_event(result)
+        content = {
             "answer": _public_result(result, False)["answer"],
-            "source_type": result["source_type"],
-            "grounding_score": result["grounding_score"],
-            "verification_status": result.get("verification_status"),
-            "external_search_used": result.get("external_search_used", False),
-            "follow_up_questions": public_done_event(result)["follow_up_questions"],
+            "source_type": None,
+            "grounding_score": None,
+            "external_search_used": False,
+            "follow_up_questions": public["follow_up_questions"],
             "chat_id": chat.id if chat else None,
             "message_id": assistant_message_id,
-        })
+        }
+        if "verification_status" in public:
+            content["verification_status"] = public["verification_status"]
+        return JSONResponse(content=content)
     result = _public_result(result, True)
     return RAGQueryResponse(
         answer=result["answer"],
@@ -190,6 +207,7 @@ def query_rag(
         images=result.get("images", []),
         follow_up_questions=result.get("follow_up_questions", []),
         selection_summary=result.get("selection_summary"),
+        retrieval_mode=result.get("retrieval_mode"),
         chat_id=chat.id if chat else None,
         message_id=assistant_message_id
     )
@@ -211,10 +229,14 @@ def query_rag_stream(
         # Markers can be split across tokens; the shared stripper holds a possible marker back
         # until it is complete, so none ever reaches a regular user (AUDIT_REPORT F-38).
         stripper = None if getattr(current_user, "is_admin", False) else StreamingMarkerStripper()
-        events = with_generation_context(rag_service.stream_query(
+        retrieval_tracker = RetrievalModeTracker()  # keyword-only answers are labelled (Phase 2)
+        events = with_generation_context(with_lexical_fallback(rag_service.stream_query(
             db, request.query, chat_history=chat_history, user=current_user, chat_id=chat.id if chat else None
-        ), 0, llm_info)
+        ), retrieval_tracker), 0, llm_info)
         for event in token_meter.metered(events, meter):
+            if event.get("type") == "done":
+                label_degraded_result(event, retrieval_tracker)
+                record_answer("rag_stream", "scholar", event)
             if event.get("type") == "token":
                 token_text = event.get("content", "")
                 accumulated_text += token_text
@@ -248,7 +270,8 @@ def query_rag_stream(
             yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(
-        event_stream() if current_user.is_admin else public_sse(event_stream()),
+        # One thread, the user's resource scope: provider calls made while streaming are attributed to them.
+        scope_bound(event_stream() if current_user.is_admin else public_sse(event_stream())),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

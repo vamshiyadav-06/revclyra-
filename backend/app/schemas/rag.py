@@ -27,5 +27,7 @@ class RAGQueryResponse(BaseModel):
     images: List[WebImageResponse] = []
     follow_up_questions: List[str] = []
     selection_summary: Optional[str] = None
+    # Admin-only: set when some search fell back to keyword-only retrieval (mode, counts, failure types).
+    retrieval_mode: Optional[dict] = None
     chat_id: Optional[str] = None
     message_id: Optional[str] = None

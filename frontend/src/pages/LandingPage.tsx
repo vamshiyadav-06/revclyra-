@@ -145,7 +145,7 @@ export const LandingPage: React.FC = () => {
             </h1>
             <p className="hero-description">
               <strong>RevClyra</strong> helps SAP consultants and architects work through <strong>SAP BRIM</strong>:
-              researched answers in the <strong>RAG Pipeline</strong> by default, or quick answers when you switch to
+              researched answers in the <strong>RAG Pipeline</strong> by default, or quick answers when you switch to{' '}
               <strong>Direct LLM</strong>, using the configured language model directly. RAG answers are <strong>verified claim by claim</strong>.
             </p>
             <div className="hero-actions">

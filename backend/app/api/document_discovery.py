@@ -6,6 +6,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
+from backend.app.services.llm_resources.streaming import scope_bound
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
@@ -13,14 +14,15 @@ from backend.app.database import get_db
 from backend.app.models.document_discovery import DocumentDiscoverySession
 from backend.app.models.message import Message
 from backend.app.models.user import User
+from backend.app.models.uploaded_attachment import UploadedAttachment
 from backend.app.schemas.document_discovery import (DiscoveryAnswerBatch, DiscoveryGenerateRequest,
-    DiscoveryRegenerateSectionRequest, DiscoverySessionView, DiscoveryStart)
+    DiscoveryRegenerateSectionRequest, DiscoverySessionView, DiscoveryStart, RfpIntentCheck, RfpIntentResult)
 from backend.app.security.auth import get_current_user
 from backend.app.api.chats import verify_chat_ownership
 from backend.app.services import document_discovery as discovery
 from backend.app.services.capacity import answer_capacity
 from backend.app.services.chat_titles import name_chat_from_first_question
-from backend.app.services import rfp_generation_service, token_wallet
+from backend.app.services import rfp_generation_service, rfp_intent_classifier, rfp_source, token_wallet
 
 router = APIRouter(prefix="/document-discovery", tags=["Document discovery"])
 logger = logging.getLogger(__name__)
@@ -124,16 +126,34 @@ def _owned(session_id: str, user: User, db: Session, lock: bool = False) -> Docu
 def _context(db: Session, chat_id: str):
     messages = db.query(Message).filter(Message.chat_id == chat_id).order_by(Message.created_at.desc()).limit(20).all()
     messages.reverse()
-    history, attachments = [], []
+    history = []
     for message in messages:
         if message.role not in ("user", "assistant"):
             continue
         history.append({"role": message.role, "content": (message.content or "")[:6000]})
-        if message.role == "user":
-            for attachment in getattr(message, "uploaded_attachments", []) or []:
-                if attachment.extracted_text:
-                    attachments.append({"name": attachment.name[:200], "text": attachment.extracted_text[:6000]})
-    return history, attachments
+    return history, _chat_documents(db, chat_id)
+
+
+def _chat_documents(db: Session, chat_id: str) -> list:
+    """Every document attached in this chat, whole, however many answer rounds followed it: the RFP is built from all
+    of it (rfp_source, discovery.analyze)."""
+    documents, seen = [], set()
+    rows = (db.query(UploadedAttachment).join(Message, UploadedAttachment.message_id == Message.id)
+            .filter(Message.chat_id == chat_id, Message.role == "user").order_by(Message.created_at).all())
+    for attachment in rows:
+        key = (attachment.name, attachment.extracted_text)
+        if attachment.extracted_text and key not in seen:
+            seen.add(key)
+            documents.append({"name": attachment.name[:200], "text": attachment.extracted_text,
+                              "file_type": attachment.file_type})
+    return documents
+
+
+METADATA_KEYS = ("assumptions", "ambiguities", "conflicts", "analysed_documents")
+
+
+def _metadata(result: dict) -> dict:
+    return {key: result.get(key, []) for key in METADATA_KEYS}
 
 
 def _answer_text(value):
@@ -146,29 +166,91 @@ def _answer_text(value):
     return str(value)
 
 
-def _run_analysis(row, db, requirements, values, metadata, asked):
-    history, attachments = _context(db, row.chat_id)
+def _run_analysis(row, db, requirements, values, metadata, asked, attachments=None):
+    history, context_attachments = _context(db, row.chat_id)
+    direct_attachments = [
+        {"name": item.name[:200], "text": item.text, "file_type": getattr(item, "file_type", None)}
+        for item in (attachments or [])
+        if item.text.strip()
+    ]
+    combined_attachments = list(context_attachments)
+    seen = {(item["name"], item["text"]) for item in combined_attachments}
+    for item in direct_attachments:
+        key = (item["name"], item["text"])
+        if key not in seen:
+            combined_attachments.append(item)
+            seen.add(key)
     try:
-        reqs, result = discovery.analyze(row.initial_request, history=history, attachments=attachments,
+        reqs, result = discovery.analyze(row.initial_request, history=history, attachments=combined_attachments,
             requirements=requirements, values=values, metadata=metadata, asked=asked, session_id=row.id)
     except discovery.DiscoveryAnalysisError as exc:
         raise HTTPException(status_code=503, detail="RFP analysis is temporarily unavailable. Your answers were not saved; please retry.") from exc
     return reqs, result
 
 
+@router.post("/intent", response_model=RfpIntentResult)
+def check_rfp_intent(body: RfpIntentCheck, current_user: User = Depends(get_current_user)):
+    """Whether a message the chat page's rules could not decide asks for a new RFP; the same decision as below."""
+    if not settings.DOCUMENT_DISCOVERY_ENABLED:
+        return RfpIntentResult(start_rfp=False)  # the message is answered in the chat, as before
+    return RfpIntentResult(start_rfp=rfp_intent_classifier.is_new_rfp_request(body.text))
+
+
 @router.post("", response_model=DiscoverySessionView, status_code=status.HTTP_201_CREATED)
 def start_discovery(body: DiscoveryStart, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     _require_enabled()
     chat = verify_chat_ownership(body.chat_id, current_user.id, db)
+    # Before the chat row is locked: the decision may need the LLM (cached from the chat page's /intent check).
+    if not rfp_intent_classifier.is_new_rfp_request(body.initial_request):
+        raise HTTPException(status_code=422, detail="This request does not clearly ask to create an RFP")
     from backend.app.models.chat import Chat
     db.query(Chat).filter(Chat.id == body.chat_id, Chat.user_id == current_user.id).with_for_update().first()
-    if not discovery.is_rfp_request(body.initial_request):
-        raise HTTPException(status_code=422, detail="This request does not clearly ask to create an RFP")
     existing = db.query(DocumentDiscoverySession).filter(
         DocumentDiscoverySession.chat_id == body.chat_id, DocumentDiscoverySession.user_id == current_user.id,
         DocumentDiscoverySession.status.notin_(["cancelled", "completed"]),
     ).order_by(DocumentDiscoverySession.created_at.desc()).first()
     if existing:
+        if body.attachments:
+            initial_message = db.query(Message).filter(
+                Message.chat_id == body.chat_id,
+                Message.role == "user",
+                Message.content == body.initial_request,
+            ).order_by(Message.created_at.desc()).first()
+            if initial_message is not None:
+                existing_names = {
+                    (item.name, item.extracted_text)
+                    for item in getattr(initial_message, "uploaded_attachments", []) or []
+                }
+                for item in body.attachments:
+                    if item.text.strip() and (item.name, item.text) not in existing_names:
+                        initial_message.uploaded_attachments.append(UploadedAttachment(
+                            name=item.name,
+                            file_type=item.file_type or "txt",
+                            page_count=item.page_count,
+                            extracted_text=item.text,
+                        ))
+                db.flush()
+            requirements, metadata = _requirements(existing)
+            values, asked = _answers(existing)
+            requirements, result = _run_analysis(
+                existing, db, requirements, values, metadata, asked, body.attachments,
+            )
+            existing.requirements_json = discovery.json_dump({
+                "values": requirements,
+                "metadata": _metadata(result),
+            })
+            existing.questions_json = discovery.json_dump(result["questions"])
+            answer_envelope = json.loads(existing.answers_json or "{}")
+            existing.answers_json = discovery.json_dump({
+                **answer_envelope,
+                "active_question_batch_id": _question_batch_id(existing.id, answer_envelope.get("round", 1), result["questions"]),
+                "asked_questions": list({q.get("id"): q for q in (asked + result["questions"]) if q.get("id")}.values()),
+                "round": answer_envelope.get("round", 1),
+            })
+            existing.status = "awaiting_user_input" if result["questions"] else "requirements_review"
+            existing.version += 1
+            db.commit()
+            db.refresh(existing)
         return _view(existing)
     name_chat_from_first_question(db, chat, body.initial_request)
     row = DocumentDiscoverySession(user_id=current_user.id, chat_id=body.chat_id,
@@ -176,13 +258,23 @@ def start_discovery(body: DiscoveryStart, current_user: User = Depends(get_curre
     db.add(row)
     db.flush()
     user_message = Message(chat_id=body.chat_id, role="user", content=body.initial_request)
+    user_message.uploaded_attachments = [
+        UploadedAttachment(
+            name=item.name,
+            file_type=item.file_type or "txt",
+            page_count=item.page_count,
+            extracted_text=item.text,
+        )
+        for item in (body.attachments or [])
+        if item.text.strip()
+    ]
     db.add(user_message)
     try:
-        requirements, result = _run_analysis(row, db, {}, {}, {}, [])
+        requirements, result = _run_analysis(row, db, {}, {}, {}, [], body.attachments)
     except Exception:
         db.rollback()
         raise
-    row.requirements_json = discovery.json_dump({"values": requirements, "metadata": {k: result[k] for k in ("assumptions", "ambiguities", "conflicts")}})
+    row.requirements_json = discovery.json_dump({"values": requirements, "metadata": _metadata(result)})
     row.questions_json = discovery.json_dump(result["questions"])
     row.answers_json = discovery.json_dump({"values": {}, "asked_questions": result["questions"], "round": 1,
         "active_question_batch_id": _question_batch_id(row.id, 1, result["questions"]), "completed_question_batch_ids": []})
@@ -291,7 +383,8 @@ def submit_answers(session_id: str, body: DiscoveryAnswerBatch, current_user: Us
     follow_up = discovery.targeted_questions(new_requirements, history_questions)
     result["questions"] = (follow_up + [question for question in result["questions"]
         if question["requirement_key"] not in {item["requirement_key"] for item in follow_up}])[:discovery.MAX_QUESTIONS_PER_ROUND]
-    new_metadata = {k: result[k] for k in ("assumptions", "ambiguities", "conflicts")}
+    new_metadata = {**_metadata(result), "analysed_documents": result.get("analysed_documents",
+                                                                          metadata.get("analysed_documents", []))}
     row.requirements_json = discovery.json_dump({"values": new_requirements, "metadata": new_metadata})
     receipts = answer_envelope.get("submission_receipts") or {}
     receipts[submission_key] = {"result_version": row.version + 1, "message_id": answer_message.id,
@@ -339,8 +432,10 @@ def approve_requirements(session_id: str, version: int, current_user: User = Dep
         if rfp_generation_service.snapshot_digest(row.approved_snapshot_json) != row.approved_snapshot_sha256:
             raise HTTPException(status_code=409, detail="The approved requirements snapshot failed its integrity check")
         return _view(row)
+    # The customer's documents, whole and in their wording, are the RFP's requirements baseline (Workflow 2).
+    register = rfp_source.build_register(_chat_documents(db, row.chat_id))
     snapshot = {
-        "schema_version": 2,
+        "schema_version": 3,
         "review_version": version,
         "approved_at": datetime.now(timezone.utc).isoformat(),
         "approved_by": current_user.id,
@@ -351,7 +446,10 @@ def approve_requirements(session_id: str, version: int, current_user: User = Dep
                          for key, item in requirements.items()},
         "assumptions": metadata.get("assumptions", []),
         "ambiguities": metadata.get("ambiguities", []),
+        "conflicts": metadata.get("conflicts", []),
     }
+    if register["documents"]:
+        snapshot["source_documents"] = register
     revision_of = json.loads(row.answers_json or "{}").get("revision_of")
     if revision_of:
         snapshot["revision_of"] = revision_of
@@ -500,7 +598,7 @@ def generate_approved_rfp(session_id: str, body: DiscoveryGenerateRequest,
     row = _owned(session_id, current_user, db, lock=True)
     verify_chat_ownership(row.chat_id, current_user.id, db)
     user_message, assistant = _begin_generation(row, body.version, current_user, db)
-    return StreamingResponse(_generation_stream(session_id, row.chat_id, current_user.id, user_message.id, assistant.id),
+    return StreamingResponse(scope_bound(_generation_stream(session_id, row.chat_id, current_user.id, user_message.id, assistant.id)),
         media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
@@ -512,8 +610,8 @@ def regenerate_rfp_section(session_id: str, section_id: str, body: DiscoveryRege
     row = _owned(session_id, current_user, db, lock=True)
     verify_chat_ownership(row.chat_id, current_user.id, db)
     user_message, assistant = _begin_generation(row, body.version, current_user, db, section_id=section_id)
-    return StreamingResponse(_generation_stream(session_id, row.chat_id, current_user.id, user_message.id, assistant.id,
-        section_id=section_id), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(scope_bound(_generation_stream(session_id, row.chat_id, current_user.id, user_message.id,
+        assistant.id, section_id=section_id)), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.post("/{session_id}/cancel", response_model=DiscoverySessionView)

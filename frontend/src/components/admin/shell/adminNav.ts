@@ -4,8 +4,11 @@ import {
   Cpu,
   Database,
   FolderTree,
+  Gauge,
+  GitBranch,
   KeyRound,
   Layers,
+  Minimize2,
   LayoutDashboard,
   Radar,
   Settings2,
@@ -28,9 +31,12 @@ export type AdminPageId =
   | 'brim'
   | 'documents'
   | 'knowledge'
+  | 'github'
   | 'sources'
   | 'sandbox'
-  | 'system';
+  | 'system'
+  | 'llmResources'
+  | 'tokenOptimizer';
 
 export interface AdminNavItem {
   id: AdminPageId;
@@ -70,6 +76,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
       { id: 'brim', label: 'BRIM', to: '/admin/brim', icon: FolderTree },
       { id: 'documents', label: 'Documents & ingestion', to: '/admin/documents', icon: Database },
       { id: 'knowledge', label: 'Knowledge Intelligence', to: '/admin/knowledge', icon: Radar },
+      { id: 'github', label: 'GitHub Knowledge Ingestion', to: '/admin/github', icon: GitBranch },
       { id: 'sources', label: 'Sources & repository', to: '/admin/sources', icon: Layers },
       { id: 'sandbox', label: 'Retrieval sandbox', to: '/admin/sandbox', icon: Sliders },
     ],
@@ -78,7 +85,11 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     id: 'platform',
     label: 'Platform Management',
     icon: Settings2,
-    items: [{ id: 'system', label: 'System configuration', to: '/admin/system', icon: Cpu }],
+    items: [
+      { id: 'system', label: 'System configuration', to: '/admin/system', icon: Cpu },
+      { id: 'llmResources', label: 'LLM resources & quotas', to: '/admin/llm-resources', icon: Gauge },
+      { id: 'tokenOptimizer', label: 'Token Optimizer', to: '/admin/token-optimizer', icon: Minimize2 },
+    ],
   },
 ];
 

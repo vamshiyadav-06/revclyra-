@@ -305,10 +305,14 @@ def main() -> int:
         except (ValueError, OSError):
             pass
     worker.start()
+    # GitHub knowledge ingestion crawls where documents are processed (idle unless an admin started a job).
+    from backend.app.services.github_ingest import runner as github_runner
+    github_runner.ensure_running()
     try:
         while not stopping.is_set():
             stopping.wait(1.0)
     finally:
+        github_runner.stop(10.0)
         worker.stop(timeout=max(5.0, settings.SHUTDOWN_DRAIN_SECONDS))
     return 0
 

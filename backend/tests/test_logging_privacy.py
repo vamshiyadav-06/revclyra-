@@ -11,11 +11,16 @@ import logging
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+# Imported here, as in the other API test modules: main calls setup_logging() on import, which replaces every root
+# handler, pytest's log capture included, so a first import inside a test would leave caplog empty.
+from backend.app import main
 from backend.app.logging_config import UVICORN_LOGGERS, VERBOSE_LOGGERS, setup_logging
 from backend.app.security.log_safety import PrivacyLogFilter, privacy_fingerprint, redact_log_text
+from backend.tests.org_helpers import PASSWORD, OrgFixtures, headers_for
 
 EMAIL = "jane.doe@example.com"
 BCRYPT = "$2b$12$" + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0"  # 7 + 53 characters
@@ -199,6 +204,55 @@ def test_scholar_audit_line_logs_a_fingerprint_not_the_question(caplog):
     assert "ACME" not in caplog.text and "How does" not in caplog.text
     assert f"query_hash={privacy_fingerprint(question)}" in caplog.text
     assert f"query_length={len(question)}" in caplog.text
+
+
+def test_question_log_lines_name_the_user_by_a_short_prefix(caplog):
+    # The chat line names who asked by the same 8-character prefix as the chat id: the full user id would tie every
+    # question in shipped logs to one account. The prefix still finds the account in the database.
+    from types import SimpleNamespace
+
+    from backend.app.api.messages import _log_prompt
+
+    user = SimpleNamespace(id="4331d131-9f2e-4c1a-8b7d-0a1b2c3d4e5f")
+    chat_id = "2d08e642-1111-2222-3333-444455556666"
+    previous = SimpleNamespace(llm_provider="groq", llm_model="openai/gpt-oss-120b")
+    with caplog.at_level(logging.INFO, logger="backend.app.api.messages"):
+        _log_prompt("New question received", chat_id, user, "scholar", 70, 0)
+        _log_prompt("Question regenerated", chat_id, user, "scholar", 70, 2, previous)
+
+    assert user.id not in caplog.text
+    assert caplog.text.count("User: 4331d131...") == 2
+
+
+def test_the_sign_in_log_line_names_the_user_by_a_short_prefix(caplog, monkeypatch):
+    # The audit table records who signed in (audit_log.record); the log line only has to tell sign-ins apart.
+    monkeypatch.setattr(main.rate_limiter, "allow", lambda *args, **kwargs: True)
+    fixtures = OrgFixtures()
+    try:
+        user = fixtures.user()
+        with caplog.at_level(logging.INFO, logger="backend.app.api.auth"):
+            response = TestClient(main.app).post("/api/auth/login", json={"email": user.email, "password": PASSWORD})
+        assert response.status_code == 200, response.text
+        assert user.id not in caplog.text
+        # PrivacyLogFilter blanks a prefix that happens to be all digits (a long digit run): stricter still.
+        assert any(f"user_id={shown}..." in caplog.text for shown in (user.id[:8], "[REDACTED_DIGITS]"))
+    finally:
+        fixtures.cleanup()
+
+
+def test_the_rate_limit_log_line_names_a_signed_in_user_by_a_short_prefix(caplog, monkeypatch):
+    monkeypatch.setattr(main.rate_limiter, "allow", lambda *args, **kwargs: False)
+    fixtures = OrgFixtures()
+    try:
+        user = fixtures.user()
+        with caplog.at_level(logging.WARNING, logger="server"):
+            response = TestClient(main.app).post("/api/rag/query", headers=headers_for(user.id),
+                                                 json={"query": "What is FI-CA?"})
+        assert response.status_code == 429
+        assert user.id not in caplog.text
+        assert any(f"client=user:{shown}..." in caplog.text for shown in (user.id[:8], "[REDACTED_DIGITS]"))
+    finally:
+        fixtures.cleanup()
 
 
 def test_super_admin_email_is_stored_lower_case(monkeypatch):

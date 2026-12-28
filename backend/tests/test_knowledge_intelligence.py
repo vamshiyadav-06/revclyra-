@@ -8,12 +8,15 @@ Nothing here contacts an external service.
 """
 from __future__ import annotations
 
+import json
+import re
 import threading
 import uuid
 from contextlib import contextmanager
 from datetime import timedelta
 from email.message import EmailMessage
 from email.utils import make_msgid
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -23,15 +26,16 @@ from backend.app.config import settings
 from backend.app.database import SessionLocal
 from backend.app.ingestion import task_queue as tq
 from backend.app.ingestion.worker import drain_job_inline
+from backend.app.models.audit_event import AuditEvent
 from backend.app.models.document import Document
-from backend.app.models.ingestion import IngestionTask, utcnow
+from backend.app.models.ingestion import IngestionJob, IngestionTask, utcnow
 from backend.app.models.knowledge_update import (EmailInbound, EmailOutbox, KnowledgeApprovalToken,
                                                  KnowledgeMonitorState, KnowledgeSource, KnowledgeUpdate,
                                                  KnowledgeUpdateEvent, KnowledgeVersion, Notification)
 from backend.app.models.user import User
 from backend.app.services import document_processing_service as dps
-from backend.app.services.knowledge_intel import (approval, email_replies, email_transport, monitor, notify,
-                                                  pipeline, sources, states)
+from backend.app.services.knowledge_intel import (approval, catalog, email_replies, email_transport, monitor,
+                                                  notify, pipeline, sources, staging, states)
 from backend.app.services.retrieval_service import retrieval_service
 
 AUTHSERV = "mx.test.example"
@@ -294,6 +298,125 @@ def test_irrelevant_content_is_not_proposed(ki):
     assert _get(update_id).state == states.DISCOVERED
 
 
+# ---------------------------------------------------------------------------------------------------- archiving
+
+_KITCHEN = "Our office kitchen will be closed on Friday for cleaning. " * 5
+
+
+def _snapshot(exclude=("knowledge_updates", "knowledge_update_events", "audit_events")):
+    """Every row of every other table, so a test can prove that nothing else changed."""
+    from sqlalchemy import text
+    from backend.app.database import Base
+    with SessionLocal() as db:
+        return {name: sorted(str(tuple(row)) for row in db.execute(text(f'SELECT * FROM "{name}"')))
+                for name in Base.metadata.tables if name not in exclude}
+
+
+def _columns(update_id):
+    update = _get(update_id)
+    return {c.name: getattr(update, c.name) for c in KnowledgeUpdate.__table__.columns}
+
+
+def test_archiving_an_irrelevant_update_changes_only_its_state_and_is_audited(ki):
+    from backend.app.main import app
+    from backend.app.models.audit_event import AuditEvent
+    from backend.app.models.knowledge_update import KnowledgeDiscoveredDocument
+    from backend.app.security.auth import get_current_admin_user
+    app.dependency_overrides[get_current_admin_user] = lambda: _user(ki.ids.admin)
+    client, base = TestClient(app), "/api/admin/knowledge-intel/updates"
+    update_id, outcome, _ = _register(ki, text=_KITCHEN)
+    other_id, _, _ = _register(ki, name="other.txt")
+    assert outcome == "irrelevant"
+    with SessionLocal() as db:  # a discovery-history row that points at the update
+        db.add(KnowledgeDiscoveredDocument(source_id=ki.ids.source, doc_key="k" * 64, url="https://help.sap.com/x",
+                                           title="x", status="checked", last_outcome="irrelevant", update_id=update_id))
+        db.commit()
+    before, tables = _columns(update_id), _snapshot()
+    body = {"decision": "archive", "fingerprint": before["fingerprint"]}
+    listed = lambda state=None: {u["id"] for u in client.get(base, params={"state": state} if state else {}).json()}
+    assert listed() == {update_id, other_id} and listed("ARCHIVED") == set()
+
+    response = client.post(f"{base}/{update_id}/decision", json=body)
+    assert response.status_code == 200 and response.json()["changed"] is True
+    assert response.json()["update"]["state"] == "ARCHIVED"
+    assert listed() == {other_id} and listed("ARCHIVED") == {update_id} and listed("DISCOVERED") == set()
+    after = _columns(update_id)
+    assert {k for k in after if after[k] != before[k]} == {"state", "state_changed_at", "updated_at"}
+    assert _snapshot() == tables
+
+    assert client.post(f"{base}/{update_id}/decision", json=body).json()["changed"] is False  # a second click
+    with SessionLocal() as db:
+        event = db.query(KnowledgeUpdateEvent).filter(KnowledgeUpdateEvent.update_id == update_id,
+                                                      KnowledgeUpdateEvent.to_state == "ARCHIVED").one()
+        assert (event.from_state, event.actor_id, event.channel) == ("DISCOVERED", ki.ids.admin, "dashboard")
+        audit = db.query(AuditEvent).filter(AuditEvent.action == "knowledge_update_decision",
+                                            AuditEvent.actor_id == ki.ids.admin).one()
+        assert audit.target == after["ref"] and '"archive"' in audit.details and audit.created_at is not None
+    # The same content found again stays archived and is not proposed or listed again.
+    again_id, outcome, _ = _register(ki, text=_KITCHEN)
+    assert (again_id, outcome) == (update_id, "unchanged") and _get(update_id).state == states.ARCHIVED
+
+
+@pytest.mark.parametrize("kind", ["duplicate", "failed"])
+def test_duplicate_and_failed_updates_can_be_archived(ki, kind):
+    update_id, _, marker = _register(ki, name="a.txt")
+    if kind == "duplicate":
+        update_id, outcome, _ = _register(ki, name="b.txt", marker=marker)
+        assert outcome == "duplicate"
+    else:
+        with SessionLocal() as db:
+            row = db.get(KnowledgeUpdate, update_id)
+            row.state, row.error_code, row.approved_fingerprint = states.FAILED, "VALIDATION_FAILED", row.fingerprint
+            db.commit()
+    before, tables = _columns(update_id), _snapshot()
+
+    def decide(decision):
+        with SessionLocal() as db:
+            return approval.decide(db, update_id, decision, user=_user(ki.ids.admin), channel="dashboard",
+                                   fingerprint=before["fingerprint"]).changed
+    assert decide(approval.ARCHIVE) is True
+    after = _columns(update_id)
+    assert after["state"] == states.ARCHIVED  # the recorded error, approval and classification stay
+    assert {k for k in after if after[k] != before[k]} == {"state", "state_changed_at", "updated_at"}
+    assert _snapshot() == tables
+    assert decide(approval.ARCHIVE) is False  # a second click
+    with pytest.raises(approval.DecisionError) as exc:
+        decide(approval.RETRY)
+    assert exc.value.code == "CANNOT_RETRY"
+    with SessionLocal() as db:
+        event = db.query(KnowledgeUpdateEvent).filter(KnowledgeUpdateEvent.update_id == update_id,
+                                                      KnowledgeUpdateEvent.to_state == states.ARCHIVED).one()
+        assert (event.from_state, event.actor_id) == (before["state"], ki.ids.admin)
+    again_id, outcome, _ = _register(ki, name="b.txt" if kind == "duplicate" else "a.txt", marker=marker)
+    assert (again_id, outcome) == (update_id, "unchanged") and _get(update_id).state == states.ARCHIVED
+
+
+def test_no_other_update_can_be_archived(ki):
+    update_id, _, _ = _register(ki, name="a.txt")
+
+    def archive(target, **kwargs):
+        with SessionLocal() as db:
+            args = {"user": _user(ki.ids.admin), "fingerprint": db.get(KnowledgeUpdate, target).fingerprint, **kwargs}
+            with pytest.raises(approval.DecisionError) as exc:
+                approval.decide(db, target, approval.ARCHIVE, channel="dashboard", **args)
+            return exc.value.code
+    blocked = [(state, kind) for state in states.ALL_STATES for kind in ("IRRELEVANT", "DUPLICATE", "NEW")
+               if state not in (states.DISCOVERED, states.FAILED, states.ARCHIVED)]
+    assert {states.PENDING_APPROVAL, states.APPROVED, states.PROCESSING, states.VALIDATING,
+            states.PUBLISHED} <= {state for state, _ in blocked}
+    for state, classification in [*blocked, (states.DISCOVERED, "NEW")]:
+        with SessionLocal() as db:
+            row = db.get(KnowledgeUpdate, update_id)
+            row.state, row.classification = state, classification
+            db.commit()
+        assert archive(update_id) == "ONLY_IRRELEVANT_CAN_BE_ARCHIVED"
+        assert _get(update_id).state == state
+    irrelevant_id, _, _ = _register(ki, name="c.txt", text=_KITCHEN)
+    assert archive(irrelevant_id, user=_user(ki.ids.regular)) == "NOT_AUTHORIZED"
+    assert archive(irrelevant_id, fingerprint="0" * 64) == "REVISION_CHANGED"
+    assert _get(irrelevant_id).state == states.DISCOVERED
+
+
 # ---------------------------------------------------------------------------------------------------- Scenario A + J
 
 def test_A_J_dashboard_approval_publishes_and_the_new_knowledge_becomes_retrievable(ki):
@@ -334,8 +457,19 @@ def test_A_J_dashboard_approval_publishes_and_the_new_knowledge_becomes_retrieva
     published = _process(update_id)
     assert published.state == states.PUBLISHED, published.evaluation
     checks = {c["name"]: c["passed"] for c in published.evaluation["checks"]}
-    assert all(v is True for k, v in checks.items() if k != "regression"), checks
-    assert checks.get("regression") is None  # no baseline set in this fixture: reported as not run, never passed
+    assert all(v is True for v in checks.values()) and checks["retrieval_evaluation"] is True, checks
+    assert "regression" not in checks and "retrieval_relevance" not in checks  # replaced by the evaluation
+    report = published.evaluation["retrieval_evaluation"]
+    # Questions generated from this document (FKKINV_MA, billable items, ...), asked before and after including it.
+    assert report["status"] == "evaluated" and report["passed"] is True and report["failures"] == []
+    assert "FKKINV_MA" in report["profile"]["tcodes"] and "CI" in report["profile"]["modules"]
+    assert any(q["anchor"] == "FKKINV_MA" for q in report["questions"])
+    assert report["summary"]["new_content_hit_rate"] >= settings.KI_EVAL_MIN_NEW_CONTENT_HIT_RATE
+    assert report["summary"]["verdict"] in ("improved", "maintained")
+    assert len(report["results"]) == len(report["questions"])
+    assert all(not p["is_new"] for r in report["results"] for p in r["baseline"]["top"])  # baseline: published only
+    assert any(p["is_new"] for r in report["results"] for p in r["candidate"]["top"])
+    assert report["config"]["min_new_content_hit_rate"] == settings.KI_EVAL_MIN_NEW_CONTENT_HIT_RATE
     with SessionLocal() as db:
         doc = db.get(Document, published.document_id)
         assert doc.kb_state == pipeline.ACTIVE
@@ -439,7 +573,9 @@ def test_D_conflicting_content_is_quarantined_and_the_active_knowledge_base_is_u
     assert result.state == states.QUARANTINED
     assert result.evaluation["quarantine_reason"] == "CONFLICT_WITH_VERIFIED_KNOWLEDGE"
     with SessionLocal() as db:
-        assert db.get(Document, result.document_id).kb_state == pipeline.STAGED
+        # Quarantine is not publication: the staging document, its passages and vectors are gone; the update stays.
+        assert result.document_id is None
+        assert db.query(Document).filter(Document.source_path.like(f"knowledge-updates/{result.ref}/%")).count() == 0
         assert db.query(KnowledgeVersion).count() == 0
         assert db.query(Notification).filter(Notification.kind == "update_quarantined").count() == 1
         # A contradiction cannot be waved through by "expert confirmation".
@@ -461,10 +597,17 @@ def test_D_unverified_identifiers_wait_for_expert_confirmation_then_publish(ki):
     result = _process(update_id)
     assert result.state == states.QUARANTINED and result.evaluation["quarantine_reason"] == "EXPERT_REVIEW_REQUIRED"
     assert _found(marker) == set()
+    assert result.document_id is None  # quarantine removed the staging
     with SessionLocal() as db:
         approval.decide(db, update_id, approval.EXPERT_CONFIRM, user=_user(ki.ids.admin), channel="dashboard",
                         fingerprint=result.fingerprint)
-        assert pipeline.validate(db, update_id) == states.PUBLISHED
+    # The confirmation processes the approved content again: a clean staging attempt, then validation.
+    assert _get(update_id).state == states.APPROVED
+    published = _process(update_id)
+    assert published.state == states.PUBLISHED and published.evaluation["expert_confirmed_by"] == ki.ids.admin
+    assert _events(update_id, states.PROCESSING) == 2
+    with SessionLocal() as db:
+        assert db.query(Document).filter(Document.source_path.like(f"knowledge-updates/{published.ref}/%")).count() == 1
     assert _found(marker)
 
 
@@ -686,6 +829,12 @@ def test_I_rollback_restores_the_previous_index_state_consistently(ki):
         assert db.get(Document, second.document_id).kb_state == pipeline.ROLLED_BACK_DOC
         assert db.get(Document, first.document_id).kb_state == pipeline.ACTIVE
         assert db.get(KnowledgeUpdate, second_id).state == states.ROLLED_BACK
+        # The restored revision's update is published again, so documents, updates and versions agree.
+        restored = db.get(KnowledgeUpdate, first_id)
+        assert restored.state == states.PUBLISHED and restored.superseded_by_id is None
+        assert entry.document_id == first.document_id and entry.retired_document_id == second.document_id
+        listed = {d["id"] for d in dps.document_processing_service.get_documents(db, page_size=200)["documents"]}
+        assert first.document_id in listed and second.document_id not in listed
         with pytest.raises(pipeline.PipelineError) as exc:
             pipeline.rollback(db, second.version_id, _user(ki.ids.admin))
         assert exc.value.code == "ALREADY_ROLLED_BACK"
@@ -700,6 +849,10 @@ def test_I_rollback_restores_the_previous_index_state_consistently(ki):
         second_chunks = {c for (c,) in db.query(DocumentChunk.id).filter(DocumentChunk.document_id == second.document_id)}
         first_chunks = {c for (c,) in db.query(DocumentChunk.id).filter(DocumentChunk.document_id == first.document_id)}
     assert not (ids & second_chunks) and first_chunks <= ids
+    with SessionLocal() as db:  # the restored revision can itself be rolled back later
+        pipeline.rollback(db, first.version_id, _user(ki.ids.admin))
+        assert db.get(Document, first.document_id).kb_state == pipeline.ROLLED_BACK_DOC
+        assert db.get(KnowledgeUpdate, first_id).state == states.ROLLED_BACK
 
 
 # ---------------------------------------------------------------------------------------------------- Scenario K
@@ -1041,53 +1194,565 @@ def test_authentication_results_are_read_only_from_the_trusted_server():
 
 
 # ----------------------------------------------------------------------------------------------------------------
-# Retrieval-relevance gate (found in the live BGE-M3 run on 2026-12-10: an absolute cosine floor of 0.45 blocked a
-# relevant update whose own content ranked above the 10th active passage, while unrelated BRIM questions scored
-# 0.46-0.64 against the same note; and the probe was a short boilerplate first line).
+# Document-specific retrieval evaluation inside validation (unit tests of the evaluation itself:
+# test_knowledge_retrieval_eval.py).
 
-def test_probe_uses_a_content_sentence_not_a_short_boilerplate_first_line():
-    update = SimpleNamespace(title="Pilot note", analysis={})
-    text = ("Copyright 2026 Example. All rights reserved. In the pilot, billable items in SAP Convergent "
-            "Invoicing are retained for 731 days before archiving. Open items are never archived.")
-    probes = pipeline._probe_queries(update, [text])
-    assert probes[0] == "Pilot note"
-    assert "731 days" in probes[1]
-
-
-def _probe_stub(monkeypatch, best_new, kth):
-    from backend.app.services import dense_backends
-    from backend.app.services.embedding_service import embedding_service
-    monkeypatch.setattr(embedding_service, "embed_profile_batch", lambda profile, texts, query=True: [[1.0, 0.0]] * len(texts))
-    monkeypatch.setattr(dense_backends, "similarities_for", lambda db, profile, vector, ids: {"new": best_new})
-    monkeypatch.setattr(dense_backends, "nearest", lambda db, profile, vector, limit, exact=True:
-                        [(f"a{i}", kth + 0.1) for i in range(limit - 1)] + [("ak", kth)])
-    monkeypatch.setattr(pipeline, "_baseline_questions", lambda: [])
-
-
-def test_relevance_passes_when_new_content_ranks_in_the_top_k_even_below_the_old_absolute_floor(monkeypatch):
-    _probe_stub(monkeypatch, best_new=0.4458, kth=0.38)
-    update = SimpleNamespace(title="Pilot note", analysis={})
-    check = pipeline._retrieval_checks(None, update, ["new"], ["Billable items are retained for 731 days in the pilot."])[0]
-    assert check["name"] == "retrieval_relevance" and check["passed"] is True
+def test_questions_are_prepared_when_chunking_ends_and_reused_by_validation(ki, monkeypatch):
+    update_id, _, _ = _register(ki)
+    _approve(ki, update_id)
+    with SessionLocal() as db:
+        pipeline.start_processing(db, update_id)
+        update = db.get(KnowledgeUpdate, update_id)
+        task = (db.query(IngestionTask).filter(IngestionTask.document_id == update.document_id)
+                .order_by(IngestionTask.enqueued_at.desc()).first())
+    drain_job_inline(task.job_id)
+    with SessionLocal() as db:
+        assert update.ref in pipeline.advance_processing(db)
+    prepared = _get(update_id).evaluation["retrieval_evaluation"]
+    assert prepared["status"] == "prepared" and prepared["questions"] and "results" not in prepared
+    with SessionLocal() as db:
+        assert pipeline.validate(db, update_id) == states.PUBLISHED
+    report = _get(update_id).evaluation["retrieval_evaluation"]
+    assert [q["id"] for q in report["questions"]] == [q["id"] for q in prepared["questions"]]
+    assert report["prepared_at"] == prepared["prepared_at"]
 
 
-def test_relevance_fails_when_new_content_does_not_reach_the_top_k(monkeypatch):
-    _probe_stub(monkeypatch, best_new=0.50, kth=0.55)
-    update = SimpleNamespace(title="Pilot note", analysis={})
-    check = pipeline._retrieval_checks(None, update, ["new"], ["Billable items are retained for 731 days in the pilot."])[0]
-    assert check["passed"] is False
+def test_validation_fails_and_explains_when_the_evaluation_rules_fail(ki, monkeypatch):
+    monkeypatch.setattr(settings, "KI_EVAL_MIN_COMPOSITE_GAIN", 2.0)  # impossible: the composite is at most 1
+    update_id, _, marker = _register(ki)
+    _approve(ki, update_id)
+    failed = _process(update_id)
+    assert failed.state == states.FAILED and failed.error_code == "VALIDATION_FAILED"
+    check = next(c for c in failed.evaluation["checks"] if c["name"] == "retrieval_evaluation")
+    assert check["passed"] is False and check["mandatory"] is True
+    assert [f["code"] for f in check["detail"]["failures"]] == ["COMPOSITE_BELOW_MINIMUM"]
+    report = failed.evaluation["retrieval_evaluation"]
+    assert report["passed"] is False and report["failures"][0]["required"] == 2.0
+    assert _found(marker) == set()  # the staged document was evaluated, never published
+    assert failed.document_id is None  # and its staging resources were removed; the evaluation stays
 
 
-def test_relevance_fails_for_degenerate_content_even_in_a_tiny_corpus(monkeypatch):
-    _probe_stub(monkeypatch, best_new=0.12, kth=0.05)
-    update = SimpleNamespace(title="Pilot note", analysis={})
-    check = pipeline._retrieval_checks(None, update, ["new"], ["Billable items are retained for 731 days in the pilot."])[0]
-    assert check["passed"] is False
+# ----------------------------------------------------------------------------------------------------------------
+# Isolation from Documents & Ingestion until publication: staging is private, publication is the only promotion.
+
+@pytest.fixture
+def docs_api(ki):
+    from backend.app.api.documents import authenticate_document_operator
+    from backend.app.main import app
+    app.dependency_overrides[authenticate_document_operator] = lambda: _user(ki.ids.admin)
+    yield TestClient(app)
+    app.dependency_overrides.pop(authenticate_document_operator, None)
 
 
-def test_regression_detail_says_when_gold_passages_are_not_in_this_corpus(monkeypatch):
-    _probe_stub(monkeypatch, best_new=0.6, kth=0.4)
-    monkeypatch.setattr(pipeline, "_baseline_questions", lambda: [{"id": "q1", "query": "q", "gold_chunk_ids": ["gone"]}])
-    update = SimpleNamespace(title="Pilot note", analysis={})
-    regression = pipeline._retrieval_checks(None, update, ["new"], ["Billable items are retained for 731 days."])[1]
-    assert regression["detail"]["hit_rate_measured"] is False
+def _in_processing(ki, **kw):
+    update_id, _, marker = _register(ki, **kw)
+    _approve(ki, update_id)
+    with SessionLocal() as db:
+        pipeline.start_processing(db, update_id)
+        doc_id = db.get(KnowledgeUpdate, update_id).document_id
+        job_id = db.query(IngestionTask.job_id).filter(IngestionTask.document_id == doc_id).scalar()
+    return update_id, doc_id, job_id, marker
+
+
+def _listed(db):
+    return {d["id"] for d in dps.document_processing_service.get_documents(db, page_size=200)["documents"]}
+
+
+def test_staging_is_invisible_to_documents_and_ingestion_until_it_is_published(ki, docs_api, client):
+    from backend.app.services.kb_visibility import KI_JOB_CREATOR
+    update_id, doc_id, job_id, marker = _in_processing(ki)
+    with SessionLocal() as db:
+        assert db.get(IngestionJob, job_id).created_by == KI_JOB_CREATOR
+        assert doc_id not in _listed(db)
+        # Not the Ingestion page's job: not shown, not cancellable from there, never selected by Process all.
+        assert tq.progress_snapshot(db)["job_id"] != job_id
+        assert getattr(tq.active_job(db), "id", None) != job_id
+        tq.cancel_job(db)
+        assert db.get(IngestionJob, job_id).status == "running"
+        assert doc_id not in {d.id for d in tq.select_target_documents(db, None, force=True)}
+        assert tq.select_target_documents(db, [doc_id], force=True) == []
+    for method, path, body in (("get", "", None), ("post", "/process", {}), ("patch", "/access", {"allowed_groups": ["all"]}),
+                               ("patch", "/tier", {"source_tier": "official_sap"}), ("delete", "", None)):
+        response = getattr(docs_api, method)(f"/api/documents/{doc_id}{path}", **({"json": body} if body is not None else {}))
+        assert response.status_code == 404, (method, path, response.status_code)
+    with SessionLocal() as db:
+        assert db.get(Document, doc_id).kb_state == pipeline.STAGED  # untouched by every refused call
+    assert _found(marker) == set()
+
+    drain_job_inline(job_id)
+    with SessionLocal() as db:
+        pipeline.advance_processing(db)
+        assert pipeline.validate(db, update_id) == states.PUBLISHED
+        assert db.get(IngestionJob, job_id).status == "completed"
+        assert doc_id in _listed(db)  # publication is the one promotion into Documents
+    assert docs_api.get(f"/api/documents/{doc_id}").status_code == 200
+    assert _found(marker) == {doc_id}
+    assert client.get(f"{_BASE}/updates/{update_id}").json()["staging"]["status"] == "production"
+
+
+def test_staging_files_are_never_adopted_by_the_disk_scan_or_uploads(ki, docs_api):
+    orphan = ki.docs / "knowledge-updates" / "BRIM-UPD-9999" / "left_behind.txt"
+    orphan.parent.mkdir(parents=True)
+    orphan.write_text("Convergent Invoicing staging copy that lost its record.", encoding="utf-8")
+    with SessionLocal() as db:
+        dps.document_processing_service.sync_disk_documents_with_db(db)
+        assert db.query(Document).filter(Document.source_path.like("knowledge-updates/BRIM-UPD-9999/%")).count() == 0
+    response = docs_api.post("/api/documents/upload", files=[("files", ("x.txt", b"Uploaded into the KI folder.", "text/plain"))],
+                             data={"relative_paths": ["knowledge-updates/BRIM-UPD-9999"]})
+    assert response.json()["errors"][0]["error"] == "UPLOAD_REJECTED"
+
+
+def test_an_upload_of_staged_content_is_not_a_duplicate_and_blocks_a_second_production_copy(ki, docs_api):
+    update_id, doc_id, job_id, _ = _in_processing(ki)
+    with SessionLocal() as db:
+        data = (ki.docs / db.get(Document, doc_id).source_path).read_bytes()
+    uploaded = docs_api.post("/api/documents/upload", files=[("files", ("same.txt", data, "text/plain"))]).json()
+    assert uploaded["registered_count"] == 1 and uploaded["duplicate_count"] == 0  # the staging copy is private
+    drain_job_inline(job_id)
+    with SessionLocal() as db:
+        pipeline.advance_processing(db)
+        assert pipeline.validate(db, update_id) == states.FAILED
+        update = db.get(KnowledgeUpdate, update_id)
+        check = next(c for c in update.evaluation["checks"] if c["name"] == "not_in_production")
+        assert check["passed"] is False and check["detail"] == {"production_copies": 1}
+        assert update.document_id is None and db.get(Document, doc_id) is None  # staging removed
+        assert db.get(Document, uploaded["documents"][0]["id"]).kb_state == "active"  # the upload is untouched
+        dps.document_processing_service.delete_document(uploaded["documents"][0]["id"], db)
+
+
+def test_retry_after_failed_validation_builds_a_clean_staging_attempt_and_publishes_once(ki, client, monkeypatch):
+    monkeypatch.setattr(settings, "KI_EVAL_MIN_COMPOSITE_GAIN", 2.0)
+    update_id, _, marker = _register(ki)
+    _approve(ki, update_id)
+    failed = _process(update_id)
+    assert failed.state == states.FAILED and failed.document_id is None
+    assert client.get(f"{_BASE}/updates/{update_id}").json()["staging"]["status"] == "removed"
+    kept = failed.evaluation["retrieval_evaluation"]
+    monkeypatch.setattr(settings, "KI_EVAL_MIN_COMPOSITE_GAIN", 0.0)
+    with SessionLocal() as db:
+        approval.decide(db, update_id, approval.RETRY, user=_user(ki.ids.admin), channel="dashboard",
+                        fingerprint=failed.fingerprint)
+    published = _process(update_id)
+    assert published.state == states.PUBLISHED
+    with SessionLocal() as db:
+        in_folder = db.query(Document).filter(Document.source_path.like(f"knowledge-updates/{published.ref}/%")).all()
+        assert [d.id for d in in_folder] == [published.document_id] and in_folder[0].kb_state == "active"
+        assert db.query(KnowledgeVersion).filter(KnowledgeVersion.update_id == update_id).count() == 1
+        assert db.query(KnowledgeUpdateEvent).filter(KnowledgeUpdateEvent.update_id == update_id,
+                                                     KnowledgeUpdateEvent.to_state == states.FAILED).count() == 1
+    assert kept["status"] == "evaluated"  # the failed attempt's evaluation was kept until the retry replaced it
+    assert _found(marker) == {published.document_id}
+
+
+def test_rejecting_or_archiving_removes_staging_and_keeps_the_record(ki):
+    update_id, doc_id, _, _ = _in_processing(ki)
+    _set_update(update_id, state=states.FAILED)  # e.g. a failure whose cleanup did not run
+    with SessionLocal() as db:
+        approval.decide(db, update_id, approval.REJECT, user=_user(ki.ids.admin), channel="dashboard",
+                        fingerprint=db.get(KnowledgeUpdate, update_id).fingerprint)
+        update = db.get(KnowledgeUpdate, update_id)
+        assert update.state == states.REJECTED and update.document_id is None and db.get(Document, doc_id) is None
+        assert _events(update_id) >= 4  # history kept
+    with SessionLocal() as db:
+        rows = db.query(AuditEvent).filter(AuditEvent.action == "knowledge_staging_discard").all()
+        assert any(json.loads(r.details).get("document_id") == doc_id and json.loads(r.details)["reason"] == "reject"
+                   for r in rows)
+
+
+def test_the_sweep_removes_staging_of_superseded_and_orphaned_updates(ki):
+    update_id, doc_id, _, _ = _in_processing(ki)
+    _set_update(update_id, state=states.SUPERSEDED)  # a newer revision replaced it while it was processing
+    other_id, other_doc, _, _ = _in_processing(ki, name="other.txt")
+    with SessionLocal() as db:
+        db.get(KnowledgeUpdate, other_id).document_id = None  # registration interrupted before linking ...
+        db.get(KnowledgeUpdate, other_id).state = states.FAILED  # ... and the update then gave up
+        db.commit()
+        removed = staging.sweep(db)
+        assert db.get(Document, doc_id) is None and db.get(Document, other_doc) is None
+        assert set(removed) == {_get(update_id).ref, _get(other_id).ref}
+        assert staging.sweep(db) == []  # idempotent
+
+
+def test_the_sweep_keeps_the_staging_of_in_flight_updates(ki):
+    update_id, doc_id, _, _ = _in_processing(ki)
+    with SessionLocal() as db:
+        assert staging.sweep(db) == [] and db.get(Document, doc_id).kb_state == pipeline.STAGED
+
+
+# ---------------------------------------------------------------------------------- Administrator workflow on the page
+
+_BASE = "/api/admin/knowledge-intel"
+
+
+@pytest.fixture
+def client(ki):
+    from backend.app.main import app
+    from backend.app.security.auth import get_current_admin_user
+    app.dependency_overrides[get_current_admin_user] = lambda: _user(ki.ids.admin)
+    yield TestClient(app)
+    app.dependency_overrides.pop(get_current_admin_user, None)
+
+
+def _audits(ki, action):
+    with SessionLocal() as db:
+        rows = db.query(AuditEvent).filter(AuditEvent.action == action, AuditEvent.actor_id == ki.ids.admin).order_by(
+            AuditEvent.created_at).all()
+        return [(r.target, json.loads(r.details), r.created_at) for r in rows]
+
+
+def _set_source(ki, **values):
+    with SessionLocal() as db:
+        for name, value in values.items():
+            setattr(db.get(KnowledgeSource, ki.ids.source), name, value)
+        db.commit()
+
+
+def _set_update(update_id, **values):
+    with SessionLocal() as db:
+        for name, value in values.items():
+            setattr(db.get(KnowledgeUpdate, update_id), name, value)
+        db.commit()
+
+
+def _page_filters():
+    page = Path(__file__).resolve().parents[2] / "frontend/src/pages/admin/AdminKnowledgePage.tsx"
+    block = page.read_text(encoding="utf-8").split("const FILTERS", 1)[1].split("];", 1)[0]
+    return re.findall(r"value: '([A-Z_,]*)'", block)
+
+
+def test_every_filter_of_the_admin_page_returns_its_updates(ki, client):
+    ids = {}
+    for number, state in enumerate(states.ALL_STATES):
+        ids[state], _, _ = _register(ki, name=f"f{number}.txt")
+        _set_update(ids[state], state=state)
+    filters = _page_filters()
+    assert len(filters) == 8 and "PENDING_APPROVAL,ON_HOLD" in filters
+    for value in [*filters, ",".join(states.ALL_STATES)]:
+        response = client.get(f"{_BASE}/updates", params={"state": value} if value else {})
+        assert response.status_code == 200, value
+        wanted = value.split(",") if value else [s for s in states.ALL_STATES if s != states.ARCHIVED]
+        assert {u["id"] for u in response.json()} == {ids[s] for s in wanted}
+    assert client.get(f"{_BASE}/updates", params={"state": "X" * 1000}).status_code == 422
+
+
+def test_view_details_is_audited_once_per_opening_and_background_reads_are_not(ki, client):
+    update_id, _, _ = _register(ki)
+    ref = _get(update_id).ref
+    detail = client.get(f"{_BASE}/updates/{ref}").json()
+    assert detail["readiness"] == {"ready": True, "missing": [], "warnings": []}
+    assert detail["failure"] is None and detail["previous_update_ref"] is None
+    client.get(f"{_BASE}/updates/{ref}", params={"background": "true"})
+    [(target, details, at)] = _audits(ki, "knowledge_update_view")
+    assert target == ref and details["update_id"] == update_id and at is not None
+
+
+@pytest.mark.parametrize("change, code", [
+    ({"authorization_status": "unauthorized"}, "SOURCE_NOT_AUTHORIZED"),
+    ({"may_collect": False}, "NO_COLLECT_PERMISSION"),
+    ({"may_store": False}, "NO_STORE_PERMISSION"),
+    ({"may_embed": False}, "NO_EMBED_PERMISSION"),
+])
+def test_approval_is_refused_while_a_mandatory_source_setting_is_missing(ki, client, change, code):
+    update_id, _, _ = _register(ki)
+    body = {"decision": "approve", "fingerprint": _get(update_id).fingerprint}
+    _set_source(ki, **change)
+    assert client.get(f"{_BASE}/updates").json()[0]["readiness"]["missing"] == [code]
+    refused = client.post(f"{_BASE}/updates/{update_id}/decision", json=body)
+    assert refused.status_code == 409 and refused.json()["detail"] == f"SOURCE_NOT_READY: {code}"
+    after = _get(update_id)
+    assert after.state == states.PENDING_APPROVAL and after.approved_by is None
+    assert _audits(ki, "knowledge_update_decision") == []
+    _set_source(ki, authorization_status="authorized", may_collect=True, may_store=True, may_embed=True)
+    assert client.post(f"{_BASE}/updates/{update_id}/decision", json=body).json()["update"]["state"] == states.APPROVED
+
+
+def test_missing_show_in_answers_permission_warns_but_does_not_block(ki, client):
+    update_id, _, _ = _register(ki)
+    _set_source(ki, may_redistribute=False)
+    update = client.get(f"{_BASE}/updates/{update_id}").json()
+    assert update["readiness"] == {"ready": True, "missing": [], "warnings": ["NO_REDISTRIBUTE_PERMISSION"]}
+    _approve(ki, update_id)
+    assert _process(update_id).state == states.PUBLISHED
+
+
+def test_email_approval_names_the_missing_setting_and_can_be_repeated_once_it_is_enabled(ki):
+    update_id, mail = _pending_with_email(ki)
+    _set_source(ki, may_embed=False)
+
+    def reply():
+        raw = _reply(ki, sender=ki.ids.admin_email, subject=f"Re: {mail.subject}", in_reply_to=mail.message_id,
+                     body="OK CONTINUE\n")
+        with SessionLocal() as db:
+            return approval.handle_email_reply(db, raw)
+    outcome = reply()
+    assert (outcome.outcome, outcome.reason) == ("rejected", "SOURCE_NOT_READY")
+    with SessionLocal() as db:
+        assert "no embed permission" in db.query(EmailOutbox).filter(EmailOutbox.kind == "reply").one().body
+    assert _get(update_id).state == states.PENDING_APPROVAL
+    _set_source(ki, may_embed=True)
+    assert reply().outcome == "applied" and _get(update_id).state == states.APPROVED
+
+
+def test_reject_keeps_the_reason_in_the_history_and_deletes_nothing(ki, client):
+    update_id, _, _ = _register(ki)
+    before, tables = _get(update_id), _snapshot(("knowledge_updates", "knowledge_update_events", "audit_events",
+                                                 "notifications", "email_outbox", "knowledge_approval_tokens"))
+    rejected = client.post(f"{_BASE}/updates/{update_id}/decision", json={
+        "decision": "reject", "fingerprint": before.fingerprint, "note": "Covered by the 2025 guide"})
+    assert rejected.json()["update"]["state"] == states.REJECTED
+    last = client.get(f"{_BASE}/updates/{update_id}").json()["events"][-1]
+    assert last["to"] == states.REJECTED and last["detail"]["note"] == "Covered by the 2025 guide"
+    [(target, details, _)] = _audits(ki, "knowledge_update_decision")
+    assert (target, details["decision"], details["update_id"]) == (before.ref, "reject", update_id)
+    assert _get(update_id).content_sha256 == before.content_sha256
+    assert _snapshot(("knowledge_updates", "knowledge_update_events", "audit_events", "notifications",
+                      "email_outbox", "knowledge_approval_tokens")) == tables
+
+
+def _fail_ingestion(ki, error_code):
+    update_id, _, _ = _register(ki)
+    _approve(ki, update_id)
+    with SessionLocal() as db:
+        pipeline.start_processing(db, update_id)
+        doc_id = db.get(KnowledgeUpdate, update_id).document_id
+        task = db.query(IngestionTask).filter(IngestionTask.document_id == doc_id).first()
+        task.status, task.error_code = "failed", error_code
+        db.commit()
+        pipeline.advance_processing(db)
+    return update_id
+
+
+def test_failure_details_show_a_missing_permission_and_retry_works_after_it_is_granted(ki, client):
+    update_id, _, _ = _register(ki)
+    _approve(ki, update_id)
+    _set_source(ki, may_embed=False)
+    with SessionLocal() as db:
+        assert pipeline.start_processing(db, update_id) == states.FAILED
+    detail = client.get(f"{_BASE}/updates/{update_id}").json()
+    failure = detail["failure"]
+    assert (failure["stage"], failure["code"], failure["can_retry"]) == ("validation", "NO_EMBED_PERMISSION", True)
+    assert failure["at"] and failure["failed_checks"] == [] and detail["readiness"]["missing"] == ["NO_EMBED_PERMISSION"]
+    _set_source(ki, may_embed=True)
+    retried = client.post(f"{_BASE}/updates/{update_id}/decision",
+                          json={"decision": "retry", "fingerprint": detail["fingerprint"]})
+    assert retried.json()["update"]["state"] == states.APPROVED
+    assert _audits(ki, "knowledge_update_decision")[-1][1]["decision"] == "retry"
+    assert client.get(f"{_BASE}/updates/{update_id}").json()["failure"] is None
+    assert _process(update_id).state == states.PUBLISHED
+
+
+@pytest.mark.parametrize("error_code, stage, code", [
+    ("NO_READABLE_TEXT", "parsing", "NO_READABLE_TEXT"),
+    ("PROCESSING_ERROR", "ingestion", "PROCESSING_ERROR"),  # the worker does not record which part failed
+    (None, "ingestion", "INGESTION_FAILED"),
+])
+def test_failure_details_show_the_code_the_ingestion_worker_recorded(ki, client, error_code, stage, code):
+    failure = client.get(f"{_BASE}/updates/{_fail_ingestion(ki, error_code)}").json()["failure"]
+    assert (failure["stage"], failure["code"]) == (stage, code)
+
+
+def test_failure_details_name_the_failed_checks_and_never_invent_a_reason(ki, client):
+    update_id, _, _ = _register(ki)
+    with SessionLocal() as db:
+        db.get(KnowledgeUpdate, update_id).state = states.VALIDATING
+        db.commit()
+        assert pipeline.validate(db, update_id) == states.FAILED  # no document was ever registered
+    failure = client.get(f"{_BASE}/updates/{update_id}").json()["failure"]
+    assert (failure["stage"], failure["code"]) == ("validation", "VALIDATION_FAILED")
+    assert "chunks_indexed" in failure["failed_checks"] and failure["can_retry"] is False  # it was never approved
+    other_id, _, _ = _register(ki, name="other.txt")
+    _set_update(other_id, state=states.FAILED)
+    unknown = client.get(f"{_BASE}/updates/{other_id}").json()["failure"]
+    assert unknown == {"stage": None, "code": None, "message": None, "exception_type": None,
+                       "failed_checks": [], "at": None, "can_retry": False}
+
+
+def test_catalog_covers_every_known_source_with_values_the_registry_accepts(ki, client):
+    assert set(catalog.CATALOG) == {key for key, _, _ in sources.SEED_SOURCES}
+    for key, entry in catalog.CATALOG.items():
+        source = KnowledgeSource(key=key, access_mechanism=entry.mechanism, authorization_status="unauthorized",
+                                 official_location=entry.official_location, config={"keywords": list(entry.keywords)},
+                                 sync_interval_hours=entry.interval_hours, enabled=False, may_train=False)
+        sources.validate_source(source)
+        assert entry.notes and entry.keywords and set(entry.permissions) <= {"discover", "collect", "store", "embed"}
+    listed = {s["key"]: s for s in client.get(f"{_BASE}/sources").json()}
+    cc = listed["sap-cc"]
+    assert cc["recommended"]["official_location"] == "https://help.sap.com/cc" and cc["notes_are_placeholder"] is True
+    # Recommendations only fill the form: the stored source stays as it was.
+    assert cc["official_location"] is None and cc["config"] == {} and cc["authorization_status"] == "unauthorized"
+    custom = next(s for key, s in listed.items() if key.startswith("upload-"))
+    assert custom["recommended"] is None
+
+
+# ------------------------------------------------------------------------- permanent deletion of archived updates
+
+def _archive(ki, update_id):
+    with SessionLocal() as db:
+        fingerprint = db.get(KnowledgeUpdate, update_id).fingerprint
+        approval.decide(db, update_id, approval.ARCHIVE, user=_user(ki.ids.admin), channel="dashboard",
+                        fingerprint=fingerprint)
+
+
+def test_deleting_an_archived_update_removes_only_that_update_and_is_audited(ki, client):
+    from pathlib import Path
+    update_id, _, _ = _register(ki, text=_KITCHEN)
+    other_id, _, marker = _register(ki, name="other.txt")
+    _archive(ki, update_id)
+    gone, kept = _get(update_id), _get(other_id)
+    tables = _snapshot(("knowledge_updates", "knowledge_update_events", "audit_events"))
+    with SessionLocal() as db:  # the other update points at the deleted one, as a newer revision would
+        db.get(KnowledgeUpdate, other_id).previous_update_id = update_id
+        db.commit()
+    response = client.delete(f"{_BASE}/updates/{update_id}")
+    assert response.status_code == 200 and response.json() == {"deleted": gone.ref, "document_deleted": False}
+    with SessionLocal() as db:
+        assert db.get(KnowledgeUpdate, update_id) is None
+    assert not Path(gone.content_path).parent.exists()
+    assert _get(other_id).state == states.PENDING_APPROVAL and _get(other_id).previous_update_id is None
+    assert Path(kept.content_path).is_file()
+    assert _snapshot(("knowledge_updates", "knowledge_update_events", "audit_events")) == tables
+    with SessionLocal() as db:
+        assert db.query(KnowledgeUpdateEvent).filter(KnowledgeUpdateEvent.update_id == update_id).count() == 0
+        assert db.query(KnowledgeUpdateEvent).filter(KnowledgeUpdateEvent.update_id == other_id).count() > 0
+    [(target, details, _)] = _audits(ki, "knowledge_update_delete")
+    assert (target, details["update_id"], details["fingerprint"]) == (gone.ref, update_id, gone.fingerprint)
+    assert client.delete(f"{_BASE}/updates/{update_id}").status_code == 404  # a second click
+
+
+@pytest.mark.parametrize("state", [s for s in states.ALL_STATES if s != states.ARCHIVED])
+def test_only_archived_updates_can_be_deleted(ki, client, state):
+    update_id, _, _ = _register(ki)
+    with SessionLocal() as db:
+        db.get(KnowledgeUpdate, update_id).state = state
+        db.commit()
+    response = client.delete(f"{_BASE}/updates/{update_id}")
+    assert (response.status_code, response.json()["detail"]) == (409, "ONLY_ARCHIVED_CAN_BE_DELETED")
+    assert _get(update_id).state == state and _audits(ki, "knowledge_update_delete") == []
+
+
+def test_only_an_active_administrator_can_delete(ki):
+    from backend.app.services.knowledge_intel import removal
+    update_id, _, _ = _register(ki, text=_KITCHEN)
+    _archive(ki, update_id)
+    for user in (None, _user(ki.ids.regular)):
+        with SessionLocal() as db, pytest.raises(approval.DecisionError) as exc:
+            removal.delete_archived(db, update_id, user=user)
+        assert exc.value.code == "NOT_AUTHORIZED"
+    assert _get(update_id) is not None
+
+
+def _archived_with_document(ki, kb_state="staged"):
+    """An update whose document was ingested but failed validation, then archived."""
+    update_id, _, _ = _register(ki)
+    _approve(ki, update_id)
+    with SessionLocal() as db:
+        pipeline.start_processing(db, update_id)
+        row = db.get(KnowledgeUpdate, update_id)
+        doc_id = row.document_id
+        db.query(IngestionTask).filter(IngestionTask.document_id == doc_id).update({IngestionTask.status: "completed"})
+        db.get(Document, doc_id).kb_state = kb_state
+        row.state = states.FAILED
+        db.commit()
+    _archive(ki, update_id)
+    return update_id, doc_id
+
+
+def test_archiving_removes_the_unpublished_document_and_deleting_leaves_nothing(ki, client):
+    update_id, doc_id = _archived_with_document(ki)
+    with SessionLocal() as db:
+        assert db.get(Document, doc_id) is None  # archiving removed the staging document
+        assert db.get(KnowledgeUpdate, update_id).state == states.ARCHIVED
+    assert not list(ki.docs.rglob("*.txt"))
+    assert client.delete(f"{_BASE}/updates/{update_id}").json()["document_deleted"] is False
+    with SessionLocal() as db:
+        assert db.get(KnowledgeUpdate, update_id) is None
+
+
+def test_delete_removes_a_staging_document_that_archiving_could_not_remove(ki, client, monkeypatch):
+    real = dps.document_processing_service.delete_document
+    monkeypatch.setattr(dps.document_processing_service, "delete_document",
+                        lambda *_a: (_ for _ in ()).throw(RuntimeError("DOCUMENT_FILE_DELETE_FAILED")))
+    update_id, doc_id = _archived_with_document(ki)
+    with SessionLocal() as db:
+        path = ki.docs / db.get(Document, doc_id).source_path
+    assert path.is_file()
+    monkeypatch.setattr(dps.document_processing_service, "delete_document", real)
+    assert client.delete(f"{_BASE}/updates/{update_id}").json()["document_deleted"] is True
+    with SessionLocal() as db:
+        assert db.get(Document, doc_id) is None and db.get(KnowledgeUpdate, update_id) is None
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("kb_state", ["active", "superseded", "rolled_back"])
+def test_a_document_that_is_or_was_published_is_never_deleted(ki, client, kb_state):
+    update_id, doc_id = _archived_with_document(ki, kb_state)
+    assert client.delete(f"{_BASE}/updates/{update_id}").json()["document_deleted"] is False
+    with SessionLocal() as db:
+        assert db.get(Document, doc_id).kb_state == kb_state and db.get(KnowledgeUpdate, update_id) is None
+
+
+def test_the_update_stays_when_its_document_cannot_be_deleted(ki, client, monkeypatch):
+    def locked(*_args):
+        raise RuntimeError("DOCUMENT_FILE_DELETE_FAILED")
+    monkeypatch.setattr(dps.document_processing_service, "delete_document", locked)
+    update_id, doc_id = _archived_with_document(ki)  # archiving could not remove it either
+    response = client.delete(f"{_BASE}/updates/{update_id}")
+    assert (response.status_code, response.json()["detail"]) == (409, "DOCUMENT_FILE_DELETE_FAILED")
+    assert _get(update_id).state == states.ARCHIVED and _audits(ki, "knowledge_update_delete") == []
+
+
+# ---------------------------------------------------------------------------- failure message and duplicate details
+
+def test_failure_details_give_the_recorded_message_exception_and_limits(ki, client, monkeypatch):
+    def timeout(*_args):
+        raise TimeoutError("internal text that must not be shown")
+    monkeypatch.setattr(pipeline.retrieval_eval, "evaluate", timeout)
+    update_id, _, _ = _register(ki)
+    _approve(ki, update_id)
+    assert _process(update_id).state == states.FAILED
+    detail = client.get(f"{_BASE}/updates/{update_id}").json()
+    failure = detail["failure"]
+    assert failure["failed_checks"] == ["retrieval_evaluation"] and failure["exception_type"] == "TimeoutError"
+    assert failure["message"].startswith("Not published: quality checks failed (retrieval_evaluation).")
+    assert "internal text" not in json.dumps(detail)
+    assert detail["check_limits"] == {
+        "relevance_min": settings.KI_RELEVANCE_MIN, "probe_min_similarity": settings.KI_PROBE_MIN_SIMILARITY,
+        "probe_top_k": settings.KI_PROBE_TOP_K, "max_displacement": settings.KI_MAX_DISPLACEMENT,
+        "max_regression_drop": settings.KI_MAX_REGRESSION_DROP}
+
+
+def test_failure_details_leave_out_what_was_not_recorded(ki, client):
+    update_id, _, _ = _register(ki)
+    with SessionLocal() as db:
+        db.get(KnowledgeUpdate, update_id).state = states.FAILED
+        db.commit()
+    detail = client.get(f"{_BASE}/updates/{update_id}").json()
+    assert detail["failure"]["message"] is None and detail["failure"]["exception_type"] is None
+    assert detail["check_limits"] is None and detail["duplicate"] is None
+
+
+def test_duplicate_details_name_the_earlier_update_and_never_a_later_one(ki, client):
+    first_id, _, marker = _register(ki, name="a.txt")
+    copy_id, outcome, _ = _register(ki, name="b.txt", marker=marker)
+    assert outcome == "duplicate"
+    first, copy = _get(first_id), _get(copy_id)
+    found = client.get(f"{_BASE}/updates/{copy_id}").json()["duplicate"]
+    assert found["updates"] == [{"ref": first.ref, "title": first.title, "state": first.state, "url": first.canonical_url}]
+    assert (found["content_fingerprint"], found["file_sha256"]) == (copy.fingerprint, copy.content_sha256)
+    assert found["documents"] == []
+    assert client.get(f"{_BASE}/updates/{first_id}").json()["duplicate"] is None  # the original is not a duplicate
+    # Once the original is gone, nothing is claimed about it.
+    with SessionLocal() as db:
+        db.query(KnowledgeUpdate).filter(KnowledgeUpdate.id == first_id).delete()
+        db.commit()
+    assert client.get(f"{_BASE}/updates/{copy_id}").json()["duplicate"]["updates"] == []
+
+
+def test_duplicate_details_name_the_document_in_the_knowledge_base(ki, client):
+    first_id, _, marker = _register(ki, name="a.txt")
+    _approve(ki, first_id)
+    assert _process(first_id).state == states.PUBLISHED
+    copy_id, outcome, _ = _register(ki, name="b.txt", marker=marker)
+    assert outcome == "duplicate"
+    [document] = client.get(f"{_BASE}/updates/{copy_id}").json()["duplicate"]["documents"]
+    assert (document["kb_state"], document["update_ref"]) == ("active", _get(first_id).ref)

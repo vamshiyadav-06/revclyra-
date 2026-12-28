@@ -388,3 +388,51 @@ def test_sprint_failure_to_generate_content_creates_no_file(monkeypatch, open_sc
     monkeypatch.setattr(llm_service, "generate_general_reply", lambda q, chat_history=None, regeneration_index=None: UNAVAILABLE_RESPONSE)
     result = messages_api._sprint_result("make a pdf about x", [], [], owner_id="u1")
     assert result["answer"] == UNAVAILABLE_RESPONSE and not list(settings.GENERATED_FILES_DIR.glob("*"))
+
+
+def test_rfp_docx_tables_are_compact_and_keep_their_content():
+    from docx import Document
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    markdown = ("# RFP\n\n## Compliance\n\n| Requirement ID | Compliance status | Approach |\n|---|---|---|\n"
+                "| PR-CC-RATING | | Describe a long proposed approach for rating and pricing of usage and recurring charges |\n\n"
+                "| A | B |\n|---|---|\n| x | y |")
+    word = Document(io.BytesIO(dg.render_docx(markdown, "RFP", rfp=True)))
+    table = word.tables[0]
+    # The renderer does not fill cells: TBD comes only from the vendor response matrices themselves.
+    assert [cell.text for cell in table.rows[1].cells] == [
+        "PR-CC-RATING", "", "Describe a long proposed approach for rating and pricing of usage and recurring charges"]
+    for row in table.rows:
+        for cell in row.cells:
+            spacing = cell.paragraphs[0].paragraph_format
+            assert (spacing.space_after, spacing.space_before, spacing.line_spacing) == (Pt(1), Pt(1), 1.0)
+    widths = [cell.width for cell in table.rows[0].cells]
+    assert widths[2] > widths[0] > 0, "the text column is wider than the identifier column"
+    usable = word.sections[0].page_width - word.sections[0].left_margin - word.sections[0].right_margin
+    assert sum(widths) <= usable
+    assert table._tbl.tblPr.find(qn("w:tblLayout")) is not None
+    # The paragraph between tables keeps them apart but is not a full blank line.
+    spacer = table._tbl.getnext()
+    assert spacer.tag == qn("w:p") and "w:line=\"120\"" in spacer.xml and "w:after=\"0\"" in spacer.xml
+    assert len(word.tables) == 2
+
+
+def test_non_rfp_docx_tables_are_unchanged():
+    from docx import Document
+
+    word = Document(io.BytesIO(dg.render_docx("| A | B |\n|---|---|\n| x | |", "Doc")))
+    assert [cell.text for cell in word.tables[0].rows[1].cells] == ["x", ""]
+    assert word.tables[0].rows[1].cells[0].paragraphs[0].paragraph_format.space_after is None
+
+
+def test_generated_rfp_pdf_marks_vendor_response_cells_tbd():
+    import pymupdf as fitz
+    from backend.app.services import rfp_procurement
+
+    model = rfp_procurement.build_procurement([{"key": "brim_modules", "id": "REQ-BRIM-MODULES", "status": "approved",
+                                                 "requirement": "Convergent Charging"}])
+    pdf = fitz.open("pdf", dg.render_pdf("# RFP\n\n" + rfp_procurement.render_matrices(model), "RFP"))
+    text = "\n".join(page.get_text() for page in pdf)
+    assert "Vendor compliance matrix" in text and "PR-CC-RATING" in text and text.count("TBD") >= 10
+    assert "TBD" not in text.split("Vendor compliance matrix")[0], "the requirements table carries no TBD"

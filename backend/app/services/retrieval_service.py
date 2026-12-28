@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, defer
 
 from backend.app.config import settings
 from backend.app.models.chunk import DocumentChunk
+from backend.app.observability.metrics import observe_search
 from backend.app.models.chunk_embedding import ChunkEmbedding
 from backend.app.models.document import Document
 from backend.app.models.knowledge_update import KnowledgeVersion
@@ -70,6 +71,22 @@ def lexical_fallback_on_embedding_error():
         yield tracker
     finally:
         _LEXICAL_FALLBACK.reset(token)
+
+
+def with_lexical_fallback(events, tracker: RetrievalModeTracker):
+    """Steps `events` inside the fallback scope, recording on `tracker`. Entered around each step rather than once
+    (like llm_service.with_generation_context): a streaming response may run each step in another context, where a
+    value set at the start of the stream is gone."""
+    iterator = iter(events)
+    while True:
+        token = _LEXICAL_FALLBACK.set(tracker)
+        try:
+            item = next(iterator)
+        except StopIteration:
+            return
+        finally:
+            _LEXICAL_FALLBACK.reset(token)
+        yield item
 
 
 def degraded_retrieval_counts() -> Dict[str, int]:
@@ -178,6 +195,7 @@ class RetrievalService:
         self._profile_sources: Dict[str, Tuple[Any, ...]] = {}
         # Dense backend the base index was built for (pgvector backends keep no vectors in RAM).
         self._cache_backend: Optional[str] = None
+        self._cache_holds_vectors: Optional[bool] = None  # whether the base matrix holds the MiniLM vectors
         # chunk_id -> row position, per metadata list (pgvector results are mapped back by chunk id).
         self._positions: Dict[str, Tuple[Any, Dict[str, int]]] = {}
         self._cache_lock = threading.Lock()
@@ -193,6 +211,7 @@ class RetrievalService:
         self._index_version = 0
         # One rebuild at a time; queries that already have an index never wait for it.
         self._build_lock = threading.Lock()
+        self._profile_build_lock = threading.Lock()  # one profile-matrix build at a time
         self._refresh_timer: Optional[threading.Timer] = None
         self._refresh_again = False
         self._last_refresh_at = 0.0
@@ -340,6 +359,12 @@ class RetrievalService:
             profiles = dict(self._profile_coverage)
         return {"indexed_chunks": total, "base_compatible": base_compatible, "profiles": profiles}
 
+    def warm_up_running(self) -> bool:
+        """True while a scheduled cache warm-up is pending or running (it finished, successfully or not, otherwise)."""
+        with self._warm_lock:
+            timer = self._warm_timer
+        return timer is not None and timer.is_alive()
+
     def schedule_warm_up(self, delay: float = 0.0) -> None:
         """Warm the cache in a background thread after `delay` seconds; a newer call replaces a pending one."""
         with self._warm_lock:
@@ -349,11 +374,33 @@ class RetrievalService:
             self._warm_timer.daemon = True
             self._warm_timer.start()
 
+    def _revalidate_index(self, db: Session) -> None:
+        """Run the throttled corpus check of _get_cache() before a result-cache lookup.
+
+        A result-cache hit never reaches _get_cache(), which is where chunks changed by another process (the
+        ingestion worker re-indexing a document) are noticed. Without this, repeated identical questions never
+        scheduled the background refresh and kept citing a re-processed document's deleted chunks until some new
+        question arrived (2026-12-25 staging). Inside CACHE_VALIDATION_INTERVAL_SECONDS this makes no database
+        query, and nothing is built here while no index is installed."""
+        with self._cache_lock:
+            installed = self._cache_chunks is not None
+        if installed:
+            self._get_cache(db)
+
+    @staticmethod
+    def _base_vectors_wanted() -> bool:
+        """The base index holds the MiniLM vectors only when they rank: memory backend and MiniLM profile."""
+        return (dense_backends.dense_backend() == dense_backends.MEMORY
+                and settings.RAG_DENSE_EMBEDDING_PROFILE == "minilm")
+
     def _get_cache(self, db: Session, force_rebuild: bool = False):
         with self._cache_lock:
             if (self._cache_chunks is not None and self._cache_backend is not None
                     and self._cache_backend != dense_backends.dense_backend()):
                 force_rebuild = True  # matrix shape depends on the backend (none for pgvector)
+            if (self._cache_chunks is not None and self._cache_holds_vectors is not None
+                    and self._cache_holds_vectors != self._base_vectors_wanted()):
+                force_rebuild = True  # the dense profile changed (e.g. a rollback to MiniLM needs its vectors)
             now = time.monotonic()
             if (
                 not force_rebuild
@@ -393,10 +440,13 @@ class RetrievalService:
         current_count = signature[0]
         # Explicit, stable order: tie-breaking in the ranking channels depends on position.
         backend = dense_backends.dense_backend()
-        keep_vectors = backend == dense_backends.MEMORY
+        # The base 384-d MiniLM vectors rank only when MiniLM is the dense profile; with BGE-M3 the profile matrix
+        # ranks and these were loaded for nothing (2026-12-24 audit: ~1.5 KB per chunk of unused memory and load
+        # time on every rebuild). The lexical and identifier indexes below are built either way.
+        keep_vectors = self._base_vectors_wanted()
         chunk_query = db.query(DocumentChunk)
         if not keep_vectors:
-            chunk_query = chunk_query.options(defer(DocumentChunk.embedding))  # PostgreSQL scores the vectors
+            chunk_query = chunk_query.options(defer(DocumentChunk.embedding))  # PostgreSQL scores, or not used
         all_chunks = chunk_query.order_by(DocumentChunk.insertion_order).all()
         # Access groups per document; changing them must call invalidate_cache() (F-01).
         doc_groups = {
@@ -506,6 +556,7 @@ class RetrievalService:
             self._cache_chunks = chunks_meta
             self._cache_matrix = matrix
             self._cache_backend = backend
+            self._cache_holds_vectors = keep_vectors
             self._cache_token_index = built[2]
             self._cache_tech_id_index = built[3]
             self._cache_sorted_tokens = sorted(token_to_indices)
@@ -548,6 +599,37 @@ class RetrievalService:
                     self._profile_caches[profile_key] = (*cached[:-1], now)
                     return cached[:-1]
 
+        if not force:
+            with self._cache_lock:
+                cached = self._profile_caches.get(profile_key)
+                source = self._profile_sources.get(profile_key)
+                if cached is not None and source is not None and source[2] == backend:
+                    # (A matrix built for another dense backend has another shape: never served.)
+                    # Out of date (new vectors from the worker, or a rebuilt base index): keep answering from
+                    # it, as _get_cache() does, and rebuild in the background. Building it here loaded every
+                    # 1024-d vector on the chat request thread, once per concurrent request (2026-12-24 audit).
+                    self._profile_caches[profile_key] = (*cached[:-1], now)
+                    stale = cached[:-1]
+                else:
+                    stale = None
+            if stale is not None:
+                self.schedule_index_refresh()
+                return stale
+
+        with self._cache_lock:
+            seen = self._profile_caches.get(profile_key)
+        with self._profile_build_lock:
+            if not force:
+                with self._cache_lock:
+                    cached = self._profile_caches.get(profile_key)
+                    if cached is not None and cached is not seen:
+                        return cached[:-1]  # another caller built it while this one waited
+            return self._build_profile_cache(db, profile_key, base, index_version, base_is_current,
+                                             backend, keep_vectors, sidecar_signature, now)
+
+    def _build_profile_cache(self, db: Session, profile_key: str, base, index_version: int, base_is_current: bool,
+                             backend: str, keep_vectors: bool, sidecar_signature, now: float):
+        """Loads the profile's vectors and installs the matrix unless the base index changed meanwhile."""
         # pgvector backends score vectors in PostgreSQL: load compatibility metadata only (no 1024-d arrays).
         vector_column = ChunkEmbedding.embedding if keep_vectors else ChunkEmbedding.dimensions
         profile_rows = db.query(
@@ -621,8 +703,10 @@ class RetrievalService:
         """Return stage-wise timing and cache-hit metrics for the most recent search on this thread."""
         return dict(getattr(self._metrics_local, "last", None) or {})
 
-    def _set_last_metrics(self, metrics: Dict[str, Any]) -> None:
+    def _set_last_metrics(self, metrics: Dict[str, Any], kind: str = "single") -> None:
         self._metrics_local.last = metrics
+        # Every hybrid search ends here: its time, by kind and result-cache use, reaches the metrics (Phase 3).
+        observe_search(kind, bool(metrics.get("cache_hit")), float(metrics.get("total_ms") or 0) / 1000)
 
     @staticmethod
     def _normalize_vector(raw_vec: Any) -> np.ndarray:
@@ -674,7 +758,9 @@ class RetrievalService:
                 if len(misses) == 1:
                     raw_list = [embedding_service.embed_text(misses[0])]
                 else:
-                    raw_list = embedding_service.embed_batch(misses)
+                    # Query embeddings are interactive work, also when several are computed together.
+                    from backend.app.services.embedding_scheduler import INTERACTIVE
+                    raw_list = embedding_service.embed_batch(misses, priority=INTERACTIVE)
             else:
                 raw_list = embedding_service.embed_profile_batch(profile_key, misses, query=True)
 
@@ -689,17 +775,25 @@ class RetrievalService:
         return [vectors[q] for q in processed_queries], hits
 
     def _query_vectors_or_fallback(self, profile_key: str, queries: List[str]):
-        """Query vectors, or (None, 0) when a fallback scope permits lexical-only retrieval.
+        """Query vectors, or (None, 0) when lexical-only retrieval is permitted.
 
-        Outside such a scope every failure propagates (chat fails loudly). Inside it, a transient overload or
-        timeout is retried once after a short pause; a remaining failure is recorded on the scope's tracker
-        and counted, so the caller can label its output as degraded."""
+        A model that is still loading (cold start) always gives lexical-only retrieval, logged and counted, so a
+        request never waits for the load. Outside a fallback scope every other failure propagates (chat fails
+        loudly). Inside it, a transient overload or timeout is retried once after a short pause; a remaining
+        failure is recorded on the scope's tracker and counted, so the caller can label its output as degraded."""
         tracker = _LEXICAL_FALLBACK.get()
         try:
             vectors, hits = self._get_query_vectors(profile_key, queries)
         except Exception as exc:
             if tracker is None:
-                raise
+                from backend.app.services.embedding_model_loader import ModelStillLoading
+                if not isinstance(exc, ModelStillLoading):
+                    raise
+                with _DEGRADED_LOCK:
+                    _DEGRADED_COUNTS[type(exc).__name__] += 1
+                logger.warning("Dense retrieval skipped: the embedding model is still loading; lexical-only "
+                               "evidence for this search.")
+                return None, 0
             from backend.app.services.embedding_scheduler import EmbeddingUnavailable
             if isinstance(exc, EmbeddingUnavailable):
                 time.sleep(0.5)
@@ -789,6 +883,7 @@ class RetrievalService:
             settings.INCLUDE_SELF_AUTHORED_DOCS, profile_key,
             getattr(settings, "EXCLUDE_OFF_DOMAIN_DOCS", False),
         )
+        self._revalidate_index(db)
         with self._cache_lock:
             cached_entry = self._query_result_cache.get(cache_key)
             if cached_entry is not None:
@@ -973,6 +1068,7 @@ class RetrievalService:
         miss_positions: Dict[str, List[int]] = defaultdict(list)
 
         exclude_off_domain = getattr(settings, "EXCLUDE_OFF_DOMAIN_DOCS", False)
+        self._revalidate_index(db)
         with self._cache_lock:
             generation = self._cache_generation
             for idx, pq in enumerate(processed):
@@ -1000,7 +1096,7 @@ class RetrievalService:
                 "tech_id_ms": 0.0,
                 "rrf_dedup_ms": 0.0,
                 "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
-            })
+            }, kind="batch")
             return [out or [] for out in outputs]
 
         unique_misses = list(miss_positions.keys())
@@ -1127,7 +1223,7 @@ class RetrievalService:
             "tech_id_ms": round(tech_total_ms, 3),
             "rrf_dedup_ms": round(rrf_total_ms, 3),
             "total_ms": round((time.perf_counter() - t_start) * 1000.0, 3),
-        })
+        }, kind="batch")
         return [out or [] for out in outputs]
 
     def _rank_and_fuse_single(

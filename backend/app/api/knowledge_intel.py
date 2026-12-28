@@ -13,24 +13,28 @@ from sqlalchemy.orm import Session
 from backend.app.config import settings
 from backend.app.database import get_db
 from backend.app.models.ingestion import utcnow
-from backend.app.models.knowledge_update import (EmailInbound, EmailOutbox, KnowledgeSource, KnowledgeUpdate,
-                                                 KnowledgeUpdateEvent, KnowledgeVersion)
+from backend.app.models.knowledge_update import (EmailInbound, EmailOutbox, KnowledgeDiscoveredDocument,
+                                                 KnowledgeSource, KnowledgeUpdate, KnowledgeUpdateEvent,
+                                                 KnowledgeVersion)
 from backend.app.models.user import User
 from backend.app.security.auth import get_current_admin_user
 from backend.app.services import audit_log
-from backend.app.services.knowledge_intel import (approval, email_replies, monitor, notify, pipeline,
-                                                  sources, states)
+from backend.app.services.knowledge_intel import (approval, catalog, email_replies, failures, monitor, notify,
+                                                  pipeline, removal, sources, staging, states)
+from backend.app.services.knowledge_intel.discovery import engine as discovery
 from backend.app.services.knowledge_intel.email_transport import get_provider
 
 router = APIRouter(prefix="/admin/knowledge-intel", tags=["Admin / Knowledge Intelligence"])
 MAX_UPLOAD = 25 * 1024 * 1024
+MAX_STATE_FILTER = len(",".join(states.ALL_STATES))  # every state at once
 
 
 def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() + "Z" if value else None
 
 
-def _source_json(source: KnowledgeSource, pending: int = 0, last_published: Optional[datetime] = None) -> Dict:
+def _source_json(source: KnowledgeSource, pending: int = 0, last_published: Optional[datetime] = None,
+                 discovered: Optional[Dict[str, int]] = None) -> Dict:
     return {
         "id": source.id, "key": source.key, "name": source.name, "product_category": source.product_category,
         "official_location": source.official_location, "access_mechanism": source.access_mechanism,
@@ -46,6 +50,11 @@ def _source_json(source: KnowledgeSource, pending: int = 0, last_published: Opti
         "consecutive_failures": source.consecutive_failures, "last_error_code": source.last_error_code,
         "pending_updates": pending, "last_published_at": _iso(last_published),
         "freshness": _freshness(source, pending, last_published),
+        "discovery": {"last_scan": source.last_scan, "text_extraction_enabled": settings.KI_DISCOVERY_EXTRACT_ENABLED,
+                      "documents": {s: int((discovered or {}).get(s, 0)) for s in discovery.STATUSES}}
+        if source.access_mechanism == sources.AUTO_DISCOVERY else None,
+        "recommended": catalog.recommended(source.key),
+        "notes_are_placeholder": catalog.placeholder_notes(source.usage_notes),
     }
 
 
@@ -84,6 +93,9 @@ def _update_json(update: KnowledgeUpdate, source: Optional[KnowledgeSource], ful
         "progress": update.progress, "error_code": update.error_code, "approved_via": update.approved_via,
         "approved_at": _iso(update.approved_at), "version_id": update.version_id,
         "awaiting_decision": update.state in states.AWAITING_DECISION,
+        # Only where the source settings decide what the administrator can do next.
+        "readiness": sources.readiness(source)
+        if update.state in (*states.AWAITING_DECISION, states.FAILED) else None,
     }
     if full:
         data.update({"summary": update.summary, "canonical_url": update.canonical_url, "item_key": update.item_key,
@@ -108,6 +120,7 @@ def status(admin: User = Depends(get_current_admin_user), db: Session = Depends(
     db.commit()
     counts = dict(db.query(KnowledgeUpdate.state, func.count(KnowledgeUpdate.id)).group_by(KnowledgeUpdate.state).all())
     pending, published = _per_source_stats(db)
+    discovered = discovery.status_counts(db)
     registry = db.query(KnowledgeSource).order_by(KnowledgeSource.name).all()
     latest = db.query(KnowledgeVersion).order_by(KnowledgeVersion.number.desc()).first()
     next_due = db.query(func.min(KnowledgeSource.next_check_at)).filter(
@@ -144,7 +157,8 @@ def status(admin: User = Depends(get_current_admin_user), db: Session = Depends(
         "counts": {s: int(counts.get(s, 0)) for s in states.ALL_STATES},
         "knowledge_version": {"number": latest.number, "kind": latest.kind, "created_at": _iso(latest.created_at)}
         if latest else None,
-        "sources": [_source_json(s, int(pending.get(s.id, 0)), published.get(s.id)) for s in registry],
+        "sources": [_source_json(s, int(pending.get(s.id, 0)), published.get(s.id), discovered.get(s.id))
+                    for s in registry],
         "resources": {"answers": answer_bulkhead.stats(), "approval_expiry_hours": settings.KI_APPROVAL_EXPIRY_HOURS,
                       "max_sources_per_tick": settings.KI_MAX_SOURCES_PER_TICK},
     }
@@ -166,6 +180,7 @@ class SourceBody(BaseModel):
     allowed_groups: Optional[List[str]] = Field(None, max_length=20)
     urls: Optional[List[str]] = Field(None, max_length=sources.MAX_URLS)
     sender_addresses: Optional[List[str]] = Field(None, max_length=20)
+    keywords: Optional[List[str]] = Field(None, max_length=sources.MAX_KEYWORDS)
     enabled: Optional[bool] = None
     sync_interval_hours: Optional[int] = None
 
@@ -190,6 +205,8 @@ def _apply(source: KnowledgeSource, body: SourceBody, admin: User) -> Dict[str, 
         config["urls"] = [u.strip() for u in body.urls if u.strip()]
     if body.sender_addresses is not None:
         config["sender_addresses"] = [a.strip().lower() for a in body.sender_addresses if a.strip()]
+    if body.keywords is not None:
+        config["keywords"] = [k.strip() for k in body.keywords if k.strip()]
     source.config = config
     if source.authorization_status == sources.AUTHORIZED and before["authorization_status"] != sources.AUTHORIZED:
         source.authorized_by = admin.id
@@ -205,7 +222,8 @@ def _apply(source: KnowledgeSource, body: SourceBody, admin: User) -> Dict[str, 
 def list_sources(admin: User = Depends(get_current_admin_user), db: Session = Depends(get_db)):
     sources.seed_registry(db)
     pending, published = _per_source_stats(db)
-    return [_source_json(s, int(pending.get(s.id, 0)), published.get(s.id))
+    discovered = discovery.status_counts(db)
+    return [_source_json(s, int(pending.get(s.id, 0)), published.get(s.id), discovered.get(s.id))
             for s in db.query(KnowledgeSource).order_by(KnowledgeSource.name).all()]
 
 
@@ -263,6 +281,23 @@ def sync_now(source_id: str, request: Request, admin: User = Depends(get_current
     audit_log.record("knowledge_source_sync", request=request, principal=admin, target=source.key, details=summary)
     monitor.wake_monitor()
     return summary
+
+
+@router.get("/sources/{source_id}/discovered")
+def list_discovered(source_id: str, limit: int = Query(200, ge=1, le=1000),
+                    admin: User = Depends(get_current_admin_user), db: Session = Depends(get_db)):
+    """Discovery history of one source, newest first."""
+    if db.get(KnowledgeSource, source_id) is None:
+        raise HTTPException(status_code=404, detail="SOURCE_NOT_FOUND")
+    rows = (db.query(KnowledgeDiscoveredDocument, KnowledgeUpdate.ref)
+            .outerjoin(KnowledgeUpdate, KnowledgeUpdate.id == KnowledgeDiscoveredDocument.update_id)
+            .filter(KnowledgeDiscoveredDocument.source_id == source_id)
+            .order_by(KnowledgeDiscoveredDocument.first_seen_at.desc(), KnowledgeDiscoveredDocument.title)
+            .limit(limit).all())
+    return [{"id": r.id, "url": r.url, "title": r.title, "sap_document_id": r.sap_document_id, "version": r.version,
+             "source_updated": r.source_updated, "found_by": list(r.found_by or []), "status": r.status,
+             "last_outcome": r.last_outcome, "update_ref": ref, "first_seen_at": _iso(r.first_seen_at),
+             "last_seen_at": _iso(r.last_seen_at), "last_checked_at": _iso(r.last_checked_at)} for r, ref in rows]
 
 
 @router.post("/sync")
@@ -331,12 +366,15 @@ def resume(request: Request, admin: User = Depends(get_current_admin_user), db: 
 
 
 @router.get("/updates")
-def list_updates(state: Optional[str] = Query(None, max_length=20), limit: int = Query(100, ge=1, le=500),
-                 admin: User = Depends(get_current_admin_user), db: Session = Depends(get_db)):
+def list_updates(state: Optional[str] = Query(None, max_length=MAX_STATE_FILTER),
+                 limit: int = Query(100, ge=1, le=500), admin: User = Depends(get_current_admin_user),
+                 db: Session = Depends(get_db)):
     query = db.query(KnowledgeUpdate)
     if state:
         wanted = [s for s in state.split(",") if s in states.ALL_STATES]
         query = query.filter(KnowledgeUpdate.state.in_(wanted))
+    else:
+        query = query.filter(KnowledgeUpdate.state != states.ARCHIVED)  # archived updates are listed only on request
     rows = query.order_by(KnowledgeUpdate.detected_at.desc()).limit(limit).all()
     by_id = {s.id: s for s in db.query(KnowledgeSource).filter(
         KnowledgeSource.id.in_({r.source_id for r in rows})).all()} if rows else {}
@@ -348,7 +386,9 @@ def _find_update(db: Session, key: str) -> Optional[KnowledgeUpdate]:
 
 
 @router.get("/updates/{update_key}")
-def get_update(update_key: str, admin: User = Depends(get_current_admin_user), db: Session = Depends(get_db)):
+def get_update(update_key: str, request: Request, background: bool = False,
+               admin: User = Depends(get_current_admin_user), db: Session = Depends(get_db)):
+    """`background` marks reads nobody asked for (progress refresh, notification popup): they are not audited."""
     update = _find_update(db, update_key)
     if update is None:
         raise HTTPException(status_code=404, detail="UPDATE_NOT_FOUND")
@@ -357,6 +397,16 @@ def get_update(update_key: str, admin: User = Depends(get_current_admin_user), d
     data = _update_json(update, db.get(KnowledgeSource, update.source_id), full=True)
     data["events"] = [{"from": e.from_state, "to": e.to_state, "actor_type": e.actor_type, "channel": e.channel,
                        "detail": e.detail, "at": _iso(e.created_at)} for e in events]
+    data["failure"] = failures.describe(db, update)
+    data["duplicate"] = failures.describe_duplicate(db, update)
+    # Where the content is: private staging, production, retired, or removed after an unpublished outcome.
+    data["staging"] = staging.describe(db, update)
+    data["check_limits"] = failures.limits() if (update.evaluation or {}).get("checks") else None
+    previous = db.get(KnowledgeUpdate, update.previous_update_id) if update.previous_update_id else None
+    data["previous_update_ref"] = previous.ref if previous else None
+    if not background:
+        audit_log.record("knowledge_update_view", request=request, principal=admin, target=update.ref,
+                         details={"update_id": update.id, "state": update.state})
     return data
 
 
@@ -376,10 +426,22 @@ def decide(update_key: str, body: DecisionBody, admin: User = Depends(get_curren
         result = approval.decide(db, update.id, body.decision, user=admin, channel="dashboard",
                                  fingerprint=body.fingerprint, note=body.note)
     except approval.DecisionError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.code) from None
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
     monitor.wake_monitor()
     source = db.get(KnowledgeSource, result.update.source_id)
     return {"changed": result.changed, "update": _update_json(result.update, source)}
+
+
+@router.delete("/updates/{update_key}")
+def delete_update(update_key: str, admin: User = Depends(get_current_admin_user), db: Session = Depends(get_db)):
+    """Permanently removes one archived update; every other state is refused."""
+    update = _find_update(db, update_key)
+    if update is None:
+        raise HTTPException(status_code=404, detail="UPDATE_NOT_FOUND")
+    try:
+        return removal.delete_archived(db, update.id, user=admin)
+    except approval.DecisionError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
 
 
 @router.get("/versions")

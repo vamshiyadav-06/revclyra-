@@ -1,4 +1,4 @@
-import type { User, Chat, ChatMode, Message, MessageFeedback,Citation, WebSource, WebImage, DocumentAttachment, DocumentListResponse, ProcessingProgress, TokenSavingsSummary, TokenUsage } from '../types';
+import type { User, Chat, ChatMode, Message, MessageFeedback,Citation, WebSource, WebImage, DocumentAttachment, DocumentListResponse, GeneratedDocument, ProcessingProgress, TokenSavingsSummary, TokenUsage } from '../types';
 import type {
   ActivationCodeDetails,
   AdminOrganisation,
@@ -405,7 +405,7 @@ export interface DiscoverySession {
   document_type: string;
   initial_request?: string;
   status: string;
-  requirements: Record<string, { value: unknown; source: string; confirmation: string; confidence: number; clarification_status?: string; validation_issue?: string }>;
+  requirements: Record<string, { value: unknown; source: string; confirmation: string; confidence: number; evidence?: string; clarification_status?: string; validation_issue?: string }>;
   assumptions: string[];
   ambiguities: DiscoveryFinding[];
   conflicts: DiscoveryFinding[];
@@ -425,15 +425,39 @@ export interface DiscoverySession {
   generated_message_id?: string | null;
 }
 
-export const apiStartDocumentDiscovery = async (chatId: string, initialRequest: string): Promise<DiscoverySession> => {
+export const apiStartDocumentDiscovery = async (
+  chatId: string,
+  initialRequest: string,
+  attachments?: DocumentAttachment[],
+): Promise<DiscoverySession> => {
   const resp = await authFetch(`${API_BASE_URL}/document-discovery`, {
     method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, initial_request: initialRequest }),
+    body: JSON.stringify({
+      chat_id: chatId,
+      initial_request: initialRequest,
+      attachments: attachments && attachments.length > 0 ? attachments : undefined,
+    }),
   });
   if (resp.status === 404) throw new ApiError('The RFP questionnaire is unavailable on this server. Ask your administrator to check that it is enabled.', 404);
   if (resp.status === 503) throw new ApiError('The RFP questionnaire is temporarily unavailable. Send your request again to retry.', 503);
   if (!resp.ok) throw httpError(resp, 'Could not open the RFP questionnaire');
   return resp.json();
+};
+
+/** Whether a message the chat page's rules could not decide asks for a new RFP (the API's intent classifier).
+ * Any failure answers "no": the message is then answered in the chat. */
+export const apiCheckRfpIntent = async (text: string): Promise<boolean> => {
+  try {
+    const resp = await authFetch(`${API_BASE_URL}/document-discovery/intent`, {
+      method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    });
+    if (!resp.ok) return false;
+    const result = await resp.json();
+    return result?.start_rfp === true;
+  } catch {
+    return false;
+  }
 };
 
 export const apiGetActiveDocumentDiscovery = async (chatId: string): Promise<DiscoverySession | null> => {
@@ -545,7 +569,11 @@ export const apiDownloadGeneratedFile = async (fileId: string, filename: string)
     const err = await resp.json().catch(() => ({}));
     throw new Error(typeof err.detail === 'string' ? err.detail : 'The file could not be downloaded.');
   }
-  const url = URL.createObjectURL(await resp.blob());
+  saveBlob(await resp.blob(), filename);
+};
+
+const saveBlob = (blob: Blob, filename: string): void => {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
@@ -553,6 +581,42 @@ export const apiDownloadGeneratedFile = async (fileId: string, filename: string)
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+};
+
+const documentError = async (resp: Response, fallback: string): Promise<ApiError> => {
+  const err = await resp.json().catch(() => ({}));
+  const detail = err?.detail;
+  const message = typeof detail === 'string' ? detail : typeof detail?.message === 'string' ? detail.message : fallback;
+  return new ApiError(message, resp.status, typeof detail === 'object' && detail ? detail : undefined);
+};
+
+/** The documents created in a conversation, oldest first, with their preview state. */
+export const apiListChatDocuments = async (chatId: string): Promise<GeneratedDocument[]> => {
+  const resp = await authFetch(`${API_BASE_URL}/chats/${encodeURIComponent(chatId)}/documents`, { headers: { ...authHeaders() } });
+  if (!resp.ok) throw await documentError(resp, 'Could not load the documents of this chat.');
+  const body = await resp.json();
+  return Array.isArray(body?.documents) ? body.documents : [];
+};
+
+/** The PDF preview's bytes (fetched with the user's login; the panel renders them with PDF.js). */
+export const apiFetchDocumentPreview = async (fileId: string, signal?: AbortSignal): Promise<ArrayBuffer> => {
+  const resp = await authFetch(`${API_BASE_URL}/generated-documents/${fileId}/preview`, { headers: { ...authHeaders() }, signal });
+  if (!resp.ok) throw await documentError(resp, 'The preview could not be loaded.');
+  return resp.arrayBuffer();
+};
+
+/** Saves the PDF preview as a file. */
+export const apiDownloadDocumentPreview = async (fileId: string, filename: string): Promise<void> => {
+  const resp = await authFetch(`${API_BASE_URL}/generated-documents/${fileId}/preview?download=1`, { headers: { ...authHeaders() } });
+  if (!resp.ok) throw await documentError(resp, 'The PDF could not be downloaded.');
+  saveBlob(await resp.blob(), filename);
+};
+
+/** Queues a failed preview conversion again; returns the document's new state. */
+export const apiRetryDocumentPreview = async (fileId: string): Promise<GeneratedDocument> => {
+  const resp = await authFetch(`${API_BASE_URL}/generated-documents/${fileId}/preview/retry`, { method: 'POST', headers: { ...authHeaders() } });
+  if (!resp.ok) throw await documentError(resp, 'The preview could not be requested again.');
+  return resp.json();
 };
 
 /** Reads a web page or online file the user linked (the server only opens public http/https addresses). */
@@ -1129,6 +1193,126 @@ export interface SystemConfig {
   signed_in_admin: string;
 }
 
+/** One LLM provider in the operations snapshot; every figure covers the last 15 minutes. */
+export interface ProviderHealth {
+  provider: string;
+  calls_15m: number;
+  failures_15m: number;
+  /** Failures divided by calls (0 to 1); null without calls. */
+  failure_share_15m: number | null;
+  /** 95th percentile time of the successful calls; null without one. */
+  p95_ms: number | null;
+  /** Error type of the latest failure in the window, such as "rate_limited". */
+  last_error: string | null;
+  /** Cooling down after failures: the answer chain skips it for now. */
+  paused: boolean;
+}
+
+/** A check of the operations snapshot that fires (backend/app/observability/operations.py, ALERT_CHECKS). */
+export interface OperationsAlert {
+  name: string;
+  severity: 'critical' | 'warning';
+  message: string;
+}
+
+/** An unhandled server error: never its message, only where it happened and the request id to find its logs. */
+export interface RecentError {
+  at: string;
+  route: string;
+  error: string;
+  request_id: string;
+}
+
+/** A metric of the latest evaluation run that got worse than in the accepted run (shares 0-1, or counts). */
+export interface EvaluationRegression {
+  metric: string;
+  accepted: number | null;
+  latest: number | null;
+}
+
+/**
+ * The latest weekly answer-quality evaluation run (backend/app/observability/evaluation_results.py): figures only,
+ * never question or answer text. Shares are 0-1; null means the run could not measure that figure.
+ */
+export type OperationsEvaluation =
+  | { available: false; error?: 'unreadable' }
+  | {
+      available: true;
+      generated_at: string;
+      age_seconds: number;
+      label: string | null;
+      dataset_rows: number | null;
+      reviewed_rows: number | null;
+      draft_rows: number | null;
+      /** Some evaluated questions are drafts no SAP BRIM expert has validated yet. */
+      provisional: boolean;
+      unsupported_claim_rate: number | null;
+      citation_correctness: number | null;
+      recall_at_10: number | null;
+      /** official: expert-reviewed page labels; provisional: agent-checked labels stand in. */
+      recall_basis: 'official' | 'provisional' | null;
+      tcode_false_acceptances: number | null;
+      tcode_false_rejections: number | null;
+      unsupported_question_pass_rate: number | null;
+      /** How much of the dataset the figures cover (rows evaluated, items the judge scored). */
+      questions_evaluated: number | null;
+      questions_judged: number | null;
+      /** Questions whose searches fell back to keyword-only retrieval; null for runs older than this count. */
+      lexical_only_questions: number | null;
+      regressions: EvaluationRegression[];
+      /** Why the run was not compared with the accepted run; null when it was. */
+      comparison_skipped: string | null;
+    };
+
+/** GET /admin/operations: live health of answers, models, ingestion and the server (this backend process). */
+export interface OperationsSnapshot {
+  generated_at: string;
+  window_minutes: number;
+  questions: {
+    in_progress: number;
+    waiting: number;
+    last_15m: number;
+    last_60m: number;
+    since_start: number;
+    by_outcome_15m: Record<string, number>;
+  };
+  /** Answers that used keyword search only because the embedding model was unavailable. */
+  degraded: { last_15m: number; share_15m: number | null };
+  /** Questions that got no answer because no provider was available. */
+  unavailable: { last_15m: number; share_15m: number | null };
+  /** Questions whose answer failed with an error (the stream ended in "Generation interrupted"). */
+  failed: { last_15m: number; share_15m: number | null };
+  retrieval: { p50_ms: number | null; p95_ms: number | null; samples_15m: number };
+  providers: ProviderHealth[];
+  /** Read from the database; every figure is null when it could not be read (`available` false). */
+  ingestion: {
+    available: boolean;
+    tasks: Record<string, number> | null;
+    jobs: Record<string, number> | null;
+    oldest_queued_seconds: number | null;
+    live_workers: number | null;
+    chunks_per_minute_60m: number | null;
+  };
+  embedding: { query_timeouts_15m: number };
+  errors: {
+    requests_15m: number;
+    http_5xx_15m: number;
+    http_5xx_share_15m: number | null;
+    unhandled_15m: number;
+    recent: RecentError[];
+  };
+  /** Memory is measured against the container limit when there is one, else the host. */
+  resources: {
+    process_cpu_percent: number | null;
+    system_cpu_percent: number | null;
+    process_memory_bytes: number | null;
+    memory_used_ratio: number | null;
+    memory_limit_bytes: number | null;
+  };
+  evaluation: OperationsEvaluation;
+  alerts: OperationsAlert[];
+}
+
 export interface AdminSecurityControls {
   registration_enabled: boolean;
   login_max_failures: number;
@@ -1291,6 +1475,564 @@ export const apiGetSystemConfig = async (): Promise<SystemConfig> => {
   if (!resp.ok) {
     const errorData = await resp.json().catch(() => ({}));
     throw new Error(errorData.detail || 'Failed to load system configuration');
+  }
+  return resp.json();
+};
+
+// ---------------------------------------------------------------- LLM provider monitoring (admin only)
+
+export type LlmProviderName = 'groq' | 'gemini' | 'openrouter';
+export type CircuitState = 'closed' | 'open' | 'half_open';
+
+export interface LlmCircuit {
+  provider: LlmProviderName;
+  state: CircuitState;
+  enabled: boolean;
+  consecutive_failures: number;
+  failure_threshold: number;
+  cooldown_seconds: number;
+  opened_at: number | null;
+  retry_at: number | null;
+  probe_in_progress: boolean;
+  times_opened: number;
+  last_failure_at: number | null;
+  last_failure_category: string | null;
+}
+
+export interface LlmModelHealth {
+  model: string;
+  status: 'healthy' | 'degraded' | 'unavailable' | 'cooling_down' | 'excluded' | 'unknown';
+  excluded_reason: string | null;
+  free_tier: boolean;
+  priced: boolean;
+  offered_by_provider: boolean | null;
+  keys_cooling_down: number[];
+  requests: number;
+  failures: number;
+  success_rate: number | null;
+  avg_latency_ms: number | null;
+  last_success_at: number | null;
+}
+
+/** The last active (unbilled) check of a provider; keys are reported by ordinal, never by value. */
+export interface LlmActiveCheck {
+  checked_at: number;
+  keys: { key: number; status: string; latency_ms: number | null }[];
+  reachable: boolean | null;
+  authenticated_keys: number;
+  rejected_keys: number;
+  models: Record<string, boolean | null>;
+  latency_ms: number | null;
+}
+
+export interface LlmProviderHealth {
+  provider: LlmProviderName;
+  status: 'healthy' | 'degraded' | 'down' | 'not_configured' | 'unknown';
+  reasons: string[];
+  allowed: boolean;
+  key_count: number;
+  circuit: LlmCircuit;
+  last_success_at: number | null;
+  last_failure_at: number | null;
+  last_failure_category: string | null;
+  avg_latency_ms: number | null;
+  success_rate: number | null;
+  requests: number;
+  failures: number;
+  active_check: LlmActiveCheck | null;
+  models: LlmModelHealth[];
+}
+
+export interface LlmProvidersHealth {
+  providers: LlmProviderHealth[];
+  provider_order: LlmProviderName[];
+  routing_strategy: string;
+  health_check_interval_seconds: number;
+  state_shared_across_workers: boolean;
+  generated_at: number;
+}
+
+export interface LlmUsageTotals {
+  requests: number;
+  successes: number;
+  failures: number;
+  provider_failures: number;
+  fallback_answers: number;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost_usd: number;
+  calls_with_unknown_cost: number;
+  calls_with_estimated_tokens: number;
+  avg_latency_ms: number | null;
+  success_rate: number | null;
+}
+
+export interface LlmModelUsage extends LlmUsageTotals {
+  provider: LlmProviderName;
+  model: string;
+  priced: boolean;
+}
+
+export interface LlmBudgetPeriod {
+  limit_usd: number | null;
+  estimated_spent_usd: number;
+  exhausted: boolean;
+}
+
+export interface LlmProvidersMetrics {
+  providers: Partial<Record<LlmProviderName, LlmUsageTotals>>;
+  models: LlmModelUsage[];
+  budget: { daily: LlmBudgetPeriod; monthly: LlmBudgetPeriod; exhausted: boolean; pricing_configured: boolean };
+  cost_is_estimate: boolean;
+  notes: string[];
+  state_shared_across_workers: boolean;
+  /** Epoch seconds the counters started (without Redis: when this backend process started). */
+  counting_since?: number;
+  generated_at: number;
+}
+
+const llmAdminRequest = async <T,>(path: string, init: RequestInit = {}, failure = 'Failed to load LLM provider status'): Promise<T> => {
+  const resp = await authFetch(`${API_BASE_URL}/admin/llm${path}`, { ...init, headers: { ...authHeaders() } });
+  if (!resp.ok) {
+    const errorData = await resp.json().catch(() => ({}));
+    throw new Error(typeof errorData.detail === 'string' ? errorData.detail : failure);
+  }
+  return resp.json();
+};
+
+/** Admin only: provider and model health, circuit state and the routing order. */
+export const apiGetLlmProvidersHealth = () => llmAdminRequest<LlmProvidersHealth>('/providers/health');
+
+/** Admin only: requests, failures, fallbacks, latency, tokens and estimated cost per provider and model. */
+export const apiGetLlmProvidersMetrics = () => llmAdminRequest<LlmProvidersMetrics>('/providers/metrics');
+
+/** Admin only: run an unbilled active health check now (throttled server-side to one per 30 s). */
+export const apiRunLlmHealthCheck = () =>
+  llmAdminRequest<LlmProvidersHealth>('/providers/health/check', { method: 'POST' }, 'Health check failed');
+
+/** Admin only: close the provider's circuit and clear its key/model cooldowns (audited). */
+export const apiResetLlmProvider = (provider: LlmProviderName) =>
+  llmAdminRequest<{ reset: LlmProviderName; breaker: LlmCircuit }>(`/providers/${provider}/reset`, { method: 'POST' }, 'Reset failed');
+
+// ---------------------------------------------------------------- LLM resources & quotas (admin only)
+
+export type LlmLimitName = 'max_concurrent' | 'rpm' | 'tpm' | 'daily_tokens';
+/** A configured limit: a whole number, or 'unlimited' (explicitly no limit). Absent = not configured. */
+export type LlmLimitValue = number | 'unlimited';
+export type LlmLimitTable = Partial<Record<string, Partial<Record<LlmLimitName, LlmLimitValue>>>>;
+/** limited: value enforced; unlimited: explicitly no limit; not_configured: nothing enforced here, the provider's own quota is unknown. */
+export interface LlmLimitDetail {
+  state: 'limited' | 'unlimited' | 'not_configured';
+  value: number | null;
+  source: 'environment' | 'admin' | null;
+}
+/** Live use of one API key; null = unknown (the shared store could not be read). */
+export interface LlmKeyUsage {
+  in_flight: number | null;
+  requests_this_minute: number | null;
+  tokens_this_minute: number | null;
+  tokens_today: number | null;
+}
+export type LlmRoutingStrategy = 'priority' | 'adaptive' | 'scored';
+
+export interface LlmResourceKey {
+  label: string;
+  slot: string;
+  ordinal: number;
+  state: 'available' | 'cooling_down' | 'rejected';
+  cooldown_seconds: number;
+  models_cooling_down: number;
+  quota_group: string;
+  last_success_at: number | null;
+  last_failure_at: number | null;
+  last_failure_category: string | null;
+  successes: number;
+  failures: number;
+  /** The key's own limits (on top of the provider's). Optional for older backends. */
+  limits?: Record<LlmLimitName, LlmLimitDetail>;
+  usage?: LlmKeyUsage;
+  remaining?: Record<LlmLimitName, number | null>;
+}
+
+export interface LlmQuotaGroup {
+  group: string;
+  requests_this_minute: number;
+  tokens_this_minute: number;
+  tokens_today: number;
+  remaining: Record<'rpm' | 'tpm' | 'daily_tokens', number | null>;
+  keys: string[];
+}
+
+export interface LlmResourceProvider {
+  provider: LlmProviderName;
+  enabled: boolean;
+  configured: boolean;
+  models: string[];
+  model_scores: { model: string; score: number }[];
+  keys: LlmResourceKey[];
+  keys_available: number;
+  limits: Record<LlmLimitName, number | null>;
+  limit_details?: Record<LlmLimitName, LlmLimitDetail>;
+  concurrency_remaining?: number | null;
+  quota_groups: LlmQuotaGroup[];
+  circuit: LlmCircuit;
+  in_flight: number;
+  users: number;
+}
+
+export interface LlmResourceStats {
+  refusals: Record<string, number>;
+  exhaustion: Record<string, number>;
+  queue: Record<string, number>;
+  global_in_flight: number;
+  last_exhausted_at: number | null;
+  last_exhausted_reason: string | null;
+}
+
+export interface LlmResourcesOverview {
+  providers: LlmResourceProvider[];
+  provider_scores: { provider: LlmProviderName; score: number }[];
+  routing_strategy: LlmRoutingStrategy;
+  queue: { size: number; max_size: number; enabled: boolean };
+  stats: LlmResourceStats;
+  state_shared_across_workers: boolean;
+  accounting_pending: number;
+  redis_fallbacks?: { count: number; last_at: number | null };
+  shared_state?: LlmSharedState;
+  notes: string[];
+  generated_at: number;
+}
+
+export interface LlmUserLimits {
+  daily_tokens: number;
+  monthly_tokens: number;
+  max_concurrent: number;
+  priority: number;
+}
+
+export interface LlmResourceUser {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+  is_admin: boolean;
+  calls: number;
+  successes: number;
+  failures: number;
+  input_tokens: number;
+  output_tokens: number;
+  day_tokens: number;
+  month_tokens: number;
+  last_call_at: string | null;
+  limits: LlmUserLimits;
+  has_own_limits: boolean;
+  in_flight: number;
+  remaining_today: number | null;
+  remaining_this_month: number | null;
+  approaching_limit: boolean;
+  priority_label: string;
+}
+
+export interface LlmResourceUsers {
+  users: LlmResourceUser[];
+  defaults: { daily_tokens: number; monthly_tokens: number; max_concurrent: number };
+  generated_at: number;
+}
+
+export interface LlmResourceRouting {
+  hours: number;
+  requests: number;
+  avg_calls_per_request: number | null;
+  providers: {
+    provider: LlmProviderName;
+    calls: number;
+    successes: number;
+    failures: number;
+    fallback_answers: number;
+    avg_latency_ms: number | null;
+  }[];
+  event_counts: { kind: string; reason: string | null; count: number }[];
+  recent_events: { kind: string; reason: string | null; user_id: string | null; at: string; detail: Record<string, unknown> | null }[];
+  queue_size: number;
+  generated_at: number;
+}
+
+export interface LlmResourceSettings {
+  user_daily_tokens: number;
+  user_monthly_tokens: number;
+  user_max_concurrent: number;
+  global_max_concurrent: number;
+  request_token_estimate: number;
+  fair_share: number;
+  queue_enabled: boolean;
+  queue_max_wait_seconds: number;
+  queue_max_per_user: number;
+  queue_max_size: number;
+  queue_max_retries: number;
+  provider_limits: LlmLimitTable;
+  /** Per API key slot ("groq" = key 1, "groq#1" = key 2, ...). */
+  key_limits?: LlmLimitTable;
+  quota_groups: Record<string, string>;
+  provider_enabled: Partial<Record<LlmProviderName, boolean>>;
+  provider_priority: LlmProviderName[];
+  model_priority: Partial<Record<LlmProviderName, string[]>>;
+  routing_weights: Record<string, number>;
+  routing_strategy: LlmRoutingStrategy;
+  overridden?: string[];
+  queue_fairness_seconds?: number;
+}
+
+export interface LlmUserLimitsInput {
+  daily_tokens: number | null;
+  monthly_tokens: number | null;
+  max_concurrent: number | null;
+  priority: number;
+}
+
+const llmResourcesRequest = async <T,>(path: string, init: RequestInit = {}, failure = 'Failed to load LLM resources'): Promise<T> => {
+  const headers: Record<string, string> = { ...authHeaders() };
+  if (init.body) headers['Content-Type'] = 'application/json';
+  const resp = await authFetch(`${API_BASE_URL}/admin/llm/resources${path}`, { ...init, headers });
+  if (!resp.ok) {
+    const errorData = await resp.json().catch(() => ({}));
+    throw new Error(typeof errorData.detail === 'string' ? errorData.detail : failure);
+  }
+  return resp.json();
+};
+
+/** Admin only: providers, API keys (by ordinal, never the key), quota groups, live capacity and the queue. */
+export const apiGetLlmResources = () => llmResourcesRequest<LlmResourcesOverview>('');
+/** Admin only: per-user usage this month with live in-flight answers and remaining budget. */
+export const apiGetLlmResourceUsers = () => llmResourcesRequest<LlmResourceUsers>('/users');
+/** Admin only: calls, fallbacks, latency and resource events over the last `hours`. */
+export const apiGetLlmResourceRouting = (hours = 24) => llmResourcesRequest<LlmResourceRouting>(`/routing?hours=${hours}`);
+export interface LlmResourceSettingsResponse {
+  effective: LlmResourceSettings;
+  environment: LlmResourceSettings;
+  /** The administrators' own limit values (what the form edits); everything else is inherited. */
+  admin_overrides?: { provider_limits: LlmLimitTable; key_limits: LlmLimitTable };
+  limit_sources?: Record<string, Partial<Record<LlmLimitName, 'environment' | 'admin'>>>;
+  /** Configured API keys by slot and label, never the key itself. */
+  key_slots?: { slot: string; label: string; provider: LlmProviderName }[];
+}
+export const apiGetLlmResourceSettings = () => llmResourcesRequest<LlmResourceSettingsResponse>('/settings');
+/** Admin only: replace the stored overrides (a null value returns to the environment value). Audited. */
+export const apiPutLlmResourceSettings = (overrides: Partial<Record<keyof LlmResourceSettings, unknown>>) =>
+  llmResourcesRequest<LlmResourceSettingsResponse>(
+    '/settings',
+    { method: 'PUT', body: JSON.stringify(overrides) },
+    'Could not save the settings',
+  );
+/** Admin only: one user's limits (null = the default, 0 = no limit) and priority (0 low, 1 normal, 2 high). */
+export const apiPutLlmUserLimits = (userId: string, limits: LlmUserLimitsInput) =>
+  llmResourcesRequest<unknown>(
+    `/users/${encodeURIComponent(userId)}/limits`,
+    { method: 'PUT', body: JSON.stringify(limits) },
+    'Could not save the limits',
+  );
+export const apiDeleteLlmUserLimits = (userId: string) =>
+  llmResourcesRequest<unknown>(`/users/${encodeURIComponent(userId)}/limits`, { method: 'DELETE' }, 'Could not reset the limits');
+
+// ---------------------------------------------------------------- GitHub knowledge ingestion (admin only)
+
+export interface GhRepository {
+  id: string;
+  url: string;
+  owner: string;
+  name: string;
+  full_name: string;
+  enabled: boolean;
+  branch_mode: 'default' | 'linked' | 'all';
+  access_status: 'unchecked' | 'accessible' | 'not_found' | 'no_access' | 'rate_limited' | 'error';
+  is_private: boolean | null;
+  default_branch: string | null;
+  license: string | null;
+  description: string | null;
+  source: 'manual' | 'file' | 'linked';
+  branches_known: number;
+  branch_commits: Record<string, string>;
+  last_checked_at: string | null;
+  last_ingested_at: string | null;
+  created_at: string | null;
+}
+
+export interface GhCrawlSettings {
+  max_depth: number;
+  max_urls_per_job: number;
+  max_file_bytes: number;
+  max_branches_per_repo: number;
+  follow_linked_repositories: boolean;
+  max_linked_repositories: number;
+  follow_external_links: boolean;
+  approved_external_domains: string;
+  max_external_depth: number;
+  include_source_code: boolean;
+  request_delay_ms: number;
+  /** Approved domains that the deployment allowlist also permits (read-only). */
+  effective_external_domains: string[];
+}
+
+export interface GhJobSummary {
+  id: string;
+  status: 'queued' | 'running' | 'paused' | 'stopped' | 'completed' | 'failed';
+  mode: 'sync' | 'full';
+  created_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  paused_at: string | null;
+  limit_reached: boolean;
+  repositories_total: number;
+  repositories_done: number;
+  linked_repositories: number;
+  branches_discovered: number;
+  folders_discovered: number;
+  files_discovered: number;
+  links_discovered: number;
+  links_processed: number;
+  nested_links_processed: number;
+  external_processed: number;
+  files_extracted: number;
+  files_unchanged: number;
+  duplicates: number;
+  documents_registered: number;
+  documents_removed: number;
+  failed: number;
+  skipped: number;
+}
+
+export interface GhJobProgress extends GhJobSummary {
+  current_url: string | null;
+  current_repository: string | null;
+  current_depth: number | null;
+  api_blocked_until: string | null;
+  progress_percent: number;
+  links_total: number;
+  links_open: number;
+  links_by_status: Record<string, number>;
+  links_by_kind: Record<string, number>;
+  repositories_processing: string[];
+  knowledge_base: { documents_by_status: Record<string, number>; chunks: number };
+  records: { discovered_links: number; relationships: number; resources: number; chunks: number };
+  error: string | null;
+}
+
+export interface GhOverview {
+  enabled: boolean;
+  token_configured: boolean;
+  repositories: GhRepository[];
+  settings: GhCrawlSettings;
+  job: GhJobProgress | null;
+  active: boolean;
+}
+
+export interface GhLink {
+  id: string;
+  url: string;
+  kind: string;
+  status: string;
+  depth: number;
+  external_depth: number;
+  parent_url: string | null;
+  repository: string | null;
+  branch: string | null;
+  path: string | null;
+  skip_reason: string | null;
+  error: string | null;
+  http_status: number | null;
+  attempts: number;
+  discovered_at: string | null;
+  processed_at: string | null;
+}
+
+export interface GhResource {
+  id: string;
+  source_url: string;
+  parent_url: string | null;
+  repository: string | null;
+  branch: string | null;
+  commit_sha: string | null;
+  path: string | null;
+  title: string | null;
+  content_type: string | null;
+  category: string | null;
+  status: string;
+  document_id: string | null;
+  kb_status: string | null;
+  updated_at: string | null;
+}
+
+export interface GhLogEntry {
+  at: string | null;
+  level: string;
+  event: string;
+  message: string | null;
+  url: string | null;
+}
+
+export interface GhAddResult {
+  added: GhRepository[];
+  existing: GhRepository[];
+  invalid: { url: string; reason: string }[];
+}
+
+const GH_BASE = '/admin/github-ingestion';
+
+const ghRequest = async <T,>(path: string, init: RequestInit = {}, failure = 'GitHub ingestion request failed'): Promise<T> => {
+  const isForm = init.body instanceof FormData;
+  const headers: Record<string, string> = { ...authHeaders() };
+  if (init.body && !isForm) headers['Content-Type'] = 'application/json';
+  const resp = await authFetch(`${API_BASE_URL}${GH_BASE}${path}`, { ...init, headers });
+  if (!resp.ok) {
+    const errorData = await resp.json().catch(() => ({}));
+    throw new Error(typeof errorData.detail === 'string' ? errorData.detail : failure);
+  }
+  return resp.json();
+};
+
+const json = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const apiGhOverview = () => ghRequest<GhOverview>('/overview');
+/** Stores URLs only: nothing is fetched until START INGESTION. */
+export const apiGhAddRepositories = (urls: string[]) => ghRequest<GhAddResult>('/repositories', json('POST', { urls }));
+export const apiGhUploadRepositories = (file: File) => {
+  const form = new FormData();
+  form.append('file', file);
+  return ghRequest<GhAddResult>('/repositories/upload', { method: 'POST', body: form });
+};
+export const apiGhUpdateRepository = (id: string, patch: { enabled?: boolean; branch_mode?: GhRepository['branch_mode'] }) =>
+  ghRequest<GhRepository>(`/repositories/${id}`, json('PATCH', patch));
+export const apiGhRemoveRepository = (id: string) => ghRequest<{ removed: string }>(`/repositories/${id}`, json('DELETE'));
+export const apiGhValidateRepositories = (ids?: string[]) =>
+  ghRequest<{ repositories: GhRepository[]; api_calls: number }>('/repositories/validate', json('POST', { ids: ids ?? null }));
+export const apiGhSaveSettings = (patch: Partial<GhCrawlSettings>) => ghRequest<GhCrawlSettings>('/settings', json('PUT', patch));
+export const apiGhStartJob = (mode: 'sync' | 'full') => ghRequest<GhJobProgress>('/jobs', json('POST', { mode }));
+export const apiGhJobAction = (jobId: string, action: 'pause' | 'resume' | 'stop' | 'retry-failed') =>
+  ghRequest<GhJobProgress>(`/jobs/${jobId}/${action}`, json('POST'));
+export const apiGhJob = (jobId: string) => ghRequest<GhJobProgress>(`/jobs/${jobId}`);
+export const apiGhJobs = () => ghRequest<{ jobs: GhJobSummary[] }>('/jobs');
+export const apiGhLinks = (jobId: string, query: { status?: string; kind?: string; search?: string; offset?: number; limit?: number }) => {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([key, value]) => {
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  });
+  return ghRequest<{ total: number; items: GhLink[] }>(`/jobs/${jobId}/links?${params}`);
+};
+export const apiGhLogs = (jobId: string) => ghRequest<{ logs: GhLogEntry[] }>(`/jobs/${jobId}/logs`);
+export const apiGhResources = (query: { search?: string; offset?: number; limit?: number }) => {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([key, value]) => {
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  });
+  return ghRequest<{ total: number; items: GhResource[] }>(`/resources?${params}`);
+};
+
+/** Admin only: live operational figures and active alerts (the Operations card on the System tab). */
+export const apiGetOperations = async (): Promise<OperationsSnapshot> => {
+  const resp = await authFetch(`${API_BASE_URL}/admin/operations`, {
+    headers: { ...authHeaders() },
+  });
+  if (!resp.ok) {
+    const errorData = await resp.json().catch(() => ({}));
+    throw new Error(errorData.detail || 'Failed to load operations');
   }
   return resp.json();
 };
@@ -1608,6 +2350,63 @@ export interface KnowledgeCheck {
   detail?: unknown;
 }
 
+/** Validation limits of the server now (not those of an earlier validation). */
+export interface KnowledgeCheckLimits {
+  relevance_min: number;
+  probe_min_similarity: number;
+  probe_top_k: number;
+  max_displacement: number;
+  max_regression_drop: number;
+}
+
+/** Before (published knowledge base) and after (with the staged document) means of one metric. */
+export interface KnowledgeMetricComparison { before: number | null; after: number | null; delta: number | null; questions?: number }
+
+export interface KnowledgeEvalPassage {
+  rank: number; chunk_id: string; document_id: string | null; title: string; is_new: boolean; grade: number;
+  score: number; dense: number | null; lexical: number; snippet: string;
+}
+
+export interface KnowledgeEvalQuestion {
+  id: string; kind: string; origin: 'document' | 'control' | string; text: string; expected_terms: string[];
+  reference: string; source_chunk_id: string | null; anchor: string;
+}
+
+export interface KnowledgeEvalRun { metrics: Record<string, number | null>; composite: number | null; top: KnowledgeEvalPassage[] }
+
+export interface KnowledgeEvalFailure { code: string; message: string; metric?: string; origin?: string; measured?: number; required?: number }
+
+export interface KnowledgeEvalPart { questions: number; metrics: Record<string, KnowledgeMetricComparison>; composite: KnowledgeMetricComparison }
+
+/** Document-specific retrieval evaluation, as stored on the update. `status` is "prepared" (questions generated
+ * after chunking) until validation runs it ("evaluated"). Every threshold used is in `config`. */
+export interface KnowledgeRetrievalEvaluation {
+  version: number;
+  status: 'prepared' | 'evaluated' | string;
+  document_id: string | null;
+  prepared_at?: string;
+  evaluated_at?: string;
+  profile: Partial<Record<'topics' | 'modules' | 'business_objects' | 'tcodes' | 'tables' | 'apis' | 'headings' | 'concepts', string[]>>;
+  questions: KnowledgeEvalQuestion[];
+  control_questions?: KnowledgeEvalQuestion[];
+  metric_definitions?: { name: string; label: string; dimension: string; description: string }[];
+  config?: Record<string, unknown> & { top_k?: number; citation_k?: number; max_metric_drop?: number; min_composite_gain?: number;
+    max_degraded_share?: number; min_new_content_hit_rate?: number; metric_drop_overrides?: Record<string, number> };
+  results?: { question_id: string; origin: string; delta: number | null; degraded: boolean; new_content_rank: number | null;
+    baseline: KnowledgeEvalRun; candidate: KnowledgeEvalRun }[];
+  summary?: { document: KnowledgeEvalPart; control: KnowledgeEvalPart | null; new_content_hit_rate: number; degraded_questions: number;
+    degraded_share: number; verdict: 'improved' | 'maintained' | 'regressed' | 'not_measured' | string };
+  failures?: KnowledgeEvalFailure[];
+  passed?: boolean;
+}
+
+/** Whether the source settings allow processing: `missing` stops an approval, `warnings` do not. Server codes. */
+export interface KnowledgeReadiness {
+  ready: boolean;
+  missing: string[];
+  warnings: string[];
+}
+
 export interface KnowledgeUpdateSummary {
   id: string;
   ref: string;
@@ -1631,16 +2430,37 @@ export interface KnowledgeUpdateSummary {
   approved_at: string | null;
   version_id: string | null;
   awaiting_decision: boolean;
+  /** Updates that wait for a decision, and failed ones; otherwise null. */
+  readiness?: KnowledgeReadiness | null;
 }
 
 export interface KnowledgeUpdateDetail extends KnowledgeUpdateSummary {
   summary: string;
   canonical_url: string | null;
   item_key: string;
-  analysis: Record<string, unknown> & { conflicts?: { identifier: string; claim: string }[]; unverified_identifiers?: string[] };
-  evaluation: { checks?: KnowledgeCheck[]; quarantine_reason?: string; expert_confirmed_by?: string };
-  events: { from: string | null; to: string; actor_type: string; channel: string; at: string | null }[];
+  analysis: Record<string, unknown> & { conflicts?: { identifier: string; claim: string }[]; unverified_identifiers?: string[];
+    changed_identifiers?: string[] };
+  evaluation: { checks?: KnowledgeCheck[]; quarantine_reason?: string; expert_confirmed_by?: string; validated_at?: string;
+    retrieval_evaluation?: KnowledgeRetrievalEvaluation };
+  events: { from: string | null; to: string; actor_type: string; channel: string; at: string | null;
+    detail?: { note?: string } | null }[];
+  previous_update_ref?: string | null;
+  /** Failed updates only. Null values were not recorded. */
+  failure?: { stage: string | null; code: string | null; failed_checks: string[]; at: string | null; can_retry: boolean;
+    message?: string | null; exception_type?: string | null } | null;
+  check_limits?: KnowledgeCheckLimits | null;
+  /** Duplicates only. Empty lists: the record it matched no longer exists. */
+  duplicate?: {
+    content_fingerprint: string;
+    file_sha256: string;
+    updates: { ref: string; title: string; state: string; url: string | null }[];
+    documents: { title: string; filename: string; kb_state: string; update_ref: string | null; url: string | null }[];
+  } | null;
+  /** Where the update's document is: private staging, published, or removed after a failed or stopped attempt. */
+  staging?: { status: KnowledgeStagingStatus; document_id: string | null; chunks: number; kb_state?: string | null } | null;
 }
+
+export type KnowledgeStagingStatus = 'none' | 'removed' | 'staging' | 'production' | 'retired';
 
 export interface KnowledgeSourceInfo {
   id: string;
@@ -1654,7 +2474,7 @@ export interface KnowledgeSourceInfo {
   permissions: Record<'discover' | 'collect' | 'store' | 'embed' | 'redistribute' | 'train', boolean>;
   usage_notes: string | null;
   allowed_groups: string[];
-  config: { urls?: string[]; sender_addresses?: string[] };
+  config: { urls?: string[]; sender_addresses?: string[]; keywords?: string[] };
   enabled: boolean;
   sync_interval_hours: number;
   status: string;
@@ -1667,6 +2487,17 @@ export interface KnowledgeSourceInfo {
   pending_updates: number;
   last_published_at: string | null;
   freshness: string;
+  /** Automatic discovery sources only. */
+  discovery?: {
+    last_scan: { at: string; found: number; new: number; updated: number; text_error: string | null;
+      providers: Record<string, { found: number; error: string | null }> } | null;
+    text_extraction_enabled: boolean;
+    documents: Record<'pending' | 'checked' | 'no_access' | 'failed', number>;
+  } | null;
+  /** Catalog values for a known SAP source; they only pre-fill the form. */
+  recommended?: { official_location: string; keywords: string[]; usage_notes: string; sync_interval_hours: number;
+    access_mechanism: string; permissions: string[] } | null;
+  notes_are_placeholder?: boolean;
 }
 
 export interface KnowledgeStatus {
@@ -1733,13 +2564,18 @@ export const apiReadAllNotifications = () => jsonRequest<{ marked: number }>('/n
 export const apiKnowledgeStatus = () => jsonRequest<KnowledgeStatus>(`${KI}/status`, {}, 'Could not load the monitoring status');
 export const apiKnowledgeUpdates = (state?: string) =>
   jsonRequest<KnowledgeUpdateSummary[]>(`${KI}/updates${state ? `?state=${encodeURIComponent(state)}` : ''}`);
-export const apiKnowledgeUpdate = (key: string) =>
-  jsonRequest<KnowledgeUpdateDetail>(`${KI}/updates/${encodeURIComponent(key)}`, {}, 'Could not load the update');
+/** `background`: a read the administrator did not ask for (progress, popup); it is not audited as "View details". */
+export const apiKnowledgeUpdate = (key: string, background = false) =>
+  jsonRequest<KnowledgeUpdateDetail>(`${KI}/updates/${encodeURIComponent(key)}${background ? '?background=true' : ''}`, {}, 'Could not load the update');
 export const apiKnowledgeDecision = (key: string, decision: string, fingerprint: string, note?: string) =>
   jsonRequest<{ changed: boolean; update: KnowledgeUpdateSummary }>(`${KI}/updates/${encodeURIComponent(key)}/decision`, {
     method: 'POST',
     body: JSON.stringify({ decision, fingerprint, note }),
   });
+/** Permanent; the server accepts archived updates only. */
+export const apiKnowledgeDeleteUpdate = (key: string) =>
+  jsonRequest<{ deleted: string; document_deleted: boolean }>(`${KI}/updates/${encodeURIComponent(key)}`, { method: 'DELETE' },
+    'Could not delete the update');
 export const apiKnowledgeVersions = () => jsonRequest<KnowledgeVersionInfo[]>(`${KI}/versions`);
 export const apiKnowledgeRollback = (versionId: string) =>
   jsonRequest<{ version: number }>(`${KI}/versions/${encodeURIComponent(versionId)}/rollback`, {
@@ -1766,3 +2602,229 @@ export const apiKnowledgeMonitor = (action: 'pause' | 'resume') =>
   jsonRequest<{ paused: boolean }>(`${KI}/${action}`, { method: 'POST' });
 export const apiKnowledgeTestEmail = () => jsonRequest<{ queued: boolean }>(`${KI}/email/test`, { method: 'POST' });
 export const apiKnowledgeEmailHistory = () => jsonRequest<EmailHistory>(`${KI}/email/history`);
+
+// --- The user's own answers waiting for AI capacity (GET/DELETE /api/llm/queue) ----------------------------------
+
+export interface LlmQueueTicket {
+  id: string;
+  /** 0 = next in line; -1 when no longer in the line (e.g. interrupted). */
+  position: number;
+  status: 'queued' | 'processing' | 'interrupted' | string;
+  /** Unix seconds when capacity is expected again, when known. */
+  retry_at: number | null;
+  expires_at: number | null;
+}
+
+export interface LlmQueueStatus {
+  tickets: LlmQueueTicket[];
+  generated_at: number;
+}
+
+/** The signed-in user's waiting answers (only their own). */
+export const apiGetLlmQueue = async (signal?: AbortSignal): Promise<LlmQueueStatus> => {
+  const resp = await authFetch(`${API_BASE_URL}/llm/queue`, { headers: { ...authHeaders() }, signal });
+  if (!resp.ok) throw new Error('Could not load the queue status');
+  return resp.json();
+};
+
+/** Cancel a waiting answer, or dismiss an interrupted one. */
+export const apiCancelLlmQueueTicket = async (ticketId: string): Promise<void> => {
+  const resp = await authFetch(`${API_BASE_URL}/llm/queue/${encodeURIComponent(ticketId)}`, {
+    method: 'DELETE',
+    headers: { ...authHeaders() },
+  });
+  if (!resp.ok) throw new Error('Could not cancel the waiting request');
+};
+
+/** How this worker holds the LLM limits (admin overview). Never contains the Redis URL. */
+export interface LlmSharedState {
+  required: boolean;
+  redis_configured: boolean;
+  redis_reachable: boolean;
+  mode: 'redis' | 'refusing_new_answers' | 'per_process' | string;
+  strict_failures: number;
+  last_failure_at: number | null;
+  last_recovered_at: number | null;
+  worker_pid: number;
+  workers_sharing_limits: number;
+  interrupted_answers_recovered: number;
+}
+
+
+// ----------------------------------------------------------------------------- Token optimizer (admin)
+// Every figure comes from the database. estimated_* = tokenizer counts before sending; actual_* = provider-reported.
+
+export type TokenOptimizerMode = 'on' | 'shadow' | 'off';
+export type TokenProfileName = 'SIMPLE' | 'MEDIUM' | 'COMPLEX';
+export interface TokenBudgetProfile {
+  total: number;
+  system: number;
+  summary: number;
+  history: number;
+  memory: number;
+  rag: number;
+  question: number;
+  overhead: number;
+  output: number;
+  rag_chunks: number;
+  rag_chunk_tokens: number;
+}
+export interface TokenOptimizerConfig {
+  mode: TokenOptimizerMode;
+  rollout_percent: number;
+  profiles: Record<TokenProfileName, TokenBudgetProfile>;
+  history_messages: number;
+  rag_min_chunks: number;
+  rag_max_chunks: number;
+  rag_chunk_tokens: number;
+  rag_min_relevance: number;
+  summary_max_tokens: number;
+  output_reserve_tokens: number;
+  strict_total: boolean;
+  context_windows: Record<string, number>;
+}
+export interface TokenOptimizerSummary {
+  requests: number;
+  applied: number;
+  shadow: number;
+  not_applied: Record<string, number>;
+  estimated_original_tokens: number;
+  estimated_optimized_tokens: number;
+  estimated_sent_tokens: number;
+  estimated_saved_tokens: number;
+  estimated_reduction_percent: number | null;
+  shadow_estimated_saveable_tokens: number;
+  actual_input_tokens: number;
+  actual_output_tokens: number;
+  actual_cached_tokens: number;
+  calls_with_actual_usage: number;
+  calls_estimated_only: number;
+  provider_calls: number;
+  failed_calls: number;
+  retries: number;
+  fallback_requests: number;
+  budget_violations: number;
+  mandatory_overflow_requests: number;
+  complexity: Record<string, number>;
+  token_methods: Record<string, number>;
+  optimizer_ms_avg: number | null;
+  estimated_cost_saved_usd: number;
+  unpriced_saving_requests: number;
+  actual_cost_usd: number;
+  unpriced_calls: number;
+  estimate_vs_actual: { calls: number; median_ratio: number; min_ratio: number; max_ratio: number } | null;
+}
+export interface TokenSectionTotals {
+  original: number;
+  optimized: number;
+  allocated: number;
+  requests: number;
+  saved: number;
+}
+export interface TokenOptimizerOverview {
+  window_days: number;
+  config: TokenOptimizerConfig;
+  environment: TokenOptimizerConfig;
+  summary: TokenOptimizerSummary;
+  components: { sections: Record<string, TokenSectionTotals>; stats: Record<string, number>; cache: Record<string, number> };
+  tokenizers: Record<string, string>;
+  calibration: Record<string, number>;
+  tokenizer_mismatches: Record<string, number>;
+  process_cache: Record<string, number>;
+  rows_capped: boolean;
+}
+export interface TokenProviderRow {
+  provider: string;
+  model: string;
+  key_label: string | null;
+  calls: number;
+  successes: number;
+  failures: number;
+  retries: number;
+  fallback_answers: number;
+  actual_input_tokens: number;
+  actual_output_tokens: number;
+  actual_cached_tokens: number;
+  estimated_only_calls: number;
+  estimated_sent_tokens: number;
+  estimated_saved_tokens: number;
+  actual_cost_usd: number | null;
+  estimated_cost_saved_usd: number | null;
+}
+export interface TokenUserRow {
+  user_id: string | null;
+  email: string | null;
+  requests: number;
+  applied: number;
+  conversations: number;
+  estimated_original_tokens: number;
+  estimated_sent_tokens: number;
+  estimated_saved_tokens: number;
+  actual_input_tokens: number;
+  actual_output_tokens: number;
+}
+export interface TokenRequestCall {
+  provider: string;
+  model: string;
+  key_label: string | null;
+  status: string;
+  failure_category: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number | null;
+  tokens_estimated: boolean;
+}
+export interface TokenRequestRow {
+  id: string;
+  created_at: string;
+  user_id: string | null;
+  conversation_id: string | null;
+  path: string;
+  mode: string;
+  applied: boolean;
+  reason: string | null;
+  complexity: string;
+  token_method: string;
+  estimated_original_tokens: number;
+  estimated_optimized_tokens: number;
+  estimated_sent_tokens: number;
+  profile_total: number;
+  effective_total: number;
+  mandatory_overflow: number;
+  budget_ok: boolean;
+  optimizer_ms: number | null;
+  calls: TokenRequestCall[];
+}
+export interface TokenOptimizerSettingsResponse {
+  effective: TokenOptimizerConfig;
+  environment: TokenOptimizerConfig;
+  overrides: Partial<TokenOptimizerConfig>;
+}
+
+const tokenOptimizerRequest = async <T,>(path: string, init: RequestInit = {}, failure = 'Failed to load token optimizer data'): Promise<T> => {
+  const headers: Record<string, string> = { ...authHeaders() };
+  if (init.body) headers['Content-Type'] = 'application/json';
+  const resp = await authFetch(`${API_BASE_URL}/admin/llm/token-optimizer${path}`, { ...init, headers });
+  if (!resp.ok) {
+    const errorData = await resp.json().catch(() => ({}));
+    throw new Error(typeof errorData.detail === 'string' ? errorData.detail : failure);
+  }
+  return resp.json();
+};
+
+/** Admin only: totals, per-component savings, cache, tokenizer status and the effective configuration. */
+export const apiGetTokenOptimizer = (days = 7) => tokenOptimizerRequest<TokenOptimizerOverview>(`?days=${days}`);
+/** Admin only: per provider / model / API key (by label) actual usage, retries, fallbacks and savings. */
+export const apiGetTokenOptimizerProviders = (days = 7) =>
+  tokenOptimizerRequest<{ window_days: number; items: TokenProviderRow[] }>(`/providers?days=${days}`);
+/** Admin only: per-user savings and actual usage. */
+export const apiGetTokenOptimizerUsers = (days = 7) =>
+  tokenOptimizerRequest<{ window_days: number; items: TokenUserRow[] }>(`/users?days=${days}`);
+/** Admin only: latest requests with before/after estimates and their provider calls. */
+export const apiGetTokenOptimizerRequests = (days = 7, limit = 30) =>
+  tokenOptimizerRequest<{ window_days: number; items: TokenRequestRow[] }>(`/requests?days=${days}&limit=${limit}`);
+export const apiGetTokenOptimizerSettings = () => tokenOptimizerRequest<TokenOptimizerSettingsResponse>('/settings');
+/** Admin only: replace the stored overrides (mode, rollout, budgets, limits). Audited. */
+export const apiPutTokenOptimizerSettings = (overrides: Partial<TokenOptimizerConfig>) =>
+  tokenOptimizerRequest<TokenOptimizerSettingsResponse>(
+    '/settings', { method: 'PUT', body: JSON.stringify(overrides) }, 'Could not save the token optimizer settings');

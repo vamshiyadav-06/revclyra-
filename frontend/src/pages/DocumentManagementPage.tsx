@@ -488,10 +488,10 @@ export const DocumentManagementPage: React.FC = () => {
   // Helper icon for file types
   const getFileIcon = (fileType: string) => {
     const t = fileType.toLowerCase();
-    if (t === 'pdf') return <FileText className="text-red-500" size={18} />;
-    if (['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(t)) return <ImageIcon className="text-blue-500" size={18} />;
-    if (['csv', 'tsv', 'json'].includes(t)) return <FileSpreadsheet className="text-emerald-500" size={18} />;
-    if (['md', 'txt', 'log'].includes(t)) return <FileCode className="text-amber-500" size={18} />;
+    if (t === 'pdf') return <FileText className="text-error" size={18} />;
+    if (['png', 'jpg', 'jpeg', 'webp', 'bmp'].includes(t)) return <ImageIcon className="text-accent-text" size={18} />;
+    if (['csv', 'tsv', 'json'].includes(t)) return <FileSpreadsheet className="text-success" size={18} />;
+    if (['md', 'txt', 'log'].includes(t)) return <FileCode className="text-warning" size={18} />;
     return <File className="text-secondary" size={18} />;
   };
 
@@ -500,32 +500,32 @@ export const DocumentManagementPage: React.FC = () => {
     const s = (status || '').toLowerCase();
     if (s === 'completed') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/60 shadow-xs">
-          <CheckCircle2 size={13} className="shrink-0 text-emerald-500" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-success-soft text-success border border-success/30 shadow-xs">
+          <CheckCircle2 size={13} className="shrink-0 text-success" />
           Completed
         </span>
       );
     }
     if (s === 'processing') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400 border border-blue-200 dark:border-blue-800/60 shadow-xs">
-          <RefreshCw size={13} className="shrink-0 text-blue-500 animate-spin" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-accent-soft text-accent-text border border-primary/30 shadow-xs">
+          <RefreshCw size={13} className="shrink-0 text-accent-text animate-spin" />
           Processing
         </span>
       );
     }
     if (s === 'pending') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-800/60 shadow-xs">
-          <Clock size={13} className="shrink-0 text-amber-500" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-warning-soft text-warning border border-warning/30 shadow-xs">
+          <Clock size={13} className="shrink-0 text-warning" />
           Pending
         </span>
       );
     }
     if (s === 'failed') {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60 shadow-xs">
-          <AlertTriangle size={13} className="shrink-0 text-rose-500" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-error-soft text-error border border-error/30 shadow-xs">
+          <AlertTriangle size={13} className="shrink-0 text-error" />
           Failed
         </span>
       );
@@ -546,10 +546,10 @@ export const DocumentManagementPage: React.FC = () => {
         <div
           className={`fixed top-6 right-6 z-50 flex items-center gap-2 px-4 py-3 rounded-xl shadow-lg border text-sm font-medium transition-all transform animate-in fade-in slide-in-from-top-2 ${
             toast.type === 'success'
-              ? 'bg-emerald-50 dark:bg-emerald-950 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+              ? 'bg-success-soft border-success/30 text-success'
               : toast.type === 'error'
-              ? 'bg-rose-50 dark:bg-rose-950 border-rose-300 dark:border-rose-700 text-rose-800 dark:text-rose-200'
-              : 'bg-blue-50 dark:bg-blue-950 border-blue-300 dark:border-blue-700 text-blue-800 dark:text-blue-200'
+              ? 'bg-error-soft border-error/30 text-error'
+              : 'bg-panel border-divider text-ink'
           }`}
         >
           {toast.type === 'success' ? (
@@ -775,7 +775,7 @@ export const DocumentManagementPage: React.FC = () => {
                 <button
                   onClick={() => setSelectedItems([])}
                   disabled={isUploading}
-                  className="text-rose-500 hover:underline disabled:opacity-50"
+                  className="text-error hover:underline disabled:opacity-50"
                 >
                   Clear all
                 </button>
@@ -796,7 +796,7 @@ export const DocumentManagementPage: React.FC = () => {
                         removeSelectedFile(idx);
                       }}
                       disabled={isUploading}
-                      className="text-secondary hover:text-rose-500"
+                      className="text-secondary hover:text-error"
                       aria-label={`Remove ${item.relativePath}`}
                     >
                       <X size={12} />
@@ -817,8 +817,8 @@ export const DocumentManagementPage: React.FC = () => {
             <div
               className={`p-3.5 rounded-xl text-xs font-medium flex items-center justify-between ${
                 uploadNotice.type === 'success'
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-                  : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800'
+                  ? 'bg-success-soft text-success border border-success/30'
+                  : 'bg-error-soft text-error border border-error/30'
               }`}
             >
               <span>{uploadNotice.message}</span>
@@ -878,7 +878,7 @@ export const DocumentManagementPage: React.FC = () => {
                   type="button"
                   onClick={() => setShowBulkDelete(true)}
                   disabled={progress.is_processing}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 !text-white bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 !text-on-action bg-error hover:bg-error/85 text-on-action shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   title={
                     progress.is_processing
                       ? 'Wait for processing to finish before deleting'
@@ -1009,7 +1009,7 @@ export const DocumentManagementPage: React.FC = () => {
                               </span>
                             )}
                             {doc.error_message && (
-                              <span className="block text-[10px] text-rose-500 font-medium truncate mt-0.5">
+                              <span className="block text-[10px] text-error font-medium truncate mt-0.5">
                                 Error: {doc.error_message}
                               </span>
                             )}
@@ -1056,8 +1056,8 @@ export const DocumentManagementPage: React.FC = () => {
                       {/* Vector Index Status */}
                       <td className="py-3.5 px-4 text-center whitespace-nowrap">
                         {doc.vector_indexed && doc.chunk_count > 0 ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                            <ShieldCheck size={14} className="text-emerald-500" />
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success">
+                            <ShieldCheck size={14} className="text-success" />
                             Indexed
                           </span>
                         ) : (
@@ -1096,7 +1096,7 @@ export const DocumentManagementPage: React.FC = () => {
                           {/* Delete Document Button */}
                           <button
                             onClick={() => setDocToDelete(doc)}
-                            className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 text-secondary hover:text-rose-600 dark:hover:text-rose-400 transition"
+                            className="p-1.5 rounded-lg hover:bg-error-soft text-secondary hover:text-error transition"
                             title="Delete document and purge vectors"
                           >
                             <Trash2 size={15} />
@@ -1117,7 +1117,7 @@ export const DocumentManagementPage: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)]/60 backdrop-blur-xs animate-in fade-in">
           <div className="bg-panel rounded-3xl max-w-md w-full border border-divider p-6 shadow-2xl space-y-5 animate-in zoom-in-95">
             <div className="text-center space-y-2">
-              <span className="inline-flex p-3.5 rounded-2xl bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
+              <span className="inline-flex p-3.5 rounded-2xl bg-success-soft text-success border border-success/20">
                 <CheckCircle2 size={32} />
               </span>
               <h2 className="text-lg font-black text-ink">
@@ -1143,19 +1143,19 @@ export const DocumentManagementPage: React.FC = () => {
               </div>
               <div className="flex justify-between items-center py-1 border-b border-divider/60 dark:border-divider">
                 <span className="text-secondary">Embeddings Stored</span>
-                <strong className="font-bold text-emerald-600 dark:text-emerald-400">
+                <strong className="font-bold text-success">
                   {progress.summary.embeddings_stored.toLocaleString()}
                 </strong>
               </div>
               <div className="flex justify-between items-center py-1 border-b border-divider/60 dark:border-divider">
                 <span className="text-secondary">Failed Documents</span>
-                <strong className={`font-bold ${progress.summary.failed_documents > 0 ? 'text-rose-500' : 'text-ink dark:text-secondary'}`}>
+                <strong className={`font-bold ${progress.summary.failed_documents > 0 ? 'text-error' : 'text-ink dark:text-secondary'}`}>
                   {progress.summary.failed_documents}
                 </strong>
               </div>
               <div className="flex justify-between items-center py-1">
                 <span className="text-secondary">Vector Database Verification</span>
-                <span className="inline-flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1 font-bold text-success">
                   <ShieldCheck size={14} />
                   {progress.summary.vector_database_verification}
                 </span>
@@ -1176,8 +1176,8 @@ export const DocumentManagementPage: React.FC = () => {
       {docToDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)]/60 backdrop-blur-xs animate-in fade-in">
           <div className="bg-panel rounded-3xl max-w-md w-full border border-divider p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400">
-              <span className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20">
+            <div className="flex items-center gap-3 text-error">
+              <span className="p-3 rounded-2xl bg-error-soft border border-error/20">
                 <AlertTriangle size={24} />
               </span>
               <div>
@@ -1216,7 +1216,7 @@ export const DocumentManagementPage: React.FC = () => {
               <button
                 onClick={confirmDelete}
                 disabled={isDeleting}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-md shadow-rose-600/20 transition cursor-pointer active:scale-95 disabled:opacity-50"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-error hover:bg-error/85 text-on-action shadow-md transition cursor-pointer active:scale-95 disabled:opacity-50"
               >
                 {isDeleting ? 'Purging Vectors...' : 'Delete Document & Purge Vectors'}
               </button>
@@ -1229,8 +1229,8 @@ export const DocumentManagementPage: React.FC = () => {
       {showBulkDelete && selectedDocs.length > 0 && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--scrim)]/60 backdrop-blur-xs animate-in fade-in">
           <div className="bg-panel rounded-3xl max-w-md w-full border border-divider p-6 shadow-2xl space-y-4 animate-in zoom-in-95">
-            <div className="flex items-center gap-3 text-rose-600 dark:text-rose-400">
-              <span className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20">
+            <div className="flex items-center gap-3 text-error">
+              <span className="p-3 rounded-2xl bg-error-soft border border-error/20">
                 <AlertTriangle size={24} />
               </span>
               <div>
@@ -1276,7 +1276,7 @@ export const DocumentManagementPage: React.FC = () => {
               <button
                 onClick={confirmBulkDelete}
                 disabled={isBulkDeleting}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-md shadow-rose-600/20 transition cursor-pointer active:scale-95 disabled:opacity-50"
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-error hover:bg-error/85 text-on-action shadow-md transition cursor-pointer active:scale-95 disabled:opacity-50"
               >
                 {isBulkDeleting ? 'Purging Vectors...' : `Delete ${selectedDocs.length} Document(s) & Purge Vectors`}
               </button>
@@ -1327,7 +1327,7 @@ export const DocumentManagementPage: React.FC = () => {
                 </div>
                 <div className="p-3 rounded-xl bg-panel dark:bg-canvas border border-divider">
                   <span className="text-[10px] text-secondary uppercase font-semibold">Vector Indexed</span>
-                  <p className="font-bold text-emerald-500 mt-0.5">{docToInspect.vector_indexed ? 'Yes' : 'No'}</p>
+                  <p className="font-bold text-success mt-0.5">{docToInspect.vector_indexed ? 'Yes' : 'No'}</p>
                 </div>
               </div>
 
@@ -1352,7 +1352,7 @@ export const DocumentManagementPage: React.FC = () => {
                       >
                         <div className="flex items-center justify-between text-[10px] text-secondary font-semibold">
                           <span>Chunk #{c.chunk_index} (Page {c.page_number})</span>
-                          <span className="inline-flex items-center gap-1 text-emerald-500">
+                          <span className="inline-flex items-center gap-1 text-success">
                             <Check size={11} />
                             Vector Active
                           </span>

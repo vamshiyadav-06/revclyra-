@@ -13,7 +13,100 @@
 .ki-summary{white-space:pre-wrap;font:inherit;font-size:13px;background:var(--raised);border-radius:8px;padding:10px 12px;margin:6px 0 10px}
 .ki-checks,.ki-events{margin:6px 0 10px;padding-left:18px;font-size:13px;display:grid;gap:4px}
 .ki-checks{list-style:none;padding-left:0}
+.ki-findings{margin:4px 0 4px 4px;padding-left:18px;display:grid;gap:3px;font-size:12.5px;overflow-wrap:anywhere}
+.ki-fact-row{display:contents}
+.ki-hash{font-size:12px}
+.ki-facts dd a{color:var(--orange-text);text-decoration:underline;text-underline-offset:2px}
 .ki-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.ki-actions .adm-btn{white-space:nowrap}
+/* The tables are wider than most screens: the buttons stay in view while the rest scrolls. */
+.org-table .ki-actions-cell{position:sticky;right:0;width:1%;background:var(--surface);box-shadow:-8px 0 8px -8px var(--line)}
+.org-table th.ki-actions-cell{background:var(--raised)}
+/* Updates table: fixed columns, so every row lines up and nothing scrolls sideways. Widths follow the card, not the window. */
+.adm-shell .org-table.ki-updates{table-layout:fixed;min-width:0}
+.adm-shell .org-table.ki-updates th{white-space:normal}
+.adm-shell .org-table.ki-updates td{min-width:0;white-space:normal;overflow-wrap:break-word;line-height:1.4}
+.adm-shell .org-table.ki-updates .ki-col-select{width:38px;min-width:0;padding-right:0}
+.ki-updates .ki-col-select input{display:block;width:15px;height:15px;margin:0;accent-color:var(--orange);cursor:pointer}
+.ki-updates .ki-col-select input:disabled{cursor:not-allowed}
+.ki-select-text{display:none}
+.ki-selection{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 10px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--raised);font-size:13px}
+.ki-selection>span{margin-right:auto;font-weight:600;color:var(--ink)}
+.adm-shell .ki-updates .ki-col-release{width:100px}
+.adm-shell .ki-updates .ki-col-class{width:124px}
+.adm-shell .ki-updates .ki-col-state{width:170px}
+.adm-shell .ki-updates .ki-col-detected{width:98px}
+.adm-shell .ki-updates .ki-col-actions{width:242px;text-align:right}
+/* The buttons decide how wide Actions is. Next to Approve and Reject, View details is its icon only (name in aria-label and
+   title), so such a row is no wider than one with two labelled buttons; with at most one button per row it is narrower. */
+@container (min-width:1041px){
+ .ki-updates .ki-actions:has(.adm-btn:nth-child(3)) .adm-btn:first-child{width:28px;padding:0}
+ .ki-updates .ki-actions:has(.adm-btn:nth-child(3)) .adm-btn:first-child .ki-btn-text{display:none}
+ .adm-shell .ki-updates:not(:has(.adm-btn:nth-child(2))) .ki-col-actions{width:136px}
+}
+.adm-shell .ki-updates .ki-empty{padding:24px 12px;text-align:center}
+.ki-updates .ki-muted{margin-top:2px;line-height:1.35}
+.ki-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
+/* One badge size for every state; a label that does not fit wraps inside its badge. */
+.adm-shell .ki-updates .org-badge{box-sizing:border-box;justify-content:center;width:100%;max-width:146px;min-height:22px;padding:2px 8px;border-radius:11px;line-height:1.3;text-align:center;white-space:normal}
+.ki-updates .ki-actions{flex-wrap:nowrap}
+/* Medium cards: icon buttons (the name stays in aria-label and title). */
+@container (max-width:1040px){
+ .adm-shell .ki-updates .ki-col-actions{width:124px}
+ .ki-updates .ki-btn-text{display:none}
+ .ki-updates .ki-actions .adm-btn{width:28px;padding:0}
+}
+/* Small cards: each update becomes a block with labelled values and full-width buttons. */
+@container (max-width:760px){
+ .adm-shell .org-table.ki-updates,.ki-updates tbody{display:block}
+ .ki-updates thead,.ki-updates thead tr{display:block}
+ .ki-updates th:not(.ki-col-select){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .adm-shell .org-table.ki-updates th.ki-col-select{display:block;width:auto;padding:10px 12px;letter-spacing:0;text-transform:none;border-bottom:1px solid var(--line)}
+ .ki-col-select label{display:flex;align-items:center;gap:8px}
+ .ki-select-text{display:inline;font-size:12.5px;color:var(--text)}
+ .ki-updates tbody tr{position:relative}
+ .adm-shell .org-table.ki-updates td.ki-col-select{position:absolute;top:12px;right:12px;width:auto}
+ .ki-updates tbody tr{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px 14px;padding:12px}
+ .ki-updates tbody tr+tr{border-top:1px solid var(--line)}
+ .adm-shell .org-table.ki-updates td{padding:0;border:0;background:none}
+ .adm-shell .org-table.ki-updates td.ki-col-update{padding-right:32px}
+ .adm-shell .ki-updates tbody tr.is-selected{background:var(--raised)}
+ .ki-updates td[data-label]::before{content:attr(data-label);display:block;margin-bottom:2px;font-size:11px;font-weight:700;color:var(--muted)}
+ .ki-updates td.ki-col-update,.ki-updates td.ki-empty,.adm-shell .ki-updates td.ki-col-actions{grid-column:1/-1;width:auto}
+ .ki-updates .ki-btn-text{display:inline}
+ .ki-updates .ki-actions .adm-btn{flex:1;width:auto;height:36px;padding:0 8px}
+}
+.ki-detail h4{margin:14px 0 4px;font-size:13px;font-weight:700;color:var(--ink)}
+.ki-detail a{color:var(--orange-text);text-decoration:underline;text-underline-offset:2px}
+.ki-detail a svg{display:inline;vertical-align:-1px}
+.ki-list,.ki-ready ul{margin:6px 0 10px;padding-left:18px;font-size:13px;display:grid;gap:4px}
+.ki-ready,.ki-failure{display:block;margin:10px 0}
+.ki-failure .ki-facts{margin:0}
+.ki-progress{margin:10px 0}
+.ki-progress progress{display:block;width:100%;height:8px;appearance:none;border:0;border-radius:4px;overflow:hidden;background:var(--raised)}
+.ki-progress progress::-webkit-progress-bar{background:var(--raised)}
+.ki-progress progress::-webkit-progress-value{background:var(--orange)}
+.ki-progress progress::-moz-progress-bar{background:var(--orange)}
+.ki-progress ol{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted)}
+.ki-progress li.is-done::before{content:"\2713\00a0"}
+.ki-progress li.is-current{color:var(--ink);font-weight:700}
+@media(max-width:640px){
+ .ki-facts{grid-template-columns:1fr;gap:2px}
+ .ki-facts dd{margin-bottom:6px}
+ .ki-actions{justify-content:flex-start}
+ .org-table .ki-actions-cell{position:relative;box-shadow:none}
+}
+.ki-eval{margin:14px 0 0}
+.ki-eval .org-alert{display:block;margin:8px 0}
+.ki-eval-table{font-size:12.5px;margin:8px 0}
+.ki-eval-table td,.ki-eval-table th{white-space:nowrap}
+.ki-eval-total th,.ki-eval-total td{font-weight:700}
+.ki-eval-questions{display:grid;gap:6px;margin:6px 0 10px}
+.ki-eval-question{border:1px solid var(--line);border-radius:9px;padding:7px 10px;font-size:13px;background:var(--surface)}
+.ki-eval-question summary{cursor:pointer;line-height:1.5}
+.ki-eval-metrics{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0;padding:0;list-style:none;font-size:12px;color:var(--muted)}
+.ki-eval-runs{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px;margin-top:6px}
+.ki-eval-passages{margin:4px 0 0;padding-left:20px;display:grid;gap:5px;font-size:12.5px}
 .ki-caption{caption-side:top;text-align:left;font-weight:700;font-size:13px;padding:0 0 6px;color:var(--ink)}
 .ki-perms{border:1px solid var(--line);border-radius:9px;padding:8px 12px;display:grid;gap:6px;font-size:13px}
 .ki-perms legend{font-size:12.5px;font-weight:600;color:var(--text);padding:0 4px}

@@ -10,15 +10,22 @@ import os
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from concurrent.futures import Future, TimeoutError as FutureTimeout
+from typing import Callable, Optional
+
+from backend.app.services.embedding_scheduler import EmbeddingUnavailable
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass
 class _Runtime:
+    # Serialises inference when the scheduler is disabled. A model load never holds it, so inference and callers
+    # waiting for a model are never queued behind a load that can take minutes on a cold start.
     lock: threading.RLock = field(default_factory=threading.RLock)
     model: object = None
+    loading: Optional[Future] = None  # the load in progress, shared by every caller waiting for it
+    state_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 _runtimes: dict[tuple, _Runtime] = {}
@@ -42,13 +49,51 @@ def model_runtime(key: tuple) -> _Runtime:
         return _runtimes[key]
 
 
-def load_once(key: tuple, factory: Callable):
+class ModelStillLoading(EmbeddingUnavailable):
+    """The model is still loading and did not finish within the caller's wait. The load goes on in the background;
+    the caller degrades (no embedding, lexical-only retrieval) or tries again later."""
+
+
+def _run_load(runtime: _Runtime, future: Future, factory: Callable) -> None:
+    try:
+        model = factory()
+    except BaseException as exc:  # handed to every waiting caller; a failed load remains retryable
+        with runtime.state_lock:
+            runtime.loading = None
+        future.set_exception(exc)
+        return
+    with runtime.state_lock:
+        # Publish only a fully initialized model.
+        runtime.model = model
+        runtime.loading = None
+    future.set_result(model)
+
+
+def load_once(key: tuple, factory: Callable, wait_timeout: Optional[float] = None):
+    """The model for `key`, loaded once per process.
+
+    The load runs on its own background thread, never on the caller's, and concurrent callers share it. A caller
+    waits for it at most `wait_timeout` seconds (None: until it ends) and then gets ModelStillLoading while the load
+    continues. A load failure is raised to the callers waiting for it, and the next call tries again."""
     runtime = model_runtime(key)
-    with runtime.lock:
-        if runtime.model is None:
-            # Publish only a fully initialized model. A failed load remains retryable.
-            runtime.model = factory()
-        return runtime.model
+    model = runtime.model
+    if model is not None:
+        return model
+    with runtime.state_lock:
+        if runtime.model is not None:
+            return runtime.model
+        future = runtime.loading
+        if future is None:
+            future = runtime.loading = Future()
+            threading.Thread(target=_run_load, args=(runtime, future, factory),
+                             name="embedding-model-load", daemon=True).start()
+    wait = None if wait_timeout is None else max(0.0, float(wait_timeout))
+    try:
+        return future.result(timeout=wait)
+    except FutureTimeout:
+        logger.warning("[EMBEDDING] Model still loading after waiting %.1f s; continuing without it (the load "
+                       "goes on in the background).", wait)
+        raise ModelStillLoading("The embedding model is still loading.") from None
 
 
 class MissingModelFiles(FileNotFoundError):

@@ -229,7 +229,7 @@ docker compose up -d postgres redis egress-proxy
 docker compose ps                                   # wait until all three are "healthy"
 docker compose run --rm --no-deps backend python -m alembic -c backend/alembic.ini upgrade head
 docker compose run --rm --no-deps backend python -m alembic -c backend/alembic.ini current
-#   expected: 0025_user_mfa (head)
+#   expected: 0033_merge_main_staged (head)
 docker compose up -d --no-deps --no-build backend ingest-worker web
 printf '%s\n' "$IMAGE_TAG" > .deploy/production-image-tag
 ```

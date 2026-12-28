@@ -16,6 +16,8 @@ backend/tests/
 backend/requirements-dev.txt
 backend/requirements-test.lock
 backend/Dockerfile
+# Recipe and upstream patch for the vendored Pillow build; the image needs only backend/vendor/wheels/.
+backend/vendor/pillow/
 # Development-only generators and analysis outputs: nothing in the running app reads them (audit INF-02, INF-21).
 # backend/app/corpus/corpus_identifier_index.json IS read at runtime (brim_relevance_gate.py) and stays in.
 backend/generate_sap_docs.py
@@ -26,8 +28,6 @@ backend/generate_brim_master_docs.py
 backend/scripts/benchmark_*.py
 backend/scripts/calibrate_retrieval_threshold.py
 backend/scripts/export_onnx_embedding.py
-backend/app/corpus/stratified_validation_results.json
-backend/app/corpus/target_identifiers_verification.md
 backend/app/corpus/document_tiers.json
 backend/app/corpus/document_tiers.md
 backend/app/corpus/classifier_validation_results.json

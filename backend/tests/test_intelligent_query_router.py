@@ -139,7 +139,7 @@ def test_sprint_forced_web_failure_fails_closed_without_llm_or_kb(monkeypatch):
     monkeypatch.setattr(messages_api.llm_service, "generate_sprint_reply", lambda *_a, **_k: pytest.fail("must not answer without web evidence"))
     result = messages_api._sprint_result(query, [], [])
     assert result["source_type"] == "insufficient_evidence"
-    assert "couldn't verify" in result["answer"]
+    assert "confirm the requested details" in result["answer"]
     assert result["external_search_used"] is True
 
 
@@ -207,7 +207,7 @@ def test_sprint_keeps_supported_troubleshooting_claims_and_omits_unsupported_cod
     assert result["source_type"] == "sprint_partial"
     assert result["verification_status"] == "partial"
     assert fact in result["answer"]
-    assert "could not be verified" in result["answer"]
+    assert "confirm" in result["answer"]
     assert "XYZ_NONEXISTENT_TCODE" not in result["answer"]
     assert "[E1]" not in result["answer"]
 

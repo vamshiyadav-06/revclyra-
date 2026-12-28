@@ -94,13 +94,12 @@
 .adm-pill-icon{flex:none;color:var(--orange)}
 .adm-pill-accent{gap:8px}
 .adm-signup{position:relative}
-.adm-signup-error{position:absolute;right:0;top:calc(100% + 6px);z-index:45;width:240px;padding:7px 10px;border-radius:8px;border:1px solid rgba(244,63,94,.35);background:var(--surface);color:#be123c;font-size:12px;box-shadow:0 8px 20px rgba(15,23,42,.1)}
-.dark .adm-signup-error{color:#fda4af}
+.adm-signup-error{position:absolute;right:0;top:calc(100% + 6px);z-index:45;width:240px;padding:7px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--color-error) 35%,transparent);background:var(--surface);color:var(--color-error);font-size:12px;box-shadow:var(--shadow-floating)}
 
 /* Small switch. OFF: white on slate (4.8:1). ON: charcoal on orange. */
 .adm-switch{position:relative;flex:none;width:34px;height:18px;border-radius:999px;background:var(--surface);transition:background .2s}
 .adm-switch-text{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.adm-switch-knob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--surface);box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .18s ease}
+.adm-switch-knob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--surface);box-shadow:0 1px 2px color-mix(in srgb,var(--color-overlay) 45%,transparent);transition:transform .18s ease}
 .adm-switch.is-on{background:var(--orange)}
 .adm-switch.is-on .adm-switch-knob{transform:translateX(16px)}
 
@@ -126,16 +125,14 @@
 
 /* Popovers (mirror .chatgpt-profile-menu) */
 .adm-popover-root{position:relative}
-.adm-popover{position:absolute;right:0;top:calc(100% + 8px);z-index:60;width:260px;padding:6px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);box-shadow:0 12px 30px rgba(0,0,0,.12)}
-.dark .adm-popover{background:var(--surface);border-color:var(--line);box-shadow:0 14px 34px rgba(0,0,0,.5)}
+.adm-popover{position:absolute;right:0;top:calc(100% + 8px);z-index:60;width:260px;padding:6px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-floating)}
 .adm-popover-wide{width:320px}
 .adm-popover-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px 8px;margin-bottom:4px;border-bottom:1px solid var(--line);font-size:13px}
 .dark .adm-popover-head{border-color:var(--line)}
 .adm-popover-note{margin:0;padding:8px;font-size:12.5px;color:var(--muted)}
-.adm-popover-error{color:#be123c}
-.dark .adm-popover-error{color:#fda4af}
+.adm-popover-error{color:var(--color-error)}
 .adm-popover-empty{display:grid;justify-items:center;gap:3px;padding:14px 10px;text-align:center;font-size:12.5px;color:var(--muted)}
-.adm-popover-empty svg{color:#059669}
+.adm-popover-empty svg{color:var(--color-success)}
 .adm-popover-empty strong{color:var(--ink);font-size:13px}
 .adm-link-btn{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:0;color:var(--orange-text);font-size:12px;font-weight:600;cursor:pointer}
 .adm-link-btn:hover{text-decoration:underline;text-underline-offset:2px}
@@ -151,8 +148,8 @@
 .adm-notice-list-card .adm-notice-item{padding:10px 12px;border-radius:0}
 .adm-dot{flex:none;width:7px;height:7px;border-radius:50%}
 .adm-dot-brand{background:var(--orange)}
-.adm-dot-danger{background:#e11d48}
-.adm-dot-warn{background:#d97706}
+.adm-dot-danger{background:var(--color-error)}
+.adm-dot-warn{background:var(--color-warning)}
 
 .adm-menu{padding:6px}
 /* Menu rows: same as .chatgpt-profile-menu (34px rows, 12px semibold, icon in the text colour). */
@@ -163,9 +160,8 @@
 .adm-menu-item>svg{flex:none}
 .adm-menu-divider{height:1px;margin:4px 0;background:var(--line)}
 .dark .adm-menu-divider{background:var(--line)}
-.adm-menu-danger{color:#be123c}
-.adm-menu-danger>svg{color:#be123c}
-.dark .adm-menu-danger,.dark .adm-menu-danger>svg{color:#fda4af}
+.adm-menu-danger{color:var(--color-error)}
+.adm-menu-danger>svg{color:var(--color-error)}
 
 /* ---------- Content: flat pages, hairline dividers (like Settings) ---------- */
 .adm-content{flex:1;padding:28px 40px 56px;outline:none}
@@ -228,8 +224,7 @@
 .adm-shell .org-result-count{font-size:12.5px}
 .adm-toolbar{margin-bottom:12px}
 .adm-inline-panel{margin-bottom:14px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--raised)}
-.adm-badge-violet{background:rgba(124,58,237,.08);border-color:rgba(124,58,237,.3);color:#6d28d9}
-.dark .adm-badge-violet{color:#c4b5fd}
+.adm-badge-violet{background:var(--color-accent-soft);border-color:color-mix(in srgb,var(--color-primary) 30%,transparent);color:var(--color-action-hover)}
 
 /* Statistics: one plain strip of figures with hairline dividers; a small dot marks the status colour. */
 .adm-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;margin-bottom:20px;border:1px solid var(--line);border-radius:10px;background:var(--line);overflow:hidden}
@@ -242,10 +237,10 @@
 .adm-tile-hint{font-size:12px;line-height:1.35;color:var(--muted)}
 .adm-tile-skeleton{width:48px;height:22px;margin-top:1px}
 .adm-tone-brand{--tile-dot:var(--orange);--tile-dot-display:block}
-.adm-tone-success{--tile-dot:#059669;--tile-dot-display:block}
-.adm-tone-warn{--tile-dot:#d97706;--tile-dot-display:block}
-.adm-tone-violet{--tile-dot:#7c3aed;--tile-dot-display:block}
-.adm-tone-danger{--tile-dot:#e11d48;--tile-dot-display:block}
+.adm-tone-success{--tile-dot:var(--color-success);--tile-dot-display:block}
+.adm-tone-warn{--tile-dot:var(--color-warning);--tile-dot-display:block}
+.adm-tone-violet{--tile-dot:var(--color-primary);--tile-dot-display:block}
+.adm-tone-danger{--tile-dot:var(--color-error);--tile-dot-display:block}
 .adm-tiles-6{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
 
 /* Loading, empty and error states */
@@ -258,10 +253,8 @@
 .adm-state strong{font-size:13px;color:var(--ink)}
 .adm-state-icon{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;margin-bottom:2px;background:var(--raised);color:var(--muted)}
 .adm-state-icon svg{width:18px;height:18px}
-.adm-state-icon-success{color:#047857}
-.dark .adm-state-icon-success{color:#6ee7b7}
-.adm-state-error .adm-state-icon{color:#be123c}
-.dark .adm-state-error .adm-state-icon{color:#fda4af}
+.adm-state-icon-success{color:var(--color-success)}
+.adm-state-error .adm-state-icon{color:var(--color-error)}
 .adm-state-inline{display:flex;justify-content:center;align-items:center;gap:8px;padding:18px 12px;border:0}
 
 /* Dashboard: organisations by status */
@@ -274,11 +267,11 @@
 .adm-status-fill{display:block;height:100%;border-radius:999px}
 .adm-status-count{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .adm-fill-requested{background:var(--orange)}
-.adm-fill-pending_activation{background:#d97706}
-.adm-fill-active{background:#059669}
-.adm-fill-suspended{background:#7c3aed}
+.adm-fill-pending_activation{background:var(--color-warning)}
+.adm-fill-active{background:var(--color-success)}
+.adm-fill-suspended{background:var(--color-text-secondary)}
 .adm-fill-deactivated{background:var(--surface)}
-.adm-fill-rejected{background:#e11d48}
+.adm-fill-rejected{background:var(--color-error)}
 
 /* Sources table bits */
 .adm-file-cell{display:flex;align-items:center;gap:8px;min-width:0;max-width:420px}
@@ -288,7 +281,7 @@
 .adm-mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
 .adm-coverage{display:flex;align-items:center;gap:8px}
 .adm-coverage-track{width:64px;height:4px;border-radius:999px;background:var(--raised);overflow:hidden}
-.adm-coverage-fill{display:block;height:100%;border-radius:999px;background:#059669}
+.adm-coverage-fill{display:block;height:100%;border-radius:999px;background:var(--color-success)}
 .adm-capitalise{text-transform:capitalize}
 
 /* Sandbox form and results */
@@ -328,8 +321,7 @@
 .adm-panel-title>svg{width:16px;height:16px;color:var(--faint)}
 .adm-check-list{list-style:none;margin:0;padding:0;display:grid;gap:12px}
 .adm-check-list li{display:flex;gap:9px;font-size:12.5px;line-height:1.55;color:var(--text)}
-.adm-check-list li>svg{flex:none;margin-top:2px;width:15px;height:15px;color:#059669}
-.dark .adm-check-list li>svg{color:#34d399}
+.adm-check-list li>svg{flex:none;margin-top:2px;width:15px;height:15px;color:var(--color-success)}
 .adm-check-list strong{display:block;color:var(--ink);font-size:13px}
 .adm-check-list code,.adm-dl dd{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px}
 .adm-dl{margin:0;display:grid}
@@ -380,9 +372,9 @@
 .adm-evidence{display:grid;gap:5px;min-width:0}
 .adm-evidence-track{display:flex;height:6px;border-radius:999px;background:var(--raised);border:1px solid var(--line);overflow:hidden}
 .adm-evidence-seg{display:block;height:100%}
-.adm-evidence-seg.is-matching{background:#059669}
-.adm-evidence-seg.is-verify{background:#d97706}
-.adm-evidence-seg.is-limited{background:#fbbf24}
+.adm-evidence-seg.is-matching{background:var(--color-success)}
+.adm-evidence-seg.is-verify{background:var(--color-warning)}
+.adm-evidence-seg.is-limited{background:color-mix(in srgb,var(--color-warning) 45%,var(--color-surface))}
 .adm-evidence-text{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;font-size:12px;line-height:1.35}
 .adm-evidence-text strong{color:var(--ink);font-weight:650;font-variant-numeric:tabular-nums}
 .adm-evidence-text small{color:var(--muted);font-size:12px}
@@ -398,8 +390,7 @@
 .adm-brim-progress:empty{margin:0}
 .adm-brim-progress>svg{flex:none;color:var(--orange)}
 .adm-brim-progress-detail{margin:0 0 14px 21px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
-.adm-brim-stale{display:flex;align-items:center;gap:6px;margin:0 0 14px;font-size:12px;color:#b45309}
-.dark .adm-brim-stale{color:#fcd34d}
+.adm-brim-stale{display:flex;align-items:center;gap:6px;margin:0 0 14px;font-size:12px;color:var(--color-warning)}
 .adm-folder-row:focus-visible{outline-offset:-2px}
 .adm-focus-target:focus{outline:none}
 .adm-focus-target:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
@@ -407,9 +398,6 @@
 .adm-badge-note{font-size:11.5px;line-height:1.35;color:var(--muted)}
 .adm-move-cell{display:inline-flex;align-items:center;gap:6px}
 .adm-confirm p{margin:0 0 10px;font-size:12.5px;line-height:1.5;color:var(--text)}
-.dark .adm-evidence-seg.is-matching{background:#34d399}
-.dark .adm-evidence-seg.is-verify{background:#f59e0b}
-.dark .adm-evidence-seg.is-limited{background:#fcd34d}
 
 /* Documents page: the existing sections below the header keep their own styling. */
 .adm-docs{min-width:0}
@@ -424,7 +412,7 @@
 /* Tablet and mobile: the sidebar becomes an off-canvas drawer (hidden from keyboard while closed). */
 @media(max-width:1024px){
   .adm-sidebar{transform:translateX(-100%);visibility:hidden;transition:transform .22s ease,visibility 0s .22s}
-  .adm-shell.is-nav-open .adm-sidebar{transform:none;visibility:visible;transition:transform .22s ease;box-shadow:16px 0 40px rgba(0,0,0,.18)}
+  .adm-shell.is-nav-open .adm-sidebar{transform:none;visibility:visible;transition:transform .22s ease;box-shadow:var(--shadow-floating)}
   .adm-compact-btn{display:none}
   .adm-icon-btn.adm-sidebar-close{display:inline-grid}
   .adm-main{margin-left:0}
@@ -455,4 +443,61 @@
   .adm-popover,.adm-popover-wide{position:fixed;left:10px;right:10px;top:calc(var(--adm-header-h) + 6px);width:auto}
   .adm-shell .adm-filter-pills{flex-wrap:nowrap;overflow-x:auto;margin-right:-14px;padding-right:14px;scrollbar-width:none}
   .adm-shell .adm-filter-pills button{flex:none}
+}
+/* LLM providers panel (System page) */
+.llm-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.llm-subtitle{margin:18px 0 8px;font-size:13px;font-weight:700;color:var(--ink)}
+.llm-notes{margin-top:12px;line-height:1.5}
+.org-table td .adm-tag{margin-left:6px}
+/* GitHub knowledge ingestion page */
+.gh-hint{margin:0 0 12px}
+.gh-block{margin-top:16px;display:grid;gap:8px}
+.gh-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.gh-row-between{justify-content:space-between}
+.gh-add{display:grid;gap:8px;margin-top:8px}
+.gh-textarea{width:100%;font:inherit;font-size:12.5px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);resize:vertical}
+.gh-settings{margin-top:16px}
+.gh-settings summary{cursor:pointer}
+.gh-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin:12px 0}
+.gh-field{display:grid;gap:4px;font-size:12.5px;color:var(--muted)}
+.gh-field input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
+.gh-field-wide{margin:12px 0}
+.gh-check{display:flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink)}
+.gh-progress{display:grid;gap:10px}
+.gh-bar{height:8px;border-radius:999px;background:var(--raised);overflow:hidden}
+.gh-bar span{display:block;height:100%;background:var(--brand, #2563eb);transition:width .4s ease}
+.gh-current{margin-top:4px}
+.gh-url{overflow-wrap:anywhere;word-break:break-all;max-width:520px}
+.gh-metrics{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.gh-metrics li{display:grid;gap:2px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.gh-metrics span{font-size:11.5px;color:var(--muted)}
+.gh-metrics strong{font-size:18px;color:var(--ink);font-variant-numeric:tabular-nums}
+.gh-metrics small{font-size:11px;color:var(--faint)}
+.gh-tabs{display:flex;flex-wrap:wrap;gap:6px;margin-top:20px}
+.gh-logs{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px;font-size:12px;max-height:420px;overflow:auto}
+.gh-logs time{color:var(--faint)}
+.gh-log-warning strong{color:var(--warn, #b45309)}
+.gh-log-error strong{color:var(--danger, #b91c1c)}
+.org-table td small{display:block;color:var(--muted)}
+
+/* LLM resources & quotas page */
+.llm-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0.75rem 1rem;
+  margin: 0.75rem 0;
+}
+.llm-settings-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+}
+.llm-user-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+.llm-user-limits input {
+  width: 6.5rem;
 }

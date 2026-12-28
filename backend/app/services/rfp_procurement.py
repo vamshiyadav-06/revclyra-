@@ -49,8 +49,13 @@ def selected_modules(value: Any) -> list[str]:
     return [key for key, (_, pattern, _) in MODULES.items() if re.search(pattern, str(value or ""), re.I)]
 
 
-def build_procurement(rows: list[dict], evaluation_weights: dict[str, int] | None = None) -> dict:
-    approved = {row["key"]: row for row in rows if row["status"] == "approved"}
+def build_procurement(rows: list[dict], evaluation_weights: dict[str, int] | None = None,
+                      source_statements: list[dict] | None = None) -> dict:
+    """Proposed vendor requests (PR-*) and their acceptance (AC-*) from the approved requirements, plus the
+    customer's own requirements and acceptance criteria (approved values and the statements of the customer's
+    documents) so that vendors answer every one of them in the compliance matrix."""
+    # A requested topic ("include security") asks vendors to propose the topic, so its vendor request is made too.
+    approved = {row["key"]: row for row in rows if row["status"] in ("approved", "requested_topic")}
     modules = selected_modules(approved.get("brim_modules", {}).get("requirement"))
     requirements = []
     acceptance = []
@@ -139,9 +144,23 @@ def build_procurement(rows: list[dict], evaluation_weights: dict[str, int] | Non
     ranked = sorted(categories, key=lambda name: (-(categories[name] * 100 % total), name))
     for name in ranked[:100 - sum(points.values())]:
         points[name] += 1
+    customer = [{"id": row["id"], "requirement": row["requirement"]} for row in rows
+                if row["status"] in ("approved", "requested_topic")]
+    customer += [{"id": item["id"], "requirement": item["text"]} for item in source_statements or []
+                 if item.get("category") in ("requirement", "deliverable")]
+    customer_acceptance = [{"id": item["id"], "criterion": item["text"],
+                            "source": ", ".join(part for part in (item.get("document"), item.get("section")) if part)}
+                           for item in source_statements or [] if item.get("category") == "acceptance"]
     return {"requirements": requirements, "acceptance": acceptance, "integrations": integrations,
+            "customer_requirements": customer, "customer_acceptance": customer_acceptance,
             "evaluation": points, "commercial": ("Licensing", "Implementation and integration", "Migration and testing",
             "Hosting and infrastructure", "Training and handover", "Support and maintenance", "Customizations and options", "Total cost of ownership")}
+
+
+# Marks only the response cells the vendor or the customer's evaluator completes. The approved snapshot holds the
+# customer's requirements, not the vendor's response, so these cells are never inferred. Columns built from approved
+# data are rendered from that data as before.
+TBD = "TBD"
 
 
 def render_matrices(model: dict, *, workbook: bool = False) -> str:
@@ -152,25 +171,41 @@ def render_matrices(model: dict, *, workbook: bool = False) -> str:
 
     requirements = model["requirements"]
     sections = []
-    sections.append(table("Detailed procurement requirements", ("ID and category", "Proposed request", "Parent requirements", "Required evidence"),
-        [(f'{r["id"]} · {r["category"]}', r["requirement"], ", ".join(r["parents"]), r["evidence"]) for r in requirements]))
+    # Every recorded attribute of a request is printed: the purpose with the request, the dependencies with the evidence.
+    detail_columns = ("ID and category", "Proposed request", "Parent requirements", "Required evidence")
+    if workbook:
+        detail_columns += ("Classification", "Priority", "Grounding")
+    sections.append(table("Detailed procurement requirements", detail_columns,
+        [(f'{r["id"]} – {r["category"]}', f'{r["requirement"]} Purpose: {r["justification"]}', ", ".join(r["parents"]),
+          f'{r["evidence"]} Dependencies: {r["dependencies"]}',
+          *((r["classification"], r["priority"], r["grounding"]) if workbook else ())) for r in requirements]))
     response_columns = ("Requirement ID", "Compliance status", "Approach", "Supporting evidence", "Deviations")
     if workbook:
         response_columns += ("Standard or customization", "Dependencies", "Commercial impact", "Comments")
+    # One row per customer requirement (as approved, or as stated in the customer's documents), then per proposed
+    # vendor request: the vendor answers each of them.
+    customer = [r for r in model.get("customer_requirements", []) if r["id"] not in {p["id"] for p in requirements}]
     sections.append(table("Vendor compliance matrix", response_columns,
-        [(r["id"], *[""] * (len(response_columns) - 1)) for r in requirements]))
-    if model["acceptance"]:
+        [(r["id"], *[TBD] * (len(response_columns) - 1)) for r in customer + requirements]))
+    customer_acceptance = model.get("customer_acceptance", [])
+    if model["acceptance"] or customer_acceptance:
         sections.append(table("Deliverables and acceptance", ("Acceptance ID", "Requirement ID", "Proposed criterion", "Evidence and sign-off"),
-            [(r["id"], r["requirement_id"], r["criterion"], f'{r["evidence"]} {r["responsible"]}. {r["thresholds"]}.') for r in model["acceptance"]]))
+            [(r["id"], ", ".join(r.get("requirement_ids") or []) or "All customer requirements it names",
+              r["criterion"], f'Stated by the customer ({r["source"]}). Customer-designated acceptance authority signs off.'
+              if r.get("source") else "Stated by the customer. Customer-designated acceptance authority signs off.")
+             for r in customer_acceptance]
+            + [(r["id"], r["requirement_id"], r["criterion"],
+              f'{r["method"]}: {r["evidence"]} {r["responsible"]}. Approver: {r["approver"]}. {r["thresholds"]}. Status: {r["status"]}.')
+             for r in model["acceptance"]]))
     if model["integrations"]:
         columns = ("Requirement ID", "Source and target", "Process and data", "Vendor interface response")
         if workbook:
             columns += ("Frequency", "Owner", "Error handling and reconciliation", "Security", "Proposed technology", "Release dependencies")
         sections.append(table("Integration response matrix", columns,
-            [(i, f"{source} → {target}", f"{process}. {data}.", "", *[""] * (len(columns) - 4))
+            [(i, f"{source} → {target}", f"{process}. {data}.", TBD, *[TBD] * (len(columns) - 4))
              for i, source, target, process, data in model["integrations"]]))
     sections.append(table("Proposed vendor evaluation", ("Criteria", "Proposed weight (%)", "Evaluator score (0–5)"),
-        [(key, value, "") for key, value in model["evaluation"].items()]))
+        [(key, value, TBD) for key, value in model["evaluation"].items()]))
     sections.append(table("Commercial response", ("Cost category", "One-time", "Recurring", "Currency and assumptions"),
-        [(key, "", "", "") for key in model["commercial"]]))
+        [(key, TBD, TBD, TBD) for key in model["commercial"]]))
     return "\n\n".join(sections)

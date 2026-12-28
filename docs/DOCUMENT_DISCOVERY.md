@@ -2,7 +2,7 @@
 
 ## Current rollout
 
-Set `DOCUMENT_DISCOVERY_ENABLED=true` to expose RFP discovery in the existing authenticated chat. The default is off. The user starts with a creation request that names an RFP; general RFP questions continue through regular chat. A discovery session belongs to one user and chat, survives reloads, and uses optimistic version checks for questionnaire updates.
+Set `DOCUMENT_DISCOVERY_ENABLED=true` to expose RFP discovery in the existing authenticated chat. The code default is off; both `.env` templates switch it on. The user starts with a creation request that names an RFP; general RFP questions continue through regular chat. A discovery session belongs to one user and chat, survives reloads, and uses optimistic version checks for questionnaire updates.
 
 The backend reads this setting at startup. Reload or restart the backend after changing it. For an explicit RFP creation request in chat, a disabled or temporarily unavailable questionnaire now produces a visible startup error. Earlier frontend builds silently sent the request to normal chat on a startup error, which could return an SAP troubleshooting response in place of the questionnaire.
 

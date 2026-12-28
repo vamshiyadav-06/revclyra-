@@ -21,7 +21,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Dict, List, Optional, Tuple
 
-from sqlalchemy import insert, select
+from sqlalchemy import and_, func, insert, select
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
@@ -33,9 +33,11 @@ from backend.app.ingestion.perf import (
     IngestionPerfTracker, bind_tracker, get_active_tracker, is_perf_enabled, measure_active,
 )
 from backend.app.models.chunk import DocumentChunk
-from backend.app.models.chunk_embedding import ChunkEmbedding  # noqa: F401  (table must be mapped)
+from backend.app.models.chunk_embedding import ChunkEmbedding
 from backend.app.models.document import Document
-from backend.app.models.ingestion import IngestionStagedChunk, IngestionTask, TASK_COMPLETED, utcnow
+from backend.app.models.ingestion import (
+    IngestionStagedChunk, IngestionStagedEmbedding, IngestionTask, TASK_COMPLETED, utcnow,
+)
 from backend.app.security.log_safety import privacy_fingerprint
 from backend.app.services.document_extractor import (
     PDFPageLimitError, clean_knowledge_text, extract_document, extract_knowledge_pdf_pages, extract_pdf_pages,
@@ -43,6 +45,7 @@ from backend.app.services.document_extractor import (
 )
 from backend.app.services.document_service import bind_document_metadata_cache, document_service
 from backend.app.services.embedding_service import embedding_service
+from backend.app.services.embedding_profiles import get_profile
 from backend.app.services.embedding_storage import build_active_profile_rows
 from backend.app.services.sap_release import record_document_release
 
@@ -460,7 +463,118 @@ def _process_whole(db: Session, task: IngestionTask, document: Document, path: P
     _commit(db, task, ctx)
 
 
-def _promote(db: Session, task: IngestionTask, document: Document, ctx: TaskContext) -> int:
+def _profile_match(model, profile):
+    """SQL conditions for a stored vector made by exactly this profile (the same fields retrieval compares)."""
+    return (
+        model.embedding_key == profile.key,
+        model.model_name == profile.model,
+        model.model_revision == profile.revision,
+        model.embedding_version == profile.version,
+        model.dimensions == profile.dimensions,
+        model.preprocessing == profile.preprocessing,
+    )
+
+
+def _staged_embedding(staged_chunk_id: str, task_id: str, profile, vector) -> IngestionStagedEmbedding:
+    return IngestionStagedEmbedding(
+        staged_chunk_id=staged_chunk_id, task_id=task_id, embedding_key=profile.key, model_name=profile.model,
+        model_revision=profile.revision, embedding_version=profile.version, dimensions=profile.dimensions,
+        preprocessing=profile.preprocessing, embedding=vector,
+    )
+
+
+def _build_staged_profile_vectors(db: Session, task: IngestionTask, document: Document, ctx: TaskContext,
+                                  profile, staged_rows, tracker) -> None:
+    """Makes sure every staged chunk has a saved vector of the active profile, embedding only what is missing."""
+    total = len(staged_rows)
+    # Vectors saved by an earlier run under another profile (or another revision of it) can never be stored.
+    db.query(IngestionStagedEmbedding).filter(
+        IngestionStagedEmbedding.task_id == task.id, ~and_(*_profile_match(IngestionStagedEmbedding, profile)),
+    ).delete(synchronize_session=False)
+    done = set(db.execute(
+        select(IngestionStagedEmbedding.staged_chunk_id).where(IngestionStagedEmbedding.task_id == task.id)
+    ).scalars())
+    pending = [row for row in staged_rows if row.id not in done]
+
+    reused = 0
+    if pending:
+        # Text that did not change since the version being replaced keeps its vector (same profile, same text, same
+        # vector: the profile embeds the chunk text alone). Read before anything is replaced.
+        live = {}
+        for text, vector in db.execute(
+            select(DocumentChunk.chunk_text, ChunkEmbedding.embedding)
+            .join(ChunkEmbedding, ChunkEmbedding.chunk_id == DocumentChunk.id)
+            .where(DocumentChunk.document_id == document.id, *_profile_match(ChunkEmbedding, profile))
+        ):
+            live.setdefault(text, vector)
+        if live:
+            still_pending = []
+            for row in pending:
+                vector = live.get(row.chunk_text)
+                if vector is None:
+                    still_pending.append(row)
+                else:
+                    db.add(_staged_embedding(row.id, task.id, profile, vector))
+                    reused += 1
+            pending = still_pending
+            if reused:
+                _commit(db, task, ctx)
+    if tracker:
+        tracker.profile_embeddings_reused += len(done) + reused
+    if done or reused:
+        logger.info("task=%s search vectors: %d saved earlier, %d reused, %d to make",
+                    task.id[:8], len(done), reused, len(pending))
+
+    made = total - len(pending)
+    for offset in range(0, len(pending), EMBED_BATCH_SIZE):
+        if offset:
+            _checkpoint(ctx)  # the first batch follows the checkpoint run_task makes just before _promote
+        task.stage = f"Creating search vectors {made} of {total}"
+        document.stage = task.stage
+        _commit(db, task, ctx)
+        # build_active_profile_rows reads only .id and .chunk_text.
+        batch = [SimpleNamespace(id=row.id, chunk_text=row.chunk_text)
+                 for row in pending[offset: offset + EMBED_BATCH_SIZE]]
+        t_wait = time.perf_counter() if tracker else 0.0
+        EMBED_LOCK.acquire()
+        if tracker:
+            tracker.add_stage("profile_embedding_lock_wait_s", time.perf_counter() - t_wait)
+        try:
+            t_emb = time.perf_counter() if tracker else 0.0
+            rows = build_active_profile_rows(batch)
+            if tracker:
+                tracker.add_stage("profile_embedding_s", time.perf_counter() - t_emb)
+                tracker.profile_embeddings_generated += len(batch)
+        finally:
+            EMBED_LOCK.release()
+        wanted = {item.id for item in batch}
+        if len(rows) != len(batch) or {row.chunk_id for row in rows} != wanted:
+            raise RuntimeError(f"Embedding profile {profile.key} returned vectors for the wrong chunks.")
+        for row in rows:
+            db.add(_staged_embedding(row.chunk_id, task.id, profile, row.embedding))
+        made += len(batch)
+        _commit(db, task, ctx)  # this batch is now kept even if the worker stops
+
+
+def _store_staged_profile_vectors(db: Session, task: IngestionTask, document: Document, profile) -> int:
+    """Copies the saved vectors to chunk_embeddings (the staged chunk id is the live chunk id); returns the count."""
+    columns = ("id", "staged_chunk_id", "embedding_key", "model_name", "model_revision", "embedding_version",
+               "dimensions", "preprocessing", "embedding")
+    targets = ("id", "chunk_id", "embedding_key", "model_name", "model_revision", "embedding_version",
+               "dimensions", "preprocessing", "embedding")
+    source = select(*[getattr(IngestionStagedEmbedding, c) for c in columns]).where(
+        IngestionStagedEmbedding.task_id == task.id, *_profile_match(IngestionStagedEmbedding, profile),
+    )
+    db.execute(insert(ChunkEmbedding).from_select([getattr(ChunkEmbedding, c) for c in targets], source))
+    return db.execute(
+        select(func.count()).select_from(ChunkEmbedding)
+        .join(DocumentChunk, DocumentChunk.id == ChunkEmbedding.chunk_id)
+        .where(DocumentChunk.document_id == document.id, *_profile_match(ChunkEmbedding, profile))
+    ).scalar_one()
+
+
+def _promote(db: Session, task: IngestionTask, document: Document, ctx: TaskContext,
+             processed_hash: Optional[str] = None, processed_size: Optional[int] = None) -> int:
     """Replaces the document's live chunks with the staged ones in one transaction and verifies the count."""
     tracker = get_active_tracker()
     expected = task.chunks_staged
@@ -471,25 +585,16 @@ def _promote(db: Session, task: IngestionTask, document: Document, ctx: TaskCont
     if len(staged_rows) != expected:
         raise RuntimeError(f"Staged chunk count {len(staged_rows)} does not match checkpoint {expected}.")
 
-    # Candidate-profile vectors are computed before the write transaction (embedding is the slow part).
-    profile_rows = []
+    # Candidate-profile (BGE-M3) vectors are the slow part: about one chunk a second on a laptop CPU. Each batch is
+    # saved as it is made (ingestion_staged_embeddings), so a pause, a restart or a lost worker keeps the finished
+    # batches and the resumed task embeds only the rest. Vectors of unchanged text are copied from the document's
+    # current version instead of being made again. The stage shows the count after every batch, and every batch is a
+    # checkpoint, so pause, cancel and shutdown take effect within one batch. Nothing becomes searchable before the
+    # final transaction below.
+    profile = None
     if settings.RAG_DENSE_EMBEDDING_PROFILE != "minilm":
-        for offset in range(0, len(staged_rows), EMBED_BATCH_SIZE):
-            # build_active_profile_rows reads only .id and .chunk_text (the staged id becomes the chunk id).
-            batch = [SimpleNamespace(id=row.id, chunk_text=row.chunk_text)
-                     for row in staged_rows[offset: offset + EMBED_BATCH_SIZE]]
-            t_wait = time.perf_counter() if tracker else 0.0
-            EMBED_LOCK.acquire()
-            if tracker:
-                tracker.add_stage("embedding_lock_wait_s", time.perf_counter() - t_wait)
-            try:
-                t_emb = time.perf_counter() if tracker else 0.0
-                rows = build_active_profile_rows(batch)
-                if tracker:
-                    tracker.add_stage("embedding_s", time.perf_counter() - t_emb)
-                profile_rows.extend(rows)
-            finally:
-                EMBED_LOCK.release()
+        profile = get_profile(settings.RAG_DENSE_EMBEDDING_PROFILE)
+        _build_staged_profile_vectors(db, task, document, ctx, profile, staged_rows, tracker)
 
     with measure_active("db_insert_commit_s"):
         task.stage = "Storing vectors..."
@@ -502,15 +607,23 @@ def _promote(db: Session, task: IngestionTask, document: Document, ctx: TaskCont
             .where(IngestionStagedChunk.task_id == task.id).order_by(IngestionStagedChunk.chunk_index)
         )
         db.execute(insert(DocumentChunk).from_select([getattr(DocumentChunk, c) for c in columns], source))
-        if profile_rows:
-            db.add_all(profile_rows)
-            db.flush()
         verified = db.query(DocumentChunk).filter(DocumentChunk.document_id == document.id).count()
         if verified != expected:
             raise RuntimeError(f"Vector database verification failed: expected {expected} chunks, found {verified}.")
+        if profile is not None:
+            stored = _store_staged_profile_vectors(db, task, document, profile)
+            if stored != expected:
+                raise RuntimeError(
+                    f"Search vector verification failed: expected {expected} {profile.key} vectors, found {stored}."
+                )
         db.query(IngestionStagedChunk).filter(IngestionStagedChunk.task_id == task.id).delete(synchronize_session=False)
 
         now = utcnow()
+        if processed_hash:
+            # Recorded with the chunks it describes, in the same transaction (see task_queue.select_target_documents).
+            document.file_hash = processed_hash
+            if processed_size is not None:
+                document.file_size_bytes = processed_size
         document.status = "completed"
         document.stage = "Indexed"
         document.vector_indexed = True
@@ -607,12 +720,16 @@ def _run_task(task_id: str, session_factory, ctx: TaskContext, retry_now: bool) 
             logger.info("task=%s document_ref=%s file size changed since checkpoint; restarting from page 1",
                         task_ref, doc_ref)
             db.query(IngestionStagedChunk).filter(IngestionStagedChunk.task_id == task.id).delete(synchronize_session=False)
-            document.file_hash = document_service.compute_file_hash(path)
-            document.file_size_bytes = path.stat().st_size
+            document.file_size_bytes = path.stat().st_size  # the hash is recorded at promote (processed_hash)
             task.chunks_staged = 0
             task.next_page = 1
             task.total_pages = 0
             _commit(db, task, ctx)
+
+        # The version this attempt reads. A completed document still carries the hash of the version its live
+        # chunks hold; the new hash is stored only when the replacement is promoted.
+        processed_hash = document_service.compute_file_hash(path)
+        processed_size = path.stat().st_size
 
         use_cache = bool(getattr(settings, "INGESTION_EMBED_CACHE_ENABLED", True))
         if use_cache:
@@ -632,7 +749,7 @@ def _run_task(task_id: str, session_factory, ctx: TaskContext, retry_now: bool) 
         _USE_CACHE_LOCAL.enabled = use_cache
         try:
             with bind_tracker(tracker), bind_document_metadata_cache(
-                document.filename, document.file_hash or "", str(document.id)
+                document.filename, processed_hash or document.file_hash or "", str(document.id)
             ):
                 if path.suffix.lower() == ".pdf":
                     _process_pdf(db, task, document, path, ctx)
@@ -644,7 +761,8 @@ def _run_task(task_id: str, session_factory, ctx: TaskContext, retry_now: bool) 
         if task.chunks_staged == 0:
             raise PermanentError("NO_READABLE_TEXT")
         _checkpoint(ctx)
-        verified = _promote(db, task, document, ctx)
+        with bind_tracker(tracker):  # the search-vector step and the final store belong in the timing record too
+            verified = _promote(db, task, document, ctx, processed_hash=processed_hash, processed_size=processed_size)
         logger.info("task=%s document_ref=%s indexed (%d chunks verified)", task_ref, doc_ref, verified)
         try:
             ctx.on_index_changed()

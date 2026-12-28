@@ -41,6 +41,16 @@ def packing_on(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _builder_without_token_optimizer():
+    # These tests pin the prompt builder's own evidence packing and trimming; the token optimizer (which selects
+    # and compresses the evidence before the builder runs) is covered by test_token_optimizer.py.
+    from backend.app.services.token_optimizer.config import optimizer_config
+    optimizer_config.set_for_tests({"mode": "off"})
+    yield
+    optimizer_config.set_for_tests(None)
+
+
+@pytest.fixture(autouse=True)
 def _no_answer_style_classifier(monkeypatch):
     # _format_guidance may route the question; never let it reach a classifier model.
     monkeypatch.setattr(settings, "ANSWER_STYLE_LLM_CLASSIFIER_ENABLED", False)

@@ -10,6 +10,7 @@ import base64
 import io
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -150,6 +151,10 @@ def _call_vision_models(data_uri: str) -> Tuple[Optional[str], Optional[str]]:
             logger.warning("[Vision: %s] Client initialization failed: %s", provider, exc)
             continue
         for model in models:
+            from backend.app.services.llm_resources.manager import resource_manager
+            if not resource_manager.acquire_call(provider, model, (len(VISION_SYSTEM_PROMPT) + len(VISION_USER_PROMPT)) // 4
+                                                 + len(data_uri) // 1000 + 2048):
+                continue  # no shared capacity for this provider now (its quota window or concurrency is full)
             try:
                 from backend.app.services.audit_log import record
                 record(
@@ -159,6 +164,7 @@ def _call_vision_models(data_uri: str) -> Tuple[Optional[str], Optional[str]]:
                              "estimated_image_bytes": len(data_uri) * 3 // 4,
                              "redaction_counts": {}, "image_payload_redacted": False},
                 )
+                started = time.perf_counter()
                 response = client.chat.completions.create(
                     model=model,
                     messages=messages,
@@ -168,12 +174,32 @@ def _call_vision_models(data_uri: str) -> Tuple[Optional[str], Optional[str]]:
                 content = (response.choices[0].message.content or "") if response.choices else ""
                 content = _THINK_RE.sub("", content).strip()
                 if content:
+                    _report_vision_success(provider, model, started, response, content)
                     logger.info("[Vision: %s] Image analysed with model %s", provider, model)
                     return content, model
                 logger.warning("[Vision: %s] Model %s returned empty content.", provider, model)
             except Exception as exc:
+                _report_vision_failure(provider, model, exc)
                 logger.warning("[Vision: %s] Model %s failed (%s).", provider, model, str(exc)[:160])
     return None, None
+
+
+def _report_vision_success(provider: str, model: str, started: float, response: Any, content: str) -> None:
+    """Usage metrics for an image analysis call (text prompt estimate; the image itself is not counted)."""
+    try:
+        from backend.app.services.llm_service import LLMService
+        LLMService._report_success(provider, model, round((time.perf_counter() - started) * 1000, 1), response,
+                                   VISION_SYSTEM_PROMPT + VISION_USER_PROMPT, content)
+    except Exception as exc:  # monitoring never breaks an analysis
+        logger.warning("[Vision] usage not recorded (%s)", type(exc).__name__)
+
+
+def _report_vision_failure(provider: str, model: str, error: BaseException) -> None:
+    try:
+        from backend.app.services import llm_monitor
+        llm_monitor.call_failed(provider, model, error)
+    except Exception as exc:
+        logger.warning("[Vision] failure not recorded (%s)", type(exc).__name__)
 
 
 def _split_detected_question(analysis: str) -> Tuple[str, Optional[str]]:

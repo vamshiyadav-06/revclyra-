@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from backend.app.config import settings
 from backend.app.services.context_packing_service import context_packing_service
 from backend.app.services.rag_stages import deadline
+from backend.app.services.rag_stages.business_intent import BusinessIntent, focused_query
 from backend.app.services.rag_stages.evidence_quality import EvidenceAssessment, MissingItem, _rank_score
 from backend.app.services.rag_stages.trace import StageTrace
 from backend.app.services.retrieval_service import RetrievalService
@@ -79,7 +80,7 @@ def keyword_variant(text: str) -> str:
 
 def corrective_plan(
     query: str, missing: List[MissingItem], max_queries: int = MAX_CORRECTIVE_QUERIES, *,
-    first_round: Iterable[str] = (), weak_confidence: bool = False,
+    first_round: Iterable[str] = (), weak_confidence: bool = False, intent: Optional[BusinessIntent] = None,
 ) -> List[Tuple[str, str]]:
     """(follow-up query, question part it answers) pairs, most useful first; see corrective_queries. The part is
     the uncovered part's own text for a part-specific follow-up, otherwise the question."""
@@ -102,13 +103,15 @@ def corrective_plan(
         if item.kind == "aspect" and item.value:
             add(keyword_variant(item.value), item.value)
     if weak_confidence:
+        if intent and (variant := keyword_variant(asked)):
+            add(focused_query(variant, intent), query)
         add(keyword_variant(asked), query)
     return plan[:max_queries]
 
 
 def corrective_queries(
     query: str, missing: List[MissingItem], max_queries: int = MAX_CORRECTIVE_QUERIES, *,
-    first_round: Iterable[str] = (), weak_confidence: bool = False,
+    first_round: Iterable[str] = (), weak_confidence: bool = False, intent: Optional[BusinessIntent] = None,
 ) -> List[str]:
     """Follow-up queries, most useful first: each missing identifier or module joined to the question, then the
     keyword_variant of each uncovered question part, then, when `weak_confidence`, the keyword_variant of the
@@ -117,7 +120,7 @@ def corrective_queries(
     such a follow-up would retrieve exactly what the first round did and could never add evidence. No repeats, at
     most max_queries."""
     return [q for q, _part in corrective_plan(
-        query, missing, max_queries, first_round=first_round, weak_confidence=weak_confidence)]
+        query, missing, max_queries, first_round=first_round, weak_confidence=weak_confidence, intent=intent)]
 
 
 def merge_passages(existing: List[Dict[str, Any]], found: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -158,6 +161,7 @@ def run_corrective_round(
     first_round: Iterable[str] = (),
     weak_confidence: bool = False,
     part_scores: Optional[Dict[str, float]] = None,
+    intent: Optional[BusinessIntent] = None,
 ) -> List[Dict[str, Any]]:
     """One follow-up round. Returns `passages` merged with whatever the follow-up queries found, each new
     passage tagged corrective=True and with the question part it answers (the part's own text for an
@@ -176,7 +180,7 @@ def run_corrective_round(
     queried = queried if queried is not None else set()
     found: List[Dict[str, Any]] = []
     plan = corrective_plan(
-        query, assessment.missing, max_queries, first_round=first_round, weak_confidence=weak_confidence)
+        query, assessment.missing, max_queries, first_round=first_round, weak_confidence=weak_confidence, intent=intent)
     for follow_up, part in plan:
         if follow_up in queried:
             continue

@@ -11,6 +11,7 @@ The result must be re-verified by the caller before publication.
 import re
 from typing import Any, Dict, List, Optional, Set
 
+from backend.app.services.answer_publication import prose_lines, prune_empty_structure, split_answer_sentences
 from backend.app.services.evidence_markers import MARKER_PATTERN, remove_invalid_markers
 
 _BULLET = re.compile(r"^(\s*(?:[*\-]|\d+[.)])\s+)")
@@ -36,24 +37,14 @@ _USER_MESSAGES = {
 def _normalize(sentence: str) -> str:
     text = MARKER_PATTERN.sub("", sentence)
     text = _BULLET.sub("", text)
-    return re.sub(r"\s+", " ", text).strip()
+    # Claim extraction can consume a leading Markdown asterisk when splitting a line.
+    return re.sub(r"\s+", " ", text).strip(" *")
 
 
 def _split_keep(line: str) -> List[str]:
     # Same boundaries the verifier uses, after moving trailing markers before punctuation.
     line = re.sub(r"([.!?])\s*((?:\[E\d{1,3}(?:\s*,\s*E\d{1,3})*\]\s*)+)", lambda m: f" {m.group(2).strip()}{m.group(1)} ", line)
-    return [p for p in re.split(r"(?<=[.!?])\s+", line) if p.strip()]
-
-
-def _drop_orphan_headings(lines: List[str]) -> List[str]:
-    out: List[str] = []
-    for i, line in enumerate(lines):
-        if _HEADING.match(line):
-            following = next((l for l in lines[i + 1:] if l.strip()), None)
-            if following is None or _HEADING.match(following):
-                continue
-        out.append(line)
-    return out
+    return [part for part in split_answer_sentences(line) if part.strip()]
 
 
 def apply_guard(
@@ -63,6 +54,7 @@ def apply_guard(
     allowed_evidence_ids: Optional[Set[str]] = None,
     clarification_question: Optional[str] = None,
     evidence_needed: Optional[List[str]] = None,
+    include_notes: bool = True,
 ) -> Dict[str, Any]:
     failures = list(verification.get("critical_failures") or [])
     contradicted = set(verification.get("contradicted_claims") or [])
@@ -72,10 +64,31 @@ def apply_guard(
 
     removed: List[str] = []
     kept_lines: List[str] = []
-    for line in (answer or "").split("\n"):
+    code: List[str] = []
+
+    def flush_code() -> None:
+        if any(_normalize(part) in failing_claims for row in code for part in _split_keep(row)):
+            removed.extend(code)
+        else:
+            kept_lines.extend(code)
+        code.clear()
+
+    for line, protected in prose_lines(answer or ""):
+        if protected:
+            code.append(line)
+            continue
+        if code:
+            flush_code()
         stripped = line.strip()
-        if not stripped or _HEADING.match(line) or stripped.startswith("|---"):
+        if not stripped or stripped.startswith("|---"):
             kept_lines.append(line)
+            continue
+        if heading := _HEADING.match(line):
+            label = line[heading.end():]
+            if _normalize(label) not in failing_claims and _normalize(line) not in failing_claims:
+                kept_lines.append(line)
+            else:
+                removed.append(stripped)
             continue
         if stripped.startswith("|"):
             if _normalize(stripped.strip("|")) in failing_claims or _normalize(stripped) in failing_claims:
@@ -91,11 +104,14 @@ def apply_guard(
         removed.extend(s for s in segments if _normalize(s) in failing_claims)
         if kept:
             kept_lines.append(prefix + " ".join(s.strip() for s in kept))
+    if code:
+        flush_code()
 
-    body = "\n".join(_drop_orphan_headings(kept_lines)).strip()
-    body = re.sub(r"\n{3,}", "\n\n", body)
+    body = prune_empty_structure("\n".join(kept_lines)).strip()
     if allowed_evidence_ids is not None:
         body = remove_invalid_markers(body, allowed_evidence_ids)
+    if not include_notes:
+        return {"answer": body, "applied": True, "removed_claims": removed}
 
     notes: List[str] = []
     unsafe_claims = {_normalize(f["claim"]) for f in failures if f.get("status") == "unsafe_procedure" and f.get("claim")}

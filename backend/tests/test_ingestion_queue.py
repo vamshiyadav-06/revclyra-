@@ -166,6 +166,21 @@ def _staged(task_id):
         return db.query(IngestionStagedChunk).filter(IngestionStagedChunk.task_id == task_id).count()
 
 
+def _staged_vectors(task_id):
+    from backend.app.models.ingestion import IngestionStagedEmbedding
+
+    with SessionLocal() as db:
+        return db.query(IngestionStagedEmbedding).filter(IngestionStagedEmbedding.task_id == task_id).count()
+
+
+def _profile_vectors(doc_id, key="bge_m3"):
+    from backend.app.models.chunk_embedding import ChunkEmbedding
+
+    with SessionLocal() as db:
+        return db.query(ChunkEmbedding).join(DocumentChunk, DocumentChunk.id == ChunkEmbedding.chunk_id).filter(
+            DocumentChunk.document_id == doc_id, ChunkEmbedding.embedding_key == key).count()
+
+
 def _ctx(worker="w-test", stop_after_checks=None):
     """Context whose check_control asks the task to stop ("release") from the n-th check on."""
     state = {"checks": 0}
@@ -232,6 +247,305 @@ def test_ingestion_and_chat_reuse_the_same_pinned_profile_encoder(kb, monkeypatc
             assert np.allclose(row.embedding, expected, atol=1e-6)
     assert sum(call.get("revision") == profile.revision for call in calls) == 1
     assert len(calls) == (2 if cached_encoder_check else 1)
+
+
+def _fake_profile_rows(batch):
+    """What build_active_profile_rows returns for a batch, without loading BGE-M3."""
+    from backend.app.models.chunk_embedding import ChunkEmbedding
+    from backend.app.services.embedding_profiles import get_profile
+
+    profile = get_profile(settings.RAG_DENSE_EMBEDDING_PROFILE)
+    return [ChunkEmbedding(chunk_id=item.id, embedding_key=profile.key, model_name=profile.model,
+                           model_revision=profile.revision, embedding_version=profile.version,
+                           dimensions=profile.dimensions, preprocessing=profile.preprocessing,
+                           embedding=[0.01 * (i + 1)] * profile.dimensions)
+            for i, item in enumerate(batch)]
+
+
+def _run_with_stub_search_vectors(kb, monkeypatch, name, seen=None):
+    """Runs one document with the BGE-M3 profile on, stubbing the slow search-vector builder (batches of 2)."""
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    monkeypatch.setattr(executor_module, "EMBED_BATCH_SIZE", 2)
+    doc_id = kb.add(name, pdf_pages=3)
+    job_id, _, _ = _enqueue([doc_id])
+    task_id = _claim(job_id)
+
+    def stub_rows(batch):
+        time.sleep(0.01)
+        if seen is not None:
+            with SessionLocal() as db:  # what the progress panel would read right now
+                task = db.get(IngestionTask, task_id)
+                seen.append((task.stage, db.get(Document, doc_id).stage))
+        return _fake_profile_rows(batch)
+
+    monkeypatch.setattr(executor_module, "build_active_profile_rows", stub_rows)
+    ctx, holder = _ctx()
+    holder["id"] = task_id
+    assert run_task(task_id, SessionLocal, ctx) == "completed"
+    return doc_id
+
+
+def test_search_vector_step_reports_live_progress(kb, monkeypatch):
+    # The BGE-M3 step can take many minutes on a CPU; the panel must not keep showing "Processed pages N of N".
+    seen = []
+    doc_id = _run_with_stub_search_vectors(kb, monkeypatch, "progress.pdf", seen)
+    total = len(_chunks(doc_id))
+    assert total > 2  # several batches of 2
+    batches = (total + 1) // 2
+    assert len(seen) == batches
+    expected = [f"Creating search vectors {min(i * 2, total)} of {total}" for i in range(batches)]
+    assert [task_stage for task_stage, _ in seen] == expected
+    assert [doc_stage for _, doc_stage in seen] == expected
+    assert _task(doc_id).stage == "Indexed" and _doc(doc_id).stage == "Indexed"
+
+
+def test_search_vector_step_is_counted_in_the_timing_record(kb, monkeypatch):
+    from backend.app.ingestion.perf import register_perf_sink, unregister_perf_sink
+
+    monkeypatch.setattr(settings, "INGESTION_PERF_ENABLED", True)
+    summaries = []
+    register_perf_sink(summaries.append)
+    try:
+        doc_id = _run_with_stub_search_vectors(kb, monkeypatch, "timing.pdf")
+    finally:
+        unregister_perf_sink(summaries.append)
+    total = len(_chunks(doc_id))
+    summary = summaries[-1]
+    assert summary["status"] == "completed"
+    # The BGE-M3 step has its own figures, so embedding_s keeps meaning the first (staging) pass only.
+    assert summary["profile_embeddings_generated"] == total
+    assert summary["profile_embedding_s"] >= 0.01 * ((total + 1) // 2) * 0.9
+    assert summary["profile_embedding_lock_wait_s"] >= 0
+    assert summary["profile_embeddings_per_sec"] > 0
+    assert summary["db_insert_commit_s"] > 0  # the final store is timed too
+
+
+def test_pause_takes_effect_between_search_vector_batches(kb, monkeypatch):
+    # A pause pressed during the (long) BGE-M3 step used to wait until every batch was done.
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    monkeypatch.setattr(executor_module, "EMBED_BATCH_SIZE", 2)
+    doc_id = kb.add("pause-vectors.pdf", pdf_pages=3)
+    job_id, _, _ = _enqueue([doc_id])
+    task_id = _claim(job_id)
+    batches = []
+    monkeypatch.setattr(executor_module, "build_active_profile_rows",
+                        lambda batch: batches.append(len(batch)) or _fake_profile_rows(batch))
+
+    def check_control():  # the admin presses Pause once the first batch is done
+        if batches:
+            return "pause"
+        with SessionLocal() as db:
+            action = tq.renew_lease(db, task_id, "w-test")
+        return None if action == "run" else action
+
+    assert run_task(task_id, SessionLocal, TaskContext("w-test", check_control=check_control)) == "paused"
+    assert len(batches) == 1  # stopped at the next batch, not after all of them
+    task = _task(doc_id)
+    assert (task.status, task.attempts, task.stage) == ("queued", 0, "Paused after page 3 of 3")
+    assert task.chunks_staged > 2 and _staged(task_id) == task.chunks_staged  # pages are not read again
+    assert _chunks(doc_id) == []  # nothing half-stored
+    assert _doc(doc_id).status == "pending"
+
+    assert _staged_vectors(task_id) == 2  # the finished batch is kept
+
+    # Resuming makes only the missing search vectors and stores the document.
+    assert _claim(job_id) == task_id
+    ctx, holder = _ctx()
+    holder["id"] = task_id
+    batches.clear()
+    assert run_task(task_id, SessionLocal, ctx) == "completed"
+    assert sum(batches) == task.chunks_staged - 2
+    assert _profile_vectors(doc_id) == task.chunks_staged and _staged_vectors(task_id) == 0
+    assert len(_chunks(doc_id)) == task.chunks_staged and _staged(task_id) == 0
+
+
+def _live_profile_vectors(doc_id, key="bge_m3"):
+    """chunk text -> stored profile vector of the document's live version."""
+    from backend.app.models.chunk_embedding import ChunkEmbedding
+
+    with SessionLocal() as db:
+        rows = db.query(DocumentChunk.chunk_text, ChunkEmbedding.embedding).join(
+            ChunkEmbedding, ChunkEmbedding.chunk_id == DocumentChunk.id).filter(
+            DocumentChunk.document_id == doc_id, ChunkEmbedding.embedding_key == key).all()
+    return {text: np.asarray(vector) for text, vector in rows}
+
+
+def test_a_failed_search_vector_batch_keeps_the_finished_ones_for_the_retry(kb, monkeypatch):
+    # A crash or an error in the long BGE-M3 step used to throw away every vector made so far.
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    monkeypatch.setattr(executor_module, "EMBED_BATCH_SIZE", 2)
+    doc_id = kb.add("retry-vectors.pdf", pdf_pages=3)
+    job_id, _, _ = _enqueue([doc_id])
+    task_id = _claim(job_id)
+    batches = []
+
+    def flaky(batch):
+        batches.append(len(batch))
+        if len(batches) == 2:
+            raise RuntimeError("model ran out of memory")
+        return _fake_profile_rows(batch)
+
+    monkeypatch.setattr(executor_module, "build_active_profile_rows", flaky)
+    ctx, holder = _ctx()
+    holder["id"] = task_id
+    assert run_task(task_id, SessionLocal, ctx) == "retry"
+    task = _task(doc_id)
+    assert task.status == "retry_wait" and task.chunks_staged > 2
+    assert _staged_vectors(task_id) == 2  # the first batch was saved before the second failed
+    assert _chunks(doc_id) == [] and _profile_vectors(doc_id) == 0  # nothing half-stored
+
+    with SessionLocal() as db:
+        db.query(IngestionTask).filter(IngestionTask.id == task_id).update({"next_attempt_at": utcnow()})
+        db.commit()
+    assert _claim(job_id) == task_id
+    batches.clear()
+    monkeypatch.setattr(executor_module, "build_active_profile_rows",
+                        lambda batch: batches.append(len(batch)) or _fake_profile_rows(batch))
+    ctx, holder = _ctx()
+    holder["id"] = task_id
+    assert run_task(task_id, SessionLocal, ctx) == "completed"
+    assert sum(batches) == task.chunks_staged - 2  # only the missing vectors were made
+    assert len(_chunks(doc_id)) == task.chunks_staged
+    assert _profile_vectors(doc_id) == task.chunks_staged and _staged_vectors(task_id) == 0
+
+
+_TOPICS = ("Alpha", "Bravo", "Charlie", "Delta")
+
+
+def _make_distinct_pdf(path, pages):
+    """Like _make_pdf, but every page's chunk text differs (page numbers are stripped as noise)."""
+    import pymupdf as fitz
+    document = fitz.open()
+    for topic in _TOPICS[:pages]:
+        page = document.new_page()
+        page.insert_textbox(fitz.Rect(36, 36, 560, 800),
+                            f"{PAGE_TEXT} Topic {topic} covers the {topic} settlement rules.", fontsize=9)
+    document.save(str(path))
+    document.close()
+
+
+def test_reprocessing_reuses_the_search_vectors_of_unchanged_text(kb, monkeypatch):
+    from backend.app.ingestion.perf import register_perf_sink, unregister_perf_sink
+
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    monkeypatch.setattr(settings, "INGESTION_PERF_ENABLED", True)
+    embedded = []
+    monkeypatch.setattr(executor_module, "build_active_profile_rows",
+                        lambda batch: embedded.extend(item.chunk_text for item in batch) or _fake_profile_rows(batch))
+    doc_id = kb.add("reuse.pdf", content="placeholder")
+    _make_distinct_pdf(kb.dir / "reuse.pdf", 3)
+    job_id, _, _ = _enqueue([doc_id])
+    drain_job_inline(job_id)
+    first = _live_profile_vectors(doc_id)
+    assert len(first) == len(_chunks(doc_id)) == len(embedded) == 3  # one distinct chunk a page
+    assert len({float(vector[0]) for vector in first.values()}) == 3  # and the stub gave each its own vector
+
+    # The same file again: every vector is copied from the current version, none is made again.
+    embedded.clear()
+    summaries = []
+    register_perf_sink(summaries.append)
+    try:
+        job_id, _, _ = _enqueue([doc_id])
+        drain_job_inline(job_id)
+    finally:
+        unregister_perf_sink(summaries.append)
+    assert embedded == []
+    second = _live_profile_vectors(doc_id)
+    assert second.keys() == first.keys() and all(np.allclose(second[k], first[k]) for k in first)
+    assert summaries[-1]["profile_embeddings_generated"] == 0
+    assert summaries[-1]["profile_embeddings_reused"] == len(first)
+
+    # An added page: only its text is embedded; the unchanged pages keep their vectors.
+    _make_distinct_pdf(kb.dir / "reuse.pdf", 4)
+    embedded.clear()
+    job_id, _, _ = _enqueue([doc_id])
+    drain_job_inline(job_id)
+    third = _live_profile_vectors(doc_id)
+    assert len(embedded) == 1 and "Delta" in embedded[0]
+    assert third.keys() == first.keys() | {embedded[0]}
+    assert all(np.allclose(third[k], first[k]) for k in first)
+    assert _profile_vectors(doc_id) == len(_chunks(doc_id)) == 4
+
+
+def test_vectors_of_another_profile_revision_are_never_reused(kb, monkeypatch):
+    import dataclasses
+    from backend.app.models.chunk_embedding import ChunkEmbedding
+    from backend.app.services import embedding_profiles
+
+    def use_revision(revision):
+        revised = dataclasses.replace(embedding_profiles.get_profile("bge_m3"), revision=revision)
+        monkeypatch.setitem(embedding_profiles.PROFILES, "bge_m3", revised)
+
+    def stored_revisions(doc_id):
+        with SessionLocal() as db:
+            return {row[0] for row in db.query(ChunkEmbedding.model_revision).join(
+                DocumentChunk, DocumentChunk.id == ChunkEmbedding.chunk_id).filter(DocumentChunk.document_id == doc_id)}
+
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    monkeypatch.setattr(executor_module, "EMBED_BATCH_SIZE", 2)
+    embedded = []
+    monkeypatch.setattr(executor_module, "build_active_profile_rows",
+                        lambda batch: embedded.extend(item.id for item in batch) or _fake_profile_rows(batch))
+    use_revision("a" * 40)
+    doc_id = kb.add("revision.pdf", pdf_pages=3)
+    job_id, _, _ = _enqueue([doc_id])
+    task_id = _claim(job_id)
+
+    def check_control():  # pause once the first batch (revision a) is saved
+        if embedded:
+            return "pause"
+        with SessionLocal() as db:
+            action = tq.renew_lease(db, task_id, "w-test")
+        return None if action == "run" else action
+
+    assert run_task(task_id, SessionLocal, TaskContext("w-test", check_control=check_control)) == "paused"
+    assert _staged_vectors(task_id) == 2
+    total = _task(doc_id).chunks_staged
+
+    # The pinned model revision changes before the resume: the saved batch is discarded, not stored.
+    use_revision("b" * 40)
+    with SessionLocal() as db:
+        assert tq.resume_job(db).status == "running"
+    assert _claim(job_id) == task_id
+    embedded.clear()
+    ctx, holder = _ctx()
+    holder["id"] = task_id
+    assert run_task(task_id, SessionLocal, ctx) == "completed"
+    assert len(embedded) == total
+    assert stored_revisions(doc_id) == {"b" * 40} and _profile_vectors(doc_id) == total
+
+    # And the live vectors of revision b are not copied into a revision c reprocess.
+    use_revision("c" * 40)
+    embedded.clear()
+    job_id, _, _ = _enqueue([doc_id])
+    drain_job_inline(job_id)
+    assert len(embedded) == total
+    assert stored_revisions(doc_id) == {"c" * 40}
+
+
+def test_cancelling_a_paused_reprocess_removes_its_saved_vectors(kb, monkeypatch):
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    monkeypatch.setattr(executor_module, "EMBED_BATCH_SIZE", 2)
+    batches = []
+    monkeypatch.setattr(executor_module, "build_active_profile_rows",
+                        lambda batch: batches.append(len(batch)) or _fake_profile_rows(batch))
+    doc_id = kb.add("cancel-vectors.pdf", pdf_pages=3)
+    job_id, _, _ = _enqueue([doc_id])
+    task_id = _claim(job_id)
+
+    def check_control():
+        if batches:
+            return "pause"
+        with SessionLocal() as db:
+            action = tq.renew_lease(db, task_id, "w-test")
+        return None if action == "run" else action
+
+    assert run_task(task_id, SessionLocal, TaskContext("w-test", check_control=check_control)) == "paused"
+    assert _staged_vectors(task_id) == 2
+    with SessionLocal() as db:
+        assert tq.cancel_job(db).status == "cancelled"
+    assert _task(doc_id).status == "cancelled"
+    assert _staged(task_id) == 0 and _staged_vectors(task_id) == 0
 
 
 def test_large_pdf_resumes_from_its_checkpoint_and_is_invisible_until_complete(kb, monkeypatch):
@@ -575,8 +889,15 @@ def test_disk_scan_registers_nested_files_and_skips_copies(kb):
 class _Rows:
     def __init__(self, rows):
         self.rows = rows
+        self.deferred = False
 
     def order_by(self, *_args):
+        return self
+
+    def options(self, *_args):
+        # A deferred embedding column: the rows a real session returns would carry no vectors.
+        self.deferred = True
+        self.rows = [SimpleNamespace(**{**vars(row), "embedding": None}) for row in self.rows]
         return self
 
     def count(self):
@@ -640,6 +961,63 @@ def test_a_rebuild_started_before_an_invalidation_is_not_installed():
     service.invalidate_cache()
     result = service._build_cache(session, (1, None), generation)
     assert len(result[0]) == 1 and service._cache_chunks is None
+
+
+def _ids(results):
+    return {row["chunk_id"] for row in results}
+
+
+def _service_indexing_one_chunk(monkeypatch):
+    """A MiniLM service over the stand-in session; its background refresh runs at once instead of on a timer."""
+    from contextlib import nullcontext
+    from backend.app.services import retrieval_service as retrieval_module
+
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "minilm")
+    monkeypatch.setattr(settings, "INCLUDE_SELF_AUTHORED_DOCS", True)  # the stand-in documents have no tier
+    vector = [1.0] + [0.0] * (settings.EMBEDDING_DIM - 1)
+    monkeypatch.setattr(retrieval_module.embedding_service, "embed_text", lambda text: vector)
+    monkeypatch.setattr(retrieval_module.embedding_service, "embed_batch", lambda texts, **_: [vector] * len(texts))
+    service = RetrievalService()
+    session = _Session([_chunk(0)])
+    monkeypatch.setattr(service, "schedule_index_refresh",
+                        lambda: service._refresh_index_now(lambda: nullcontext(session)))
+    return service, session
+
+
+def test_a_repeated_question_gets_the_new_chunks_after_the_worker_replaced_a_document(monkeypatch):
+    """2026-12-25 staging: a repeated question was answered from the result cache, which skipped the corpus check,
+    so it kept citing the deleted chunks of a re-processed document until some new question arrived."""
+    service, session = _service_indexing_one_chunk(monkeypatch)
+    assert _ids(service.hybrid_search(session, "billing text", top_k=3)) == {"c0"}
+
+    session.chunks[:] = [_chunk(1), _chunk(2)]  # the ingestion worker (another process) replaced the document
+    service._cache_checked_at = 0.0  # validation interval elapsed
+    service.hybrid_search(session, "billing text", top_k=3)  # asked again
+    found = _ids(service.hybrid_search(session, "billing text", top_k=3))
+    assert found - {"c1", "c2"} == set()  # the deleted chunk is not cited again (near-duplicates collapse)
+    assert found
+
+
+def test_repeated_aspect_searches_get_the_new_chunks_after_the_worker_replaced_a_document(monkeypatch):
+    service, session = _service_indexing_one_chunk(monkeypatch)
+    aspects = ["billing", "billing text"]
+    assert [_ids(found) for found in service.batch_hybrid_search(session, aspects, top_k=3)] == [{"c0"}, {"c0"}]
+
+    session.chunks[:] = [_chunk(1), _chunk(2)]
+    service._cache_checked_at = 0.0
+    service.batch_hybrid_search(session, aspects, top_k=3)
+    again = service.batch_hybrid_search(session, aspects, top_k=3)
+    assert [_ids(found) - {"c1", "c2"} for found in again] == [set(), set()]
+    assert all(again)
+
+
+def test_a_repeated_question_inside_the_validation_interval_does_not_query_the_database(monkeypatch):
+    service, session = _service_indexing_one_chunk(monkeypatch)
+    service.hybrid_search(session, "billing text", top_k=3)
+    chunk_queries = session.count_queries
+    service.hybrid_search(session, "billing text", top_k=3)
+    service.batch_hybrid_search(session, ["billing text"], top_k=3)
+    assert session.count_queries == chunk_queries  # served from the result cache, no corpus check yet
 
 
 # ----------------------------------------------------------------------------- review regressions (2026-11-26)
@@ -774,3 +1152,268 @@ def test_permanent_replacement_failure_preserves_previous_chunks(kb):
     assert {c.id for c in _chunks(doc_id)} == old_ids
     with SessionLocal() as db:
         assert db.query(IngestionStagedChunk).filter(IngestionStagedChunk.task_id == task_id).count() == 0
+
+
+# ----------------------------------------------------------------------------- stopped workers (Phase 2)
+
+@pytest.fixture
+def worker_rows():
+    """Heartbeat rows for made-up workers: name -> seconds since its last heartbeat. Removed afterwards."""
+    names = []
+
+    def beat(age_seconds, name=None):
+        name = name or f"w-{uuid.uuid4().hex[:8]}"
+        with SessionLocal() as db:
+            tq.heartbeat_worker(db, name, "external", 1, 1, None, "test-host", 1)
+            db.query(tq.IngestionWorkerHeartbeat).filter(tq.IngestionWorkerHeartbeat.id == name).update(
+                {"last_seen_at": utcnow() - timedelta(seconds=age_seconds)})
+            db.commit()
+        names.append(name)
+        return name
+
+    yield beat
+    with SessionLocal() as db:
+        db.query(tq.IngestionWorkerHeartbeat).filter(tq.IngestionWorkerHeartbeat.id.in_(names)).delete(
+            synchronize_session=False)
+        db.commit()
+
+
+def test_a_task_of_a_worker_that_stopped_sending_heartbeats_is_taken_over_before_its_lease_ends(
+        kb, monkeypatch, worker_rows):
+    # The lease is 10 minutes; a worker that has been silent for two minutes is gone, so its work restarts now.
+    monkeypatch.setattr(settings, "INGESTION_DEAD_WORKER_SECONDS", 120)
+    doc_id = kb.add("silent.txt", PAGE_TEXT)
+    job_id, _, _ = _enqueue([doc_id])
+    dead = worker_rows(0)
+    task_id = _claim(job_id, worker=dead)
+    assert _claim(job_id, worker="w-other") is None  # still beating: never taken
+
+    worker_rows(300, name=dead)  # silent for five minutes, lease still valid
+    assert _task(doc_id).lease_expires_at > utcnow()
+    assert _claim(job_id, worker="w-other") == task_id
+    task = _task(doc_id)
+    assert (task.lease_owner, task.attempts) == ("w-other", 2)  # the lost run counts as an attempt
+    with SessionLocal() as db:
+        assert tq.renew_lease(db, task_id, dead) == "lost"  # if it was only slow, it stops writing
+
+
+def test_a_task_without_a_heartbeat_row_waits_for_its_lease(kb, monkeypatch, worker_rows):
+    # Inline runs (drain_job_inline) write no heartbeat row: only the lease can tell that they stopped.
+    monkeypatch.setattr(settings, "INGESTION_DEAD_WORKER_SECONDS", 120)
+    worker_rows(300)  # some other silent worker must not matter
+    doc_id = kb.add("inline.txt", PAGE_TEXT)
+    job_id, _, _ = _enqueue([doc_id])
+    task_id = _claim(job_id, worker="inline-no-heartbeat")
+    assert _claim(job_id, worker="w-other") is None
+    _expire_lease(task_id)
+    assert _claim(job_id, worker="w-other") == task_id
+
+
+def test_the_dead_worker_rule_can_be_switched_off(kb, monkeypatch, worker_rows):
+    monkeypatch.setattr(settings, "INGESTION_DEAD_WORKER_SECONDS", 0)
+    doc_id = kb.add("off.txt", PAGE_TEXT)
+    job_id, _, _ = _enqueue([doc_id])
+    dead = worker_rows(0)
+    _claim(job_id, worker=dead)
+    worker_rows(3600 - 60, name=dead)
+    assert _claim(job_id, worker="w-other") is None
+
+
+def test_pausing_returns_a_stopped_workers_reprocess_and_keeps_the_document_searchable(
+        kb, monkeypatch, worker_rows):
+    monkeypatch.setattr(settings, "INGESTION_DEAD_WORKER_SECONDS", 120)
+    doc_id = kb.add("paused-dead.pdf", pdf_pages=3)
+    job_id, _, _ = _enqueue([doc_id])
+    drain_job_inline(job_id)
+    live = {c.id for c in _chunks(doc_id)}
+    assert live and _doc(doc_id).status == "completed"
+
+    job_id, _, _ = _enqueue([doc_id])
+    dead = worker_rows(0)
+    task_id = _claim(job_id, worker=dead)
+    assert _doc(doc_id).status == "processing"
+    worker_rows(300, name=dead)  # the worker died mid-run
+    with SessionLocal() as db:
+        assert tq.pause_job(db).status == "paused"
+
+    task = _task(doc_id)
+    assert (task.id, task.status, task.lease_owner, task.attempts) == (task_id, "queued", None, 1)
+    assert task.stage.startswith("Paused")
+    doc = _doc(doc_id)
+    assert (doc.status, doc.stage) == ("completed", "Indexed (re-processing paused)")  # not stuck at "processing"
+    assert {c.id for c in _chunks(doc_id)} == live
+
+
+def test_the_reaper_restores_a_new_documents_status_when_its_paused_task_is_returned(kb):
+    doc_id = kb.add("paused-new.txt", PAGE_TEXT)
+    job_id, _, _ = _enqueue([doc_id])
+    task_id = _claim(job_id, worker="dead")
+    with SessionLocal() as db:
+        tq.pause_job(db)
+    _expire_lease(task_id)
+    assert _claim(job_id, worker="other") is None  # claiming reaps it (the job is paused, so nothing is claimed)
+    task = _task(doc_id)
+    assert (task.status, task.lease_owner) == ("queued", None)
+    doc = _doc(doc_id)
+    assert doc.status == "pending" and doc.stage == task.stage
+
+
+def test_resuming_and_cancelling_settle_a_stopped_workers_tasks_at_once(kb, monkeypatch, worker_rows):
+    monkeypatch.setattr(settings, "INGESTION_DEAD_WORKER_SECONDS", 120)
+    first = kb.add("resume-dead.txt", PAGE_TEXT)
+    job_id, _, _ = _enqueue([first], dedicated=False)
+    dead = worker_rows(0)
+    task_id = _claim(job_id, worker=dead)
+    with SessionLocal() as db:
+        tq.pause_job(db)
+    assert _task(first).status == "running"  # the worker was alive when the job was paused
+    worker_rows(300, name=dead)  # ...and died before its next checkpoint
+    with SessionLocal() as db:
+        assert tq.resume_job(db).status == "running"
+    task = _task(first)
+    assert (task.status, task.lease_owner, task.stage) == ("queued", None, "Queued")
+    assert _claim(job_id, worker="w-other") == task_id
+
+    worker_rows(0, name="w-other")
+    worker_rows(300, name="w-other")  # this one dies too; the admin gives up on the run
+    with SessionLocal() as db:
+        assert tq.cancel_job(db).status == "cancelled"
+    assert _task(first).status == "cancelled" and _staged(task_id) == 0
+    assert _doc(first).status == "pending"
+
+
+# ----------------------------------------------------------------------------- edited files (2026-12-24 audit)
+
+def _edit_on_disk(kb, name, text):
+    (kb.dir / name).write_text(text, encoding="utf-8")
+    with SessionLocal() as db:
+        return dps.DocumentProcessingService().sync_disk_documents_with_db(db)
+
+
+def test_an_edited_file_stays_searchable_and_keeps_its_hash_until_the_new_version_is_stored(kb):
+    doc_id = kb.add("edited.txt", PAGE_TEXT)
+    drain_job_inline(_enqueue([doc_id])[0])
+    indexed = _doc(doc_id)
+    old_hash, old_ids = indexed.file_hash, {c.id for c in _chunks(doc_id)}
+    assert indexed.status == "completed" and old_ids
+
+    assert _edit_on_disk(kb, "edited.txt", PAGE_TEXT + " Revised: the billing run now posts nightly.") == 1
+    after_scan = _doc(doc_id)
+    assert after_scan.status == "completed" and after_scan.file_hash == old_hash
+    assert "current version stays searchable" in after_scan.stage
+    assert {c.id for c in _chunks(doc_id)} == old_ids
+
+    job_id, added, _ = _enqueue([doc_id], force=False)
+    assert added == 1 and _task(doc_id).previous_status == "completed"
+    drain_job_inline(job_id)
+    replaced = _doc(doc_id)
+    assert replaced.status == "completed" and replaced.file_hash != old_hash
+    assert {c.id for c in _chunks(doc_id)}.isdisjoint(old_ids)
+    with SessionLocal() as db:
+        assert db.query(Document).filter(Document.filename == "edited.txt").count() == 1
+
+
+def test_a_failed_reprocess_of_an_edited_file_keeps_the_previous_chunks_and_is_retried(kb, monkeypatch):
+    doc_id = kb.add("edit_fails.txt", PAGE_TEXT)
+    drain_job_inline(_enqueue([doc_id])[0])
+    old_hash, old_ids = _doc(doc_id).file_hash, {c.id for c in _chunks(doc_id)}
+
+    _edit_on_disk(kb, "edit_fails.txt", PAGE_TEXT + " An edit the parser cannot read.")
+
+    def unreadable(*args, **kwargs):
+        raise executor_module.PermanentError("NO_READABLE_TEXT")
+
+    monkeypatch.setattr(executor_module, "_process_whole", unreadable)
+    job_id, added, _ = _enqueue([doc_id], force=False)
+    assert added == 1
+    drain_job_inline(job_id)
+
+    assert _task(doc_id).status == "failed"
+    kept = _doc(doc_id)
+    assert kept.status == "completed" and kept.vector_indexed is True
+    assert {c.id for c in _chunks(doc_id)} == old_ids  # the previous version is still searchable
+    assert kept.file_hash == old_hash
+    with SessionLocal() as db:  # the edit is still detected, so the next run tries it again
+        assert doc_id in [d.id for d in tq.select_target_documents(db, [doc_id], False)]
+
+
+
+def test_the_base_index_skips_minilm_vectors_when_bge_m3_ranks(monkeypatch):
+    # 2026-12-24 audit: the base index loaded every 384-d MiniLM vector although the BGE-M3 profile matrix
+    # does the dense ranking; only the lexical and identifier indexes of the base index are used then.
+    monkeypatch.setattr(settings, "RAG_DENSE_BACKEND", "memory")
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    service = RetrievalService()
+    meta, matrix, token_index, *_ = service._get_cache(_Session([_chunk(0), _chunk(1)]))
+    assert matrix.shape == (2, 0)
+    assert len(meta) == 2 and "billing" in token_index  # lexical search is unaffected
+
+
+def test_a_rollback_to_minilm_rebuilds_the_base_index_with_its_vectors(monkeypatch):
+    monkeypatch.setattr(settings, "RAG_DENSE_BACKEND", "memory")
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    service = RetrievalService()
+    session = _Session([_chunk(0)])
+    assert service._get_cache(session)[1].shape[1] == 0
+
+    monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "minilm")
+    matrix = service._get_cache(session)[1]
+    assert matrix.shape == (1, settings.EMBEDDING_DIM) and float(matrix[0].sum()) != 0.0
+
+
+# ----------------------------------------------------------------------------- profile matrix refresh (2026-12-24 audit)
+
+def _profile_service(monkeypatch, backend="memory"):
+    monkeypatch.setattr(settings, "RAG_DENSE_BACKEND", backend)
+    service = RetrievalService()
+    base = ([{"chunk_id": "c0"}], np.zeros((1, 0), dtype=np.float32), {}, {}, np.ones(1), 1.0, {})
+    monkeypatch.setattr(service, "_get_cache", lambda db, force_rebuild=False: base)
+    monkeypatch.setattr(service, "_sidecar_signature", lambda db, key: (5, "newer"))
+    refreshes, builds = [], []
+    monkeypatch.setattr(service, "schedule_index_refresh", lambda: refreshes.append(1))
+    return service, base, refreshes, builds
+
+
+def test_an_out_of_date_profile_matrix_keeps_serving_and_rebuilds_in_the_background(monkeypatch):
+    service, base, refreshes, builds = _profile_service(monkeypatch)
+    old = ([{"chunk_id": "c0", "embedding_compatible": True}], np.ones((1, 1024), dtype=np.float32), *base[2:])
+    service._profile_caches["bge_m3"] = (*old, 0.0)  # validation interval long past
+    service._profile_sources["bge_m3"] = (object(), (4, "older"), "memory")  # built from an older index
+    monkeypatch.setattr(service, "_build_profile_cache", lambda *a, **k: builds.append(1))
+
+    served = service._get_profile_cache(object(), "bge_m3")
+    assert served[1] is old[1]          # the current matrix answers this request
+    assert builds == [] and refreshes == [1]  # no 1024-d reload on the request thread
+
+
+def test_a_cold_profile_matrix_is_built_once_however_many_requests_wait(monkeypatch):
+    service, base, refreshes, builds = _profile_service(monkeypatch)
+
+    def build(db, key, base_, index_version, base_is_current, backend, keep_vectors, signature, now):
+        builds.append(1)
+        time.sleep(0.1)
+        built = (base_[0], np.ones((1, 1024), dtype=np.float32), *base_[2:])
+        with service._cache_lock:
+            service._profile_caches[key] = (*built, now)
+            service._profile_sources[key] = (base_[0], signature, backend)
+        return built
+
+    monkeypatch.setattr(service, "_build_profile_cache", build)
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(service._get_profile_cache(object(), "bge_m3")))
+               for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert builds == [1] and len(results) == 4 and refreshes == []
+
+
+def test_a_matrix_built_for_another_dense_backend_is_never_served(monkeypatch):
+    service, base, refreshes, builds = _profile_service(monkeypatch, backend="pgvector_exact")
+    service._profile_caches["bge_m3"] = (base[0], np.ones((1, 1024), dtype=np.float32), *base[2:], 0.0)
+    service._profile_sources["bge_m3"] = (base[0], (4, "older"), "memory")
+    monkeypatch.setattr(service, "_build_profile_cache", lambda *a, **k: builds.append(1) or base)
+
+    assert service._get_profile_cache(object(), "bge_m3") is base
+    assert builds == [1] and refreshes == []

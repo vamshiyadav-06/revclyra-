@@ -184,17 +184,23 @@ def test_5_direct_database_update_not_recommended(bad_then_still_bad):
 
 # 6. States what evidence is needed to determine the correct procedure
 def test_6_identifies_evidence_needed(bad_then_still_bad):
+    # The guard reduced the answer; the scope is ambiguous, so the user is asked one specific question that
+    # names the information needed (2026-12-18 policy: one question, no validation footer or checklist).
     result, _ = bad_then_still_bad
     answer = result["answer"]
-    assert "Could you confirm the following" in answer
-    assert "organizational level" in answer and "SAP product and release" in answer
-    assert "which restriction are you seeing" in answer.lower()
+    assert answer.lower().count("which restriction are you seeing") == 1
+    assert "company-code, sales-area" in answer and "contract-account lock" in answer
+    assert "message or field where the block appears" in answer and "SAP product/release" in answer
+    assert "Could you confirm the following" not in answer
 
 
 # 7. Qualified answer when the block type is unknown
 def test_7_qualified_answer_when_block_type_unknown(bad_then_still_bad, good_answer):
     bad_result, _ = bad_then_still_bad
-    assert "Not confirmed by the available SAP documentation" in bad_result["answer"]
+    # Guard reasons stay in diagnostics, not in a footer; the reduced answer keeps its supported sentence.
+    assert "Not confirmed by the available SAP documentation" not in bad_result["answer"]
+    assert "central posting block [E4]" in bad_result["answer"]
+    assert bad_result["validation_audit"]["repair"]["guard_reasons"]
     good_result, calls = good_answer
     assert calls["repair_calls"] == 0
     assert good_result["answer_decision"] == "accepted"

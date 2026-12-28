@@ -529,7 +529,18 @@ def _names_purpose(clause: str, stem: re.Pattern, objects: Sequence[str]) -> boo
         return False
     core, _ = _required_objects(objects)
     terms = _evidence_terms(clause)
+    # A process noun that names the object ("dunning activities") is what tells it apart from another run of the
+    # same area ("dunning proposal run"): it must be there itself, on top of the usual half of the object words.
+    if any(noun not in terms for noun in _naming_process_nouns(objects)):
+        return False
     return 2 * sum(1 for o in core if o in terms) >= len(core)
+
+
+def _naming_process_nouns(objects: Sequence[str]) -> List[str]:
+    """Process nouns that name the object rather than qualify it: "activity" everywhere except "mass activity"
+    (a mass run). They never count toward the object-word thresholds; a caller may require them in addition."""
+    return ["activity" for i, o in enumerate(objects)
+            if o == "activity" and not (i > 0 and objects[i - 1] == "mass") and len(objects) > 1][:1]
 
 
 def _object_terms(text: str, verb_match: re.Match, identifiers: Sequence[str]) -> List[str]:

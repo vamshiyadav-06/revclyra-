@@ -11,10 +11,9 @@ interface TokenMeterBadgeProps {
 }
 
 const badgeClass =
-  'inline-flex items-center gap-1.5 shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-medium border shadow-sm select-none ' +
-  // The logo's colours: mint green (#A1CCB8) into orange (#FF6439), dark-teal (#073B3D) text.
-  'bg-gradient-to-r from-[#A1CCB8]/40 to-[#FF6439]/20 dark:from-[#A1CCB8]/20 dark:to-[#FF6439]/20 ' +
-  'text-[#073B3D] dark:text-[#A1CCB8] border-[#A1CCB8] dark:border-[#A1CCB8]/40';
+  'inline-flex items-center gap-1.5 shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-medium border select-none ' +
+  // Warm surface into the accent tint, in the official palette tokens.
+  'bg-gradient-to-r from-surface-alt to-accent-soft text-ink border-divider';
 
 /** Answer header badge opposite "RevClyra": the tokens this answer consumed (the AI model's own input plus
  *  output count, or the charged figure) in thousands, and what is left of the allowance. While the answer streams, the live count is
@@ -22,7 +21,8 @@ const badgeClass =
  *  in the pop-up after each answer. */
 export const TokenMeterBadge: React.FC<TokenMeterBadgeProps> = ({ usage, wallet }) => {
   if (typeof usage?.cost !== 'number') return null;
-  const used = `${compactTokens(usage.cost)} consumed`;
+  // An answer that cost nothing (general or simple questions) says so in words.
+  const used = Math.round(usage.cost) <= 0 ? '0 tokens used' : `${compactTokens(usage.cost)} consumed`;
   const refill = wallet ? refillText(wallet.refillAt) : null;
   const left = wallet
     ? ` · ${compactTokens(wallet.balance)} of ${compactTokens(walletAllowance(wallet))} left${refill ? `, refills ${refill}` : ''}`

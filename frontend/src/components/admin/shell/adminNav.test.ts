@@ -19,8 +19,8 @@ describe('Super Admin navigation config', () => {
     expect(ADMIN_HOME.label).toBe('Dashboard');
     expect(ADMIN_NAV_GROUPS.map((group) => [group.label, group.items.map((item) => item.label)])).toEqual([
       ['User & Access Management', ['Organisations', 'Individual users', 'Login lockouts']],
-      ['Knowledge & AI', ['BRIM', 'Documents & ingestion', 'Knowledge Intelligence', 'Sources & repository', 'Retrieval sandbox']],
-      ['Platform Management', ['System configuration']],
+      ['Knowledge & AI', ['BRIM', 'Documents & ingestion', 'Knowledge Intelligence', 'GitHub Knowledge Ingestion', 'Sources & repository', 'Retrieval sandbox']],
+      ['Platform Management', ['System configuration', 'LLM resources & quotas', 'Token Optimizer']],
     ]);
   });
 

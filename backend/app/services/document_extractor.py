@@ -9,10 +9,15 @@ from typing import Callable, Dict, Any, Iterator, List, Optional
 from pathlib import Path
 from backend.app.config import settings
 from backend.app.security.log_safety import privacy_fingerprint
+from backend.app.services import document_structure
 
 logger = logging.getLogger(__name__)
 
 MAX_CHARACTERS_PER_DOCUMENT = 150000
+# Word and PDF attachments in chat (structured=True) are read whole: an enterprise requirements document or RFP is
+# turned into an RFP, or revised, from all of its content. Knowledge-base ingestion keeps the limit above.
+STRUCTURED_MAX_CHARACTERS = 1_000_000
+STRUCTURED_OCR_MAX_PAGES = 100
 MAX_IMAGE_PIXELS = 25_000_000
 TRUNCATION_MARKER = "\n\n[Document content truncated to fit token limits]"
 
@@ -87,9 +92,11 @@ def extract_pdf_metadata(doc_or_reader: Any, backend: str = "fitz") -> Dict[str,
     return out
 
 
-def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
-    """Extracts text, pages, and metadata from PDF bytes using PyMuPDF with PyPDF fallback."""
+def extract_from_pdf(filename: str, file_bytes: bytes, structured: bool = False) -> Dict[str, Any]:
+    """Extracts text, pages, and metadata from PDF bytes using PyMuPDF with PyPDF fallback. With structured=True
+    the text is Markdown that keeps headings, lists and tables (document_structure); pages stay plain text."""
     pages_list: List[Dict[str, Any]] = []
+    structured_text = ""
     full_text_chunks: List[str] = []
     page_count = 0
     pdf_metadata: Dict[str, str] = {}
@@ -117,6 +124,9 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
             })
             if cleaned:
                 full_text_chunks.append(f"--- Page {page_num} ---\n{cleaned}")
+        if structured:
+            structured_text = _structured(filename, "PDF", lambda: document_structure.pdf_markdown(
+                doc, ocr=_pdf_page_ocr(filename)))
         doc.close()
     except PDFPageLimitError:
         raise
@@ -147,9 +157,10 @@ def extract_from_pdf(filename: str, file_bytes: bytes) -> Dict[str, Any]:
             logger.error("pypdf extraction also failed for document_ref=%s (%s)", privacy_fingerprint(filename), type(e_pypdf).__name__)
             raise ValueError(f"Failed to extract text from PDF '{filename}': {e_pypdf}")
 
-    full_text = "\n\n".join(full_text_chunks).strip()
-    if len(full_text) > MAX_CHARACTERS_PER_DOCUMENT:
-        full_text = full_text[:MAX_CHARACTERS_PER_DOCUMENT - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
+    full_text = structured_text or "\n\n".join(full_text_chunks).strip()
+    limit = STRUCTURED_MAX_CHARACTERS if structured else MAX_CHARACTERS_PER_DOCUMENT
+    if len(full_text) > limit:
+        full_text = full_text[:limit - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
 
     preview = full_text[:300].strip() + ("..." if len(full_text) > 300 else "")
 
@@ -435,8 +446,40 @@ def extract_knowledge_pdf_pages(path: Path, first_page: int, last_page: int) -> 
     both ingestion paths so their chunk text is identical (audit AI-03)."""
     return extract_pdf_pages(path, first_page, last_page, clean=clean_knowledge_text)
 
-def extract_from_docx(filename: str, file_bytes: bytes) -> Dict[str, Any]:
-    """Extracts text from Word DOCX bytes including paragraphs, headings, and tables."""
+def _pdf_page_ocr(filename: str, max_pages: int = STRUCTURED_OCR_MAX_PAGES) -> Callable[[Any], List[str]]:
+    """Reads the text of a PDF page that is only a scanned image (chat attachments only), for at most `max_pages`
+    pages of one document. An unreadable page returns no lines; document_structure then notes the page."""
+    used = [0]
+
+    def read(page) -> List[str]:
+        if used[0] >= max_pages:
+            return []
+        used[0] += 1
+        try:
+            image = page.get_pixmap(dpi=200).tobytes("png")
+            text = _ocr_image(filename, image, "png", expect_png=True, reading_order="top-to-bottom",
+                              failure_log="PDF page OCR", failure_message=lambda name, _exc: name)["text"]
+        except Exception as exc:
+            logger.warning("PDF page OCR failed for document_ref=%s (%s)", privacy_fingerprint(filename),
+                           type(exc).__name__)
+            return []
+        return text.split("\n")[2:]  # without the "Image: ..." and "OCR text in ..." header lines
+    return read
+
+
+def _structured(filename: str, kind: str, build: Callable[[], str]) -> str:
+    """Structured Markdown, or "" (the plain text is used) if the document's layout could not be read."""
+    try:
+        return build().strip()
+    except Exception as exc:
+        logger.warning("Structured %s extraction failed for document_ref=%s (%s); using plain text.",
+                       kind, privacy_fingerprint(filename), type(exc).__name__)
+        return ""
+
+
+def extract_from_docx(filename: str, file_bytes: bytes, structured: bool = False) -> Dict[str, Any]:
+    """Extracts text from Word DOCX bytes including paragraphs, headings, and tables. With structured=True the
+    text is Markdown in reading order that keeps heading levels, lists and tables (document_structure)."""
     try:
         # DOCX is a ZIP container. Validate its archive budget before python-docx opens and
         # inflates members, otherwise a compressed upload can exhaust parser memory/CPU.
@@ -469,8 +512,11 @@ def extract_from_docx(filename: str, file_bytes: bytes) -> Dict[str, Any]:
                 paragraphs.append(f"\n[Table {t_idx}]\n" + "\n".join(table_rows))
 
         full_text = "\n\n".join(paragraphs).strip()
-        if len(full_text) > MAX_CHARACTERS_PER_DOCUMENT:
-            full_text = full_text[:MAX_CHARACTERS_PER_DOCUMENT - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
+        if structured:
+            full_text = _structured(filename, "DOCX", lambda: document_structure.docx_markdown(doc)) or full_text
+        limit = STRUCTURED_MAX_CHARACTERS if structured else MAX_CHARACTERS_PER_DOCUMENT
+        if len(full_text) > limit:
+            full_text = full_text[:limit - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
 
         preview = full_text[:300].strip() + ("..." if len(full_text) > 300 else "")
 
@@ -932,26 +978,28 @@ def _looks_like_text(file_bytes: bytes) -> bool:
     return odd / len(sample) < 0.05
 
 
-def extract_document(filename: str, file_bytes: bytes) -> Dict[str, Any]:
+def extract_document(filename: str, file_bytes: bytes, *, structured: bool = False) -> Dict[str, Any]:
     """
     Main extraction dispatcher. Reads PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx/.xlsm), OpenDocument,
     HTML, RTF, images (OCR), ZIP archives, and any plain-text-like file (data, configuration, logs, source code).
+    structured=True (chat attachments) returns Word and PDF text as Markdown that keeps the document's structure;
+    the default plain text is what knowledge-base ingestion and Knowledge Intelligence use.
     """
     from backend.app.services.parser_isolation import enabled, parse
     if enabled():
-        return parse("document", filename=filename, data=file_bytes)
+        return parse("document", filename=filename, data=file_bytes, structured=structured)
     ext = Path(filename).suffix.lower().lstrip(".")
     if not ext:
         ext = "txt"
 
     if ext == "pdf":
-        return extract_from_pdf(filename, file_bytes)
+        return extract_from_pdf(filename, file_bytes, structured)
     elif ext == "png":
         return extract_from_png(filename, file_bytes)
     elif ext in ("jpg", "jpeg", "webp", "bmp", "tiff", "tif", "gif"):
         return extract_from_image(filename, file_bytes, ext)
     elif ext == "docx":
-        return extract_from_docx(filename, file_bytes)
+        return extract_from_docx(filename, file_bytes, structured)
     elif ext in ("pptx", "pptm", "ppsx"):
         return extract_from_pptx(filename, file_bytes)
     elif ext in ("xlsx", "xlsm"):

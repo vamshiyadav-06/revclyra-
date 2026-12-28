@@ -5,6 +5,7 @@ import re
 from backend.app.config import settings
 from backend.app.schemas.intelligent_routing import IntelligentRoutingDecision, QueryIntent
 from backend.app.services.sap_identifier_validator import extract_identifiers
+from backend.app.services.rag_stages.business_intent import BusinessIntent
 
 
 _RECENT = re.compile(
@@ -42,8 +43,7 @@ class IntelligentQueryRouter:
         combined = f"{original}\n{semantic}"
         recent = bool(_RECENT.search(combined)) and bool(_SAP.search(combined))
         identifiers = extract_identifiers(original)
-        explicit_tcode = bool(_TCODE.search(combined))
-        tcode = explicit_tcode
+        tcode = bool(_TCODE.search(combined)) or getattr(analysis, "business_intent", None) == BusinessIntent.TRANSACTION_CODES
         technical = bool(identifiers)
         document_specific = bool(_DOC.search(combined))
         complex_reasoning = bool(_COMPLEX.search(semantic))

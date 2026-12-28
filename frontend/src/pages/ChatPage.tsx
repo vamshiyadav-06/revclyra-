@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useParams, useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { DEFAULT_CHAT_MODE, type ChatMode, type Message, type DocumentAttachment, type TokenUsage } from '../types';
@@ -7,10 +7,16 @@ import { ChatSavingsLine } from '../components/chat/ChatSavingsLine';
 import { recallTokenWallet, rememberTokenWallet, type TokenWallet } from '../components/chat/tokenWallet';
 import { isStoredMessage } from '../components/chat/messageUtils';
 import { ChatInput } from '../components/chat/ChatInput';
+import { ChatQueueStatus } from '../components/chat/ChatQueueStatus';
 import { DocumentQuestionnaire } from '../components/chat/DocumentQuestionnaire';
-import { isRfpCreationRequest } from '../components/chat/documentDiscovery';
+import { isRfpCreationRequest, needsRfpIntentCheck } from '../components/chat/documentDiscovery';
 import { rfpDiscoveryPreviewSession } from '../components/chat/documentDiscoveryPreview';
 import { WelcomeScreen } from '../components/chat/WelcomeScreen';
+import { chatLayout } from './chatLayout';
+import { DocumentPreviewPanel } from '../components/documents/DocumentPreviewPanel';
+import { DocumentWorkspace } from '../components/documents/DocumentWorkspace';
+import { DocumentPreviewContext } from '../components/documents/previewContext';
+import { useChatDocuments } from '../components/documents/useChatDocuments';
 import { TokenSavedToast } from '../components/chat/TokenSavedToast';
 import { liveTokens } from '../components/chat/liveTokens';
 import { revealStep } from '../components/chat/reveal';
@@ -30,6 +36,7 @@ import {
   apiEditMessageStream,
   apiSavePartialMessage,
   apiStartDocumentDiscovery,
+  apiCheckRfpIntent,
   apiGetActiveDocumentDiscovery,
   apiGetDocumentDiscovery,
   apiStreamRfpGeneration,
@@ -367,7 +374,14 @@ export const ChatPage: React.FC = () => {
     };
 
     setMessages((prev) => [...prev, tempUserMsg]);
-    if (!forceNormalChat && isRfpCreationRequest(content) && !(attachments?.length)) {
+    let opensRfpQuestionnaire = !forceNormalChat && isRfpCreationRequest(content);
+    if (!forceNormalChat && !opensRfpQuestionnaire && needsRfpIntentCheck(content)) {
+      // The rules cannot tell: the API's intent classifier decides. Sending stays blocked meanwhile.
+      setIsLoading(true);
+      opensRfpQuestionnaire = await apiCheckRfpIntent(content);
+      setIsLoading(false);
+    }
+    if (opensRfpQuestionnaire) {
       setIsLoading(true);
       try {
         if (!targetChatId) {
@@ -376,7 +390,7 @@ export const ChatPage: React.FC = () => {
           justCreatedChatIdRef.current = newChat.id;
           navigate(`/app/chat/${newChat.id}`, { replace: true });
         }
-        const session = await apiStartDocumentDiscovery(targetChatId, content);
+        const session = await apiStartDocumentDiscovery(targetChatId, content, attachments);
         window.dispatchEvent(new Event(CHAT_LIST_CHANGED));
         const message = { ...tempUserMsg, id: session.message_id || tempUserMsg.id, chat_id: targetChatId };
         setMessages((prev) => prev.map((item) => item.id === tempUserMsg.id ? message : item));
@@ -702,20 +716,27 @@ export const ChatPage: React.FC = () => {
     ? messages.findLast((message) => message.role === 'user')?.content
     : undefined;
 
-  return (
-    <div className="flex-1 flex flex-col h-full min-h-0 min-w-0 bg-canvas relative text-ink font-sans transition-colors overflow-hidden">
+  // Documents created in this chat: restored when the chat opens, previewed in the right-hand panel.
+  const chatDocuments = useChatDocuments(conversationId, messages);
+  const documentPreview = useMemo(
+    () => ({ documents: chatDocuments.byId, openId: chatDocuments.openId, openPreview: chatDocuments.open }),
+    [chatDocuments.byId, chatDocuments.openId, chatDocuments.open],
+  );
+  const openDocument = chatDocuments.openId ? chatDocuments.byId[chatDocuments.openId] : undefined;
+
+  const isEmptyChat = messages.length === 0 && streamingContent === null;
+  const layout = chatLayout(isEmptyChat);
+
+  const chatColumn = (
+    <div className={layout.column}>
       <div
         ref={messagesContainerRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto flex flex-col relative bg-canvas transition-colors"
+        className={layout.scroller}
       >
-        {messages.length === 0 && streamingContent === null ? (
-          <div className="flex-1 flex items-center justify-center py-6">
-            <WelcomeScreen
-              onSelectPrompt={(prompt) => handleSendMessage(prompt)}
-              mode={chatMode}
-              onModeChange={handleModeChange}
-            />
+        {isEmptyChat ? (
+          <div className={layout.welcome}>
+            <WelcomeScreen />
           </div>
         ) : (
           <div className="flex-1 pb-4">
@@ -832,6 +853,8 @@ export const ChatPage: React.FC = () => {
           onRegenerateSection={(session, sectionId) => { void runRfpGeneration(session, sectionId); }}
         />
       )}
+      {/* Answers waiting for AI capacity: position, estimated wait, cancel (refreshes on its own). */}
+      <ChatQueueStatus active={isLoading || backgroundAnswer} />
       <TokenSavedToast usage={savedToast} onClose={closeSavedToast} />
       <ChatInput
         onSendMessage={handleSendMessage}
@@ -841,8 +864,26 @@ export const ChatPage: React.FC = () => {
         onModeChange={handleModeChange}
         initialInput={prefillPrompt}
       />
+      <div aria-hidden="true" className={layout.spacer} />
 
     </div>
+  );
+
+  return (
+    <DocumentPreviewContext.Provider value={documentPreview}>
+      <DocumentWorkspace
+        chat={chatColumn}
+        panel={openDocument ? (
+          <DocumentPreviewPanel
+            document={openDocument}
+            documents={chatDocuments.documents}
+            onSelect={chatDocuments.open}
+            onClose={chatDocuments.close}
+            onRetry={chatDocuments.retry}
+          />
+        ) : null}
+      />
+    </DocumentPreviewContext.Provider>
   );
 };
 

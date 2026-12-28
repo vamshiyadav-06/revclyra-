@@ -15,6 +15,8 @@ from urllib.parse import unquote, urlsplit
 PLACEHOLDER = re.compile(r"change[-_]?me|replace[-_]?with|your[-_]|example\.com", re.IGNORECASE)
 SECRETS = ("POSTGRES_PASSWORD", "SAP_BRIM_DB_PASSWORD", "REDIS_PASSWORD", "JWT_SECRET", "SUPER_ADMIN_PASSWORD")
 REQUIRED = ("APP_DOMAIN", "ALLOWED_ORIGINS", "DATABASE_URL", "SUPER_ADMIN_EMAIL", *SECRETS)
+# Optional, but private and distinct from every other secret when set (empty turns GET /metrics off).
+OPTIONAL_SECRETS = ("METRICS_TOKEN",)
 PROVIDER_KEYS = [f"{p}_API_KEY{s}" for p in ("GROQ", "GEMINI", "OPENROUTER")
                  for s in ("", "_FALLBACK_1", "_FALLBACK_2", "_FALLBACK_3")]
 REDIS_SAFE = re.compile(r"[A-Za-z0-9_-]+")
@@ -35,7 +37,7 @@ def check(values: dict):
     for key in REQUIRED:
         if not values.get(key):
             errors.append(f"{key} is empty")
-    for key in ("APP_DOMAIN", "ALLOWED_ORIGINS", *SECRETS):
+    for key in ("APP_DOMAIN", "ALLOWED_ORIGINS", *SECRETS, *OPTIONAL_SECRETS):
         if values.get(key) and PLACEHOLDER.search(values[key]):
             errors.append(f"{key} still holds a template placeholder")
 
@@ -53,10 +55,15 @@ def check(values: dict):
         errors.append("JWT_SECRET must be at least 32 characters")
     if len(values.get("SUPER_ADMIN_PASSWORD", "")) < 12:
         errors.append("SUPER_ADMIN_PASSWORD must be at least 12 characters")
-    if values.get("ADMIN_API_KEY") and len(values["ADMIN_API_KEY"]) < 32:
-        errors.append("ADMIN_API_KEY must be empty or at least 32 characters")
+    if values.get("ADMIN_API_KEY"):
+        # The X-Admin-Key header skips user sign-in and MFA; the backend refuses it in production too.
+        errors.append("ADMIN_API_KEY must be empty in production (sign in with an admin account instead)")
 
-    present = [values[k] for k in SECRETS if values.get(k)]
+    metrics_token = values.get("METRICS_TOKEN", "")
+    if metrics_token and len(metrics_token) < 32:
+        errors.append("METRICS_TOKEN must be empty or at least 32 characters")
+
+    present = [values[k] for k in (*SECRETS, *OPTIONAL_SECRETS) if values.get(k)]
     if len(present) != len(set(present)):
         errors.append("every secret and password must be different (a value is reused)")
 

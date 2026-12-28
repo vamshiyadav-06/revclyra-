@@ -99,6 +99,14 @@ def main() -> int:
     cache_path = Path(args.evidence_cache) if args.evidence_cache else None
     cached = json.loads(cache_path.read_text(encoding="utf-8")) if cache_path and cache_path.exists() else None
     evidence = {}
+    if cached is None:
+        # Searches no longer wait for a loading model (they fall back to keyword-only evidence), so load it first:
+        # lexical-only passages would not be the production retrieval path this measurement claims to use.
+        from backend.app.services.embedding_service import embedding_service
+        state = embedding_service.warm_up()
+        if state.get("dense", state.get("base")) != "ready":
+            print(f"Embedding model not ready ({state}); refusing to measure on keyword-only evidence.")
+            return 1
     with SessionLocal() as db:
         for case in cases:
             code = case["expected_identifiers"][0]

@@ -71,9 +71,14 @@ settings.RAG_DENSE_EMBEDDING_PROFILE = "minilm"
 
 # No in-process ingestion worker threads polling the test database; tests of the worker start one explicitly.
 settings.INGESTION_WORKER_MODE = "off"
+# Likewise no document-preview conversion thread; preview tests drive their own worker instance.
+settings.DOCUMENT_PREVIEW_WORKER_ENABLED = False
 # Ordinary unit tests patch parser libraries in-process. Dedicated isolation
 # regressions explicitly enable disposable children; production defaults stay on.
 settings.PARSER_PROCESS_ISOLATION = False
+# No background provider health checks (they would call provider list-model endpoints); tests of the health
+# monitor run checks explicitly against fake clients.
+settings.LLM_HEALTH_CHECK_INTERVAL_SECONDS = 0
 
 # The suite must never reach a live provider. A developer's .env normally holds real provider and web-search
 # keys, and a test that runs an unstubbed code path (e.g. a strict-grounding repair call) would spend real tokens.
@@ -187,6 +192,35 @@ def fx():
     fixtures = OrgFixtures()
     yield fixtures
     fixtures.cleanup()
+
+
+@pytest.fixture(autouse=True)
+def _reset_llm_monitoring():
+    """Circuit breakers, call metrics and health results are process-wide: start every test from zero so a
+    test that simulates provider failures cannot open a circuit for the next one."""
+    from backend.app.services import llm_metrics, llm_routing, llm_state
+    from backend.app.services.llm_resources import manager as resources
+    from backend.app.services.llm_resources.accounting import accounting
+    from backend.app.services.llm_resources.policy import registry
+
+    def reset():
+        llm_state.reset_local_state()
+        llm_metrics.reset_local()
+        llm_routing.reset_cache()
+        resources._loose_leases.clear()  # LLM resource manager: leases, cached policy, unsaved usage rows
+        resources._failed_releases.clear()
+        from backend.app.services.llm_resources.queue import request_queue
+        request_queue._unforgotten.clear()
+        registry.invalidate()
+        accounting.clear()
+        from backend.app.services.token_optimizer import analytics as optimizer_analytics
+        optimizer_analytics.activate(None)  # one test's optimization record must not cap another test's calls
+
+    reset()
+    token = resources._scope.set(None)
+    yield
+    resources._scope.reset(token)
+    reset()
 
 
 @pytest.fixture(autouse=True)

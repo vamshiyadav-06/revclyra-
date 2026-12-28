@@ -128,6 +128,20 @@ class TavilySearchProvider:
             self._record_failure()
             raise SearchProviderError("Tavily search failed") from exc
 
+    def extract(self, urls: List[str]) -> Dict[str, str]:
+        """Full text (markdown) of the given pages, {url: text}. Pages without text are left out."""
+        self._check_circuit()
+        try:
+            # "advanced" renders JavaScript pages; "basic" fails on help.sap.com.
+            response = self._client.extract(urls=urls, extract_depth="advanced", timeout=30)
+            texts = {item["url"]: item["raw_content"] for item in response.get("results", [])
+                     if item.get("url") and item.get("raw_content")}
+            self._record_success()
+            return texts
+        except Exception as exc:
+            self._record_failure()
+            raise SearchProviderError("Tavily extract failed") from exc
+
     def search_images(
         self,
         query: str,

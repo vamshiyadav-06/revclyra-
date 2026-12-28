@@ -261,7 +261,7 @@ def test_run_ingestion_propagates_embedding_error_and_preserves_chunks(monkeypat
     initial_chunks = [(c.id, c.document_id, c.chunk_index, c.text, c.chunk_hash) for c in db.chunks]
 
     embed_calls = {"n": 0}
-    def _fail_embed(_texts):
+    def _fail_embed(_texts, **_kw):
         embed_calls["n"] += 1
         raise RuntimeError("embed fail")
     monkeypatch.setattr(embedding_service, "embed_batch", _fail_embed)
@@ -295,7 +295,7 @@ def test_run_ingestion_isolates_per_document_extraction_errors(monkeypatch, tmp_
     monkeypatch.setattr(settings, "INGESTION_PHASE4_BULK_INSERT_ENABLED", False)
     monkeypatch.setattr(settings, "MAX_PDF_PAGES", 5)
     monkeypatch.setattr(document_extractor, "pdf_page_count", lambda _p: 99)
-    monkeypatch.setattr(embedding_service, "embed_batch", lambda texts: [[0.1, 0.2] for _ in texts])
+    monkeypatch.setattr(embedding_service, "embed_batch", lambda texts, **_kw: [[0.1, 0.2] for _ in texts])
 
     db = _make_stateful_fake_db()
     results = legacy_ingest.run_ingestion(db=db, force=True)
@@ -334,7 +334,7 @@ def test_incremental_legacy_version_1_0_config_change(monkeypatch, tmp_path):
 def _make_retrieval_svc_with_chunks(monkeypatch, texts_and_docs):
     vec = [1.0] + [0.0] * (embedding_service.embedding_dim - 1)
     monkeypatch.setattr(embedding_service, "embed_text", lambda _q: list(vec))
-    monkeypatch.setattr(embedding_service, "embed_batch", lambda qs: [list(vec) for _ in qs])
+    monkeypatch.setattr(embedding_service, "embed_batch", lambda qs, **_kw: [list(vec) for _ in qs])
 
     chunks = []
     doc_groups, doc_tiers, doc_releases = [], [], []
@@ -404,7 +404,7 @@ def test_retrieval_cache_fallback_isolation_topk_and_off_domain(monkeypatch):
     assert (embedding_service.embedding_model, "2", "probe") not in embedding_service._query_cache
 
     # Batch lexical fallback on embedding failure
-    monkeypatch.setattr(embedding_service, "embed_batch", lambda _qs: (_ for _ in ()).throw(RuntimeError("embed down")))
+    monkeypatch.setattr(embedding_service, "embed_batch", lambda _qs, **_kw: (_ for _ in ()).throw(RuntimeError("embed down")))
     monkeypatch.setattr(embedding_service, "embed_text", lambda _q: (_ for _ in ()).throw(RuntimeError("embed down")))
     with pytest.raises(RuntimeError):
         svc.batch_hybrid_search(db, ["FKKBIX_S", "FPE2"], top_k=5, allowed_groups=frozenset({"public"}))

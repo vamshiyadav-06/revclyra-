@@ -16,7 +16,6 @@ citation_mismatch, critical-check statuses) is unsupported.
 """
 
 import re
-from backend.app.core.product_identity import PRODUCT
 from enum import Enum
 from typing import Any, Dict, List, Set, Tuple
 
@@ -38,24 +37,8 @@ KEPT_STATUSES = frozenset({"supported", "partially_supported", "qualified", "cla
 # Claim statuses with which a table header row still counts as verified column labels.
 _HEADER_KEPT_STATUSES = frozenset({"supported", "partially_supported", "qualified"})
 
-PARTIAL_GAP_NOTE = (
-    f"> **Note:** The SAP documentation available to {PRODUCT['name']} did not let me answer the following part(s) of "
-    "your question, so they are not covered here: {parts}. Check the official SAP documentation for them."
-)
-PARTIAL_GAP_NOTE_GENERIC = (
-    "> **Note:** Parts of your question could not be answered from the SAP documentation available to "
-    f"{PRODUCT['name']} and are not covered here. Check the official SAP documentation for them."
-)
-# Every part answered, but statements were removed because they could not be verified.
-PARTIAL_REMOVED_NOTE = (
-    f"> **Note:** Statements that could not be verified against the SAP documentation available to {PRODUCT['name']} "
-    "were removed from this answer. Check the official SAP documentation for further details."
-)
-# Every part answered and nothing removed, but the answer as a whole did not pass the grounding gate.
-PARTIAL_UNCONFIRMED_NOTE = (
-    "> **Note:** Parts of this answer could not be fully confirmed against the SAP documentation available to "
-    f"{PRODUCT['name']}. Check the official SAP documentation before relying on them."
-)
+PARTIAL_GAP_NOTE = "I can’t confirm the following for this SAP scenario:\n\n{parts}"
+PARTIAL_GAP_NOTE_GENERIC = "I can’t confirm the remaining details for this SAP scenario."
 
 _LIST_PREFIX = re.compile(r"^\s*(?:\*|\-|\d+\.|\d+\))\s+")
 # The prefix verify_answer strips from a line before splitting it into sentences (GroundingService._extract_sentences).
@@ -271,7 +254,9 @@ def trim_answer(answer: str, verification: Dict[str, Any]) -> Tuple[str, bool]:
             continue
         heading = _HEADING.match(text)
         if heading:
-            headings.append((i, len(heading.group(1))))
+            label = _claim_key(text[heading.end():])
+            if label not in keep or keep[label]:
+                headings.append((i, len(heading.group(1))))
         elif text and not _HORIZONTAL_RULE.match(text):
             sentences = GroundingService._extract_sentences(prepared[i])
             chosen = [s for s in sentences if keep.get(_claim_key(s), False)]
@@ -303,31 +288,25 @@ def kept_sentences(answer: str, verification: Dict[str, Any]) -> str:
     return trim_answer(answer, verification)[0]
 
 
-def gap_note(unanswered: List[str], *, single_part: bool = False, removed: bool = True) -> str:
-    """The note of a partial answer; it never repeats a dropped sentence:
-    - a multi-part question: names its unanswered parts (trailing punctuation dropped, so a part ending in "." does
-      not end the list with "..");
-    - a single-part question with its part unanswered, or no nameable part: the generic line;
-    - no part unanswered: statements that could not be verified were removed (`removed`), or, when nothing was
-      removed, the answer could not be fully confirmed.
-    Only parts the user wrote may be passed (never synthetic retrieval aspects)."""
-    if unanswered:
-        parts = [p.strip().rstrip(" .;:,") for p in unanswered]
-        parts = [p for p in parts if p]
-        if parts and not single_part:
-            return PARTIAL_GAP_NOTE.format(parts="; ".join(parts))
-        return PARTIAL_GAP_NOTE_GENERIC
-    return PARTIAL_REMOVED_NOTE if removed else PARTIAL_UNCONFIRMED_NOTE
+def gap_note(unanswered: List[str], *, single_part: bool = False) -> str:
+    """Name material unanswered asks. Synthetic search aspects never belong here."""
+    if not unanswered:
+        return ""
+    parts = [" ".join(part.split()).rstrip(" .;:,")[:160] for part in unanswered[:3]]
+    parts = [part for part in parts if part]
+    if parts and not single_part:
+        return PARTIAL_GAP_NOTE.format(parts="\n".join(f"- {part}" for part in parts))
+    return PARTIAL_GAP_NOTE_GENERIC
 
 
 def build_partial_answer(
     answer: str, verification: Dict[str, Any], unanswered: List[str], *,
-    single_part: bool = False, already_removed: bool = False,
+    single_part: bool = False,
 ) -> str:
     """The trimmed answer (`trim_answer`) followed by the gap note. Invariant: a partial answer always keeps at
     least one sentence; when nothing is kept the result is "" (never a note-only reply) and the caller abstains.
-    already_removed: statements were removed by an earlier trim of the same answer."""
-    body, removed = trim_answer(answer, verification)
+    """
+    body, _ = trim_answer(answer, verification)
     if not body.strip():
         return ""
-    return f"{body}\n\n{gap_note(unanswered, single_part=single_part, removed=already_removed or removed)}"
+    return "\n\n".join(filter(None, (body, gap_note(unanswered, single_part=single_part))))

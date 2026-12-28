@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "SAP Knowledge Assistant"
     API_V1_STR: str = "/api"
     DEBUG: bool = False
+    # Log output (logging_config.setup_logging): "text" for terminals (the default), "json" for one JSON object per
+    # line with request and trace ids (production log collectors; docker-compose.prod.yml sets it).
+    LOG_FORMAT: str = os.getenv("LOG_FORMAT", "text")
 
     # Database: PostgreSQL + pgvector (Docker) is the only supported database.
     # Required; there is deliberately no default and no fallback database.
@@ -129,6 +132,9 @@ class Settings(BaseSettings):
     INGESTION_RETRY_BASE_SECONDS: float = float(os.getenv("INGESTION_RETRY_BASE_SECONDS", "30"))
     # A running task whose worker stops renewing its lease for this long is taken over by another worker.
     INGESTION_LEASE_SECONDS: int = int(os.getenv("INGESTION_LEASE_SECONDS", "600"))
+    # A running task whose worker has a heartbeat row older than this is taken over without waiting for the lease
+    # (workers beat every 10 s). Tasks without a heartbeat row (inline runs) still wait for the lease. 0 turns it off.
+    INGESTION_DEAD_WORKER_SECONDS: int = int(os.getenv("INGESTION_DEAD_WORKER_SECONDS", "120"))
     INGESTION_POLL_SECONDS: float = float(os.getenv("INGESTION_POLL_SECONDS", "2"))
     # Resource guard: the worker starts no new segment while free memory is below this or the load per core
     # is above INGESTION_MAX_CPU_LOAD (checks are skipped where the platform does not report them).
@@ -196,6 +202,10 @@ class Settings(BaseSettings):
     # Admin Key for Developer Ingestion. Empty disables X-Admin-Key access.
     ADMIN_API_KEY: str = os.getenv("ADMIN_API_KEY", "")
 
+    # Bearer token for GET /metrics (Prometheus, api/metrics.py). Empty turns the route off (404); otherwise a
+    # private random value of 32+ characters that no other secret shares.
+    METRICS_TOKEN: str = os.getenv("METRICS_TOKEN", "")
+
     # Super admin created on first start; an existing account's password is never overwritten.
     SUPER_ADMIN_EMAIL: str = os.getenv("SUPER_ADMIN_EMAIL", "")
     SUPER_ADMIN_PASSWORD: str = os.getenv("SUPER_ADMIN_PASSWORD", "")
@@ -238,6 +248,78 @@ class Settings(BaseSettings):
     # Whole-request budget for answer generation (all providers, retries, repair and web fallback).
     # When it runs out the user gets the "unavailable" answer instead of a request that never ends.
     LLM_REQUEST_DEADLINE_SECONDS: float = float(os.getenv("LLM_REQUEST_DEADLINE_SECONDS", "120"))
+    # Provider circuit breaker (services/llm_circuit.py). After LLM_CIRCUIT_FAILURE_THRESHOLD consecutive
+    # provider-side failures (connection, timeout, 5xx, 429, rejected key) a provider is skipped for
+    # LLM_CIRCUIT_COOLDOWN_SECONDS; then one request probes it (HALF_OPEN) and its outcome closes or reopens
+    # the circuit. State is shared through REDIS_URL when set, otherwise kept per process.
+    LLM_CIRCUIT_BREAKER_ENABLED: bool = os.getenv("LLM_CIRCUIT_BREAKER_ENABLED", "True").lower() in ("true", "1")
+    LLM_CIRCUIT_FAILURE_THRESHOLD: int = int(os.getenv("LLM_CIRCUIT_FAILURE_THRESHOLD", "5"))
+    LLM_CIRCUIT_COOLDOWN_SECONDS: float = float(os.getenv("LLM_CIRCUIT_COOLDOWN_SECONDS", "60"))
+    # How long one probe request holds the HALF_OPEN slot before another request may probe instead.
+    LLM_CIRCUIT_PROBE_LEASE_SECONDS: float = float(os.getenv("LLM_CIRCUIT_PROBE_LEASE_SECONDS", "30"))
+    # Active provider checks (services/llm_health.py): list-models / key-info calls, which providers do not
+    # bill. 0 disables the background check; administrators can still run one from the admin API.
+    LLM_HEALTH_CHECK_INTERVAL_SECONDS: int = int(os.getenv("LLM_HEALTH_CHECK_INTERVAL_SECONDS", "300"))
+    # Model ordering (services/llm_routing.py). "priority" (default): the configured provider and model order.
+    # "adaptive": the same order, except that models (and providers) whose recent success rate is below
+    # LLM_ROUTING_MIN_SUCCESS_RATE over at least LLM_ROUTING_MIN_SAMPLES calls, or whose average latency is
+    # above LLM_ROUTING_MAX_LATENCY_MS (0 = ignore latency), move behind the healthy ones.
+    LLM_ROUTING_STRATEGY: str = os.getenv("LLM_ROUTING_STRATEGY", "priority")
+    LLM_ROUTING_MIN_SUCCESS_RATE: float = float(os.getenv("LLM_ROUTING_MIN_SUCCESS_RATE", "0.5"))
+    LLM_ROUTING_MIN_SAMPLES: int = int(os.getenv("LLM_ROUTING_MIN_SAMPLES", "5"))
+    LLM_ROUTING_MAX_LATENCY_MS: float = float(os.getenv("LLM_ROUTING_MAX_LATENCY_MS", "0"))
+    LLM_ROUTING_WINDOW: int = int(os.getenv("LLM_ROUTING_WINDOW", "50"))
+    # Only models priced 0 in LLM_MODEL_PRICING, or ':free' models (with LLM_ALLOW_FREE_TIER), may answer.
+    LLM_REQUIRE_FREE_MODELS: bool = os.getenv("LLM_REQUIRE_FREE_MODELS", "False").lower() in ("true", "1")
+    # Estimated cost: JSON {"provider:model": {"input": USD per 1M tokens, "output": USD per 1M tokens}}.
+    # Models missing here have an unknown cost (never assumed free). Example in .env.example.
+    LLM_MODEL_PRICING: str = os.getenv("LLM_MODEL_PRICING", "")
+    # Estimated spend limits in USD (0 = no limit). Once reached, only zero-cost models stay eligible: the
+    # router never moves to a paid or unpriced model while the budget is exhausted.
+    LLM_DAILY_BUDGET_USD: float = float(os.getenv("LLM_DAILY_BUDGET_USD", "0"))
+    LLM_MONTHLY_BUDGET_USD: float = float(os.getenv("LLM_MONTHLY_BUDGET_USD", "0"))
+    # Multi-user LLM resource management (services/llm_resources). Live reservations, windows, concurrency and
+    # the wait queue are shared through REDIS_URL (atomic Lua scripts); usage history is kept in PostgreSQL.
+    # Administrators can override every value below on the admin page (stored in llm_resource_settings).
+    # Defaults keep today's behaviour: no token limits, no provider limits; only the per-user concurrency
+    # (default: MAX_CONCURRENT_ANSWERS_PER_USER) now holds across all workers.
+    LLM_RESOURCE_MANAGER_ENABLED: bool = os.getenv("LLM_RESOURCE_MANAGER_ENABLED", "True").lower() in ("true", "1")
+    # Require Redis for these limits: "auto" (default) = required when ENVIRONMENT=production. When required and
+    # Redis is down, new answers are refused (503) instead of being limited per process; true/false force it.
+    LLM_RESOURCE_REQUIRE_REDIS: str = os.getenv("LLM_RESOURCE_REQUIRE_REDIS", "auto")
+    # Provider tokens (input + output) one user may use per UTC day / month (0 = no limit).
+    LLM_USER_DAILY_TOKEN_LIMIT: int = int(os.getenv("LLM_USER_DAILY_TOKEN_LIMIT", "0"))
+    LLM_USER_MONTHLY_TOKEN_LIMIT: int = int(os.getenv("LLM_USER_MONTHLY_TOKEN_LIMIT", "0"))
+    # Answers one user may have running at once across all workers (0 = no limit), and for everyone together.
+    LLM_USER_MAX_CONCURRENT: int = int(os.getenv("LLM_USER_MAX_CONCURRENT", os.getenv("MAX_CONCURRENT_ANSWERS_PER_USER", "3")))
+    LLM_GLOBAL_MAX_CONCURRENT: int = int(os.getenv("LLM_GLOBAL_MAX_CONCURRENT", "0"))
+    # Tokens reserved against a user's limit while an answer runs (released when it ends; actual use is counted).
+    LLM_REQUEST_TOKEN_ESTIMATE: int = int(os.getenv("LLM_REQUEST_TOKEN_ESTIMATE", "4000"))
+    # Known limits per provider: JSON {"groq": {"max_concurrent": 8, "rpm": 30, "tpm": 12000, "daily_tokens": "unlimited"}}.
+    # rpm/tpm/daily_tokens apply per quota group (see LLM_KEY_QUOTA_GROUPS). A missing field is "not configured"
+    # (nothing enforced, the provider's own quota unknown); "unlimited" (or 0) = explicitly no limit.
+    LLM_PROVIDER_LIMITS: str = os.getenv("LLM_PROVIDER_LIMITS", "")
+    # Limits of individual API keys, on top of the provider's: JSON {"groq": {"rpm": 30}, "groq#1": {"tpm": 6000}}
+    # ("groq" = key 1, "groq#1" = key 2 / GROQ_API_KEY_FALLBACK_1, ...). Same field rules as LLM_PROVIDER_LIMITS.
+    LLM_KEY_LIMITS: str = os.getenv("LLM_KEY_LIMITS", "")
+    # Which key slots share one provider account quota: JSON {"groq#1": "groq-team-b"}. Unlisted slots share
+    # the provider's group ("groq"): keys are NOT assumed to have independent quotas unless configured.
+    LLM_KEY_QUOTA_GROUPS: str = os.getenv("LLM_KEY_QUOTA_GROUPS", "")
+    # Largest share of a provider's max_concurrent slots one user may hold (0 = no fairness cap).
+    LLM_FAIR_SHARE: float = float(os.getenv("LLM_FAIR_SHARE", "0.5"))
+    # Wait queue for answers when every provider is only temporarily out of capacity (rate limits, windows).
+    LLM_QUEUE_ENABLED: bool = os.getenv("LLM_QUEUE_ENABLED", "True").lower() in ("true", "1")
+    LLM_QUEUE_MAX_WAIT_SECONDS: float = float(os.getenv("LLM_QUEUE_MAX_WAIT_SECONDS", "30"))
+    LLM_QUEUE_MAX_PER_USER: int = int(os.getenv("LLM_QUEUE_MAX_PER_USER", "2"))
+    LLM_QUEUE_MAX_SIZE: int = int(os.getenv("LLM_QUEUE_MAX_SIZE", "200"))
+    LLM_QUEUE_MAX_RETRIES: int = int(os.getenv("LLM_QUEUE_MAX_RETRIES", "2"))
+    # Each answer a user already has waiting moves their next one back by this many seconds (fair order).
+    LLM_QUEUE_FAIRNESS_SECONDS: float = float(os.getenv("LLM_QUEUE_FAIRNESS_SECONDS", "5"))
+    # Weights of LLM_ROUTING_STRATEGY=scored: JSON {"priority": 0.4, "reliability": 0.25, "latency": 0.1,
+    # "cost": 0.1, "capacity": 0.15}.
+    LLM_ROUTING_WEIGHTS: str = os.getenv("LLM_ROUTING_WEIGHTS", "")
+    # Persist every provider call (user, provider, model, key ordinal, tokens, outcome) in llm_usage_events.
+    LLM_USAGE_ACCOUNTING_ENABLED: bool = os.getenv("LLM_USAGE_ACCOUNTING_ENABLED", "True").lower() in ("true", "1")
     # Size caps for what is sent to providers (characters). A longer question is rejected with 422;
     # attachments and recalled history are trimmed to fit.
     MAX_MESSAGE_CHARS: int = int(os.getenv("MAX_MESSAGE_CHARS", "12000"))
@@ -292,11 +374,22 @@ class Settings(BaseSettings):
     EMBEDDING_MAX_QUEUED_BULK: int = int(os.getenv("EMBEDDING_MAX_QUEUED_BULK", "8"))
     EMBEDDING_QUERY_MAX_BATCH: int = int(os.getenv("EMBEDDING_QUERY_MAX_BATCH", "16"))
     EMBEDDING_BULK_SLICE: int = int(os.getenv("EMBEDDING_BULK_SLICE", "4"))
+    # Bulk texts per slice for an embedding PROFILE model (BGE-M3, ~6x slower per text than MiniLM on a
+    # 4-core CPU). A chat question waits for the slice that is running: measured 2026-12-24 with ingestion
+    # running, slice 4 gave a query p95 of 8.4 s and slice 1 gave 3.3 s, for ~30% less ingestion throughput.
+    EMBEDDING_PROFILE_BULK_SLICE: int = int(os.getenv("EMBEDDING_PROFILE_BULK_SLICE", "1"))
     EMBEDDING_QUERY_TIMEOUT_SECONDS: float = float(os.getenv("EMBEDDING_QUERY_TIMEOUT_SECONDS", "15"))
     EMBEDDING_BULK_TIMEOUT_SECONDS: float = float(os.getenv("EMBEDDING_BULK_TIMEOUT_SECONDS", "900"))
     # Load and warm the required embedding models in the background at startup; /health/ready reports
     # not-ready until they are loaded, so the first question no longer pays the ~7 s BGE-M3 cold load.
     EMBEDDING_PRELOAD: bool = os.getenv("EMBEDDING_PRELOAD", "True").lower() in ("true", "1", "yes")
+    # Longest an interactive caller (chat, retrieval query, history search, cross-encoder) waits for a model that
+    # is still loading; it then continues without it (no message embedding, lexical-only retrieval). Bulk work
+    # (ingestion) waits up to EMBEDDING_BULK_TIMEOUT_SECONDS. A cold start can take minutes.
+    EMBEDDING_LOAD_WAIT_SECONDS: float = float(os.getenv("EMBEDDING_LOAD_WAIT_SECONDS", "2"))
+    # Startup runs one heavy task at a time: retrieval index warm-up, then the model preload, then the embedded
+    # ingestion worker and the knowledge monitor. Each waits for the previous one at most this many seconds.
+    STARTUP_BACKGROUND_MAX_DELAY_SECONDS: float = float(os.getenv("STARTUP_BACKGROUND_MAX_DELAY_SECONDS", "180"))
     # Dense candidate backend: "memory" (in-process exact NumPy, default), "pgvector_exact" or "pgvector_hnsw"
     # (PostgreSQL-side search with the same access filters; see docs/PGVECTOR_RETRIEVAL_MIGRATION.md).
     RAG_DENSE_BACKEND: str = os.getenv("RAG_DENSE_BACKEND", "memory").strip().lower()
@@ -341,6 +434,16 @@ class Settings(BaseSettings):
     RFP_EVALUATION_WEIGHTS: dict[str, PositiveInt] = Field(default_factory=dict)
     GENERATED_FILES_DIR: Path = Path(os.getenv("GENERATED_FILES_DIR", "") or (Path(tempfile.gettempdir()) / "clyptus_generated_files"))
     GENERATED_FILE_TTL_DAYS: int = int(os.getenv("GENERATED_FILE_TTL_DAYS", "14"))
+    # PDF previews of generated Word documents (services/document_preview.py), converted by LibreOffice headless on
+    # a background worker in the API process. Blank LIBREOFFICE_PATH = look for soffice/libreoffice on PATH and in
+    # the usual install folders; with none found, previews are marked unavailable and downloads keep working.
+    DOCUMENT_PREVIEW_ENABLED: bool = os.getenv("DOCUMENT_PREVIEW_ENABLED", "True").lower() in ("true", "1")
+    LIBREOFFICE_PATH: str = os.getenv("LIBREOFFICE_PATH", "")
+    DOCUMENT_PREVIEW_TIMEOUT_SECONDS: int = int(os.getenv("DOCUMENT_PREVIEW_TIMEOUT_SECONDS", "120"))
+    DOCUMENT_PREVIEW_MAX_ATTEMPTS: int = int(os.getenv("DOCUMENT_PREVIEW_MAX_ATTEMPTS", "3"))
+    DOCUMENT_PREVIEW_RETRY_BASE_SECONDS: float = float(os.getenv("DOCUMENT_PREVIEW_RETRY_BASE_SECONDS", "5"))
+    # False = conversions are only queued in the database (another process, or the next start, does them).
+    DOCUMENT_PREVIEW_WORKER_ENABLED: bool = os.getenv("DOCUMENT_PREVIEW_WORKER_ENABLED", "True").lower() in ("true", "1")
     # Reference mode: retrieved passages are reference notes, not ground truth. The model answers as a senior SAP
     # architect, uses them for context, corrects them when they are wrong and fills gaps from its own knowledge;
     # claim verification is kept as an admin-only diagnostic and no longer deletes, repairs or flags the answer.
@@ -360,6 +463,24 @@ class Settings(BaseSettings):
     # Generation uses the context packer's order, near-duplicate removal and token budget for the prompt evidence,
     # under the same passage/character caps. The final context is validated (every question part and block type
     # keeps a whole block, every [E#] label stays with its own passage); otherwise today's bounding is used.
+    # Token optimizer (services/token_optimizer): on | shadow (measure only, send the original) | off.
+    TOKEN_OPTIMIZER_MODE: str = os.getenv("TOKEN_OPTIMIZER_MODE", "on")
+    TOKEN_OPTIMIZER_ROLLOUT_PERCENT: int = int(os.getenv("TOKEN_OPTIMIZER_ROLLOUT_PERCENT", "100"))
+    TOKEN_OPTIMIZER_PROFILES: str = os.getenv("TOKEN_OPTIMIZER_PROFILES", "")
+    # "compact": reference-mode answers use the compact instruction profile (every rule stated once in one static,
+    # provider-cacheable system prompt); "full": the original instruction blocks. Strict mode always uses its own.
+    TOKEN_OPTIMIZER_INSTRUCTION_PROFILE: str = os.getenv("TOKEN_OPTIMIZER_INSTRUCTION_PROFILE", "compact")
+    # Reasoning effort of gpt-oss models for SIMPLE questions ("low" or "default" = the provider's default).
+    TOKEN_OPTIMIZER_SIMPLE_REASONING_EFFORT: str = os.getenv("TOKEN_OPTIMIZER_SIMPLE_REASONING_EFFORT", "low")
+    TOKEN_OPTIMIZER_CONTEXT_WINDOWS: str = os.getenv("TOKEN_OPTIMIZER_CONTEXT_WINDOWS", "")
+    TOKEN_OPTIMIZER_HISTORY_MESSAGES: int = int(os.getenv("TOKEN_OPTIMIZER_HISTORY_MESSAGES", "6"))
+    TOKEN_OPTIMIZER_RAG_MIN_CHUNKS: int = int(os.getenv("TOKEN_OPTIMIZER_RAG_MIN_CHUNKS", "3"))
+    TOKEN_OPTIMIZER_RAG_MAX_CHUNKS: int = int(os.getenv("TOKEN_OPTIMIZER_RAG_MAX_CHUNKS", "5"))
+    TOKEN_OPTIMIZER_RAG_CHUNK_TOKENS: int = int(os.getenv("TOKEN_OPTIMIZER_RAG_CHUNK_TOKENS", "450"))
+    TOKEN_OPTIMIZER_RAG_MIN_RELEVANCE: float = float(os.getenv("TOKEN_OPTIMIZER_RAG_MIN_RELEVANCE", "0.05"))
+    TOKEN_OPTIMIZER_SUMMARY_MAX_TOKENS: int = int(os.getenv("TOKEN_OPTIMIZER_SUMMARY_MAX_TOKENS", "700"))
+    TOKEN_OPTIMIZER_OUTPUT_RESERVE_TOKENS: int = int(os.getenv("TOKEN_OPTIMIZER_OUTPUT_RESERVE_TOKENS", "4096"))
+    TOKEN_OPTIMIZER_STRICT_TOTAL: str = os.getenv("TOKEN_OPTIMIZER_STRICT_TOTAL", "false")
     CONTEXT_PACKING_FOR_GENERATION_ENABLED: bool = os.getenv("CONTEXT_PACKING_FOR_GENERATION_ENABLED", "False").lower() in ("true", "1")
     # Time shared by the optional stages (extra retrieval hop, corrective round) of one question.
     RAG_OPTIONAL_STAGE_BUDGET_MS: int = int(os.getenv("RAG_OPTIONAL_STAGE_BUDGET_MS", "3000"))
@@ -479,22 +600,51 @@ class Settings(BaseSettings):
     KI_RETRY_BASE_MINUTES: float = float(os.getenv("KI_RETRY_BASE_MINUTES", "30"))
     KI_MAX_BACKOFF_HOURS: float = float(os.getenv("KI_MAX_BACKOFF_HOURS", "24"))
     KI_MAX_CONTENT_BYTES: int = int(os.getenv("KI_MAX_CONTENT_BYTES", str(10 * 1024 * 1024)))
+    # Automatic discovery (auto_discovery sources). Documents read per scan; the rest wait for the next scan, so a
+    # first scan does not flood administrators with approval requests.
+    KI_DISCOVERY_MAX_DOCUMENTS: int = int(os.getenv("KI_DISCOVERY_MAX_DOCUMENTS", "20"))
+    KI_DISCOVERY_RESULTS_PER_KEYWORD: int = int(os.getenv("KI_DISCOVERY_RESULTS_PER_KEYWORD", "20"))
+    # Documents without an ETag/Last-Modified are re-read for changes this often.
+    KI_DISCOVERY_RECHECK_DAYS: int = int(os.getenv("KI_DISCOVERY_RECHECK_DAYS", "30"))
+    # Get the text of documents this server may not read directly (robots.txt; all of help.sap.com) from the search
+    # provider. Off: such documents are listed as found but cannot become updates. An operator's permission decision.
+    KI_DISCOVERY_EXTRACT_ENABLED: bool = os.getenv("KI_DISCOVERY_EXTRACT_ENABLED", "False").lower() == "true"
     # Approval window, and reminders while an update waits (0 = no reminders).
     KI_APPROVAL_EXPIRY_HOURS: int = int(os.getenv("KI_APPROVAL_EXPIRY_HOURS", "168"))
     KI_REMINDER_HOURS: int = int(os.getenv("KI_REMINDER_HOURS", "48"))
     # Relevance below this (0-1, deterministic BRIM classifier) marks an update IRRELEVANT; no approval is asked.
     KI_RELEVANCE_MIN: float = float(os.getenv("KI_RELEVANCE_MIN", "0.15"))
-    # Quality gate: a probe question built from the update must rank the new content within the top
-    # KI_PROBE_TOP_K of the active corpus. The similarity floor only rejects degenerate content; absolute cosine
-    # values do not measure relevance on BGE-M3 (unrelated BRIM text scores 0.46-0.64 against BRIM questions).
+    # Legacy limits of the probe and fixed-question regression checks. They no longer decide anything; they are kept
+    # only to explain checks recorded before the document-specific evaluation (admin detail view).
     KI_PROBE_MIN_SIMILARITY: float = float(os.getenv("KI_PROBE_MIN_SIMILARITY", "0.30"))
     KI_PROBE_TOP_K: int = int(os.getenv("KI_PROBE_TOP_K", "10"))
-    # Regression gate: baseline questions (JSONL with "query" and optional "gold_chunk_ids"). When the file is
-    # absent (it is not in the production image) the check is reported as not run, never as passed.
-    KI_REGRESSION_DATASET: str = os.getenv("KI_REGRESSION_DATASET", "backend/evaluation/datasets/dev_questions.jsonl")
-    KI_REGRESSION_QUESTIONS: int = int(os.getenv("KI_REGRESSION_QUESTIONS", "8"))
     KI_MAX_REGRESSION_DROP: float = float(os.getenv("KI_MAX_REGRESSION_DROP", "0.10"))
     KI_MAX_DISPLACEMENT: float = float(os.getenv("KI_MAX_DISPLACEMENT", "0.5"))
+    # Optional control questions (JSONL with "query", "expected_identifiers", "must_cover_key_facts",
+    # "reference_answer"), asked in addition to the document's own questions. Absent file = no control questions.
+    KI_REGRESSION_DATASET: str = os.getenv("KI_REGRESSION_DATASET", "backend/evaluation/datasets/dev_questions.jsonl")
+    # Document-specific retrieval evaluation (knowledge_intel/retrieval_eval). Questions are generated from the
+    # staged document, asked against the published knowledge base (baseline) and again with the staged passages
+    # included; publication requires the comparison to pass every rule below.
+    KI_EVAL_MAX_QUESTIONS: int = int(os.getenv("KI_EVAL_MAX_QUESTIONS", "12"))
+    KI_EVAL_CONTROL_QUESTIONS: int = int(os.getenv("KI_EVAL_CONTROL_QUESTIONS", "0"))
+    KI_EVAL_TOP_K: int = int(os.getenv("KI_EVAL_TOP_K", "10"))
+    KI_EVAL_CITATION_K: int = int(os.getenv("KI_EVAL_CITATION_K", "3"))
+    KI_EVAL_CANDIDATE_POOL: int = int(os.getenv("KI_EVAL_CANDIDATE_POOL", "50"))
+    KI_EVAL_LEXICAL_CANDIDATES: int = int(os.getenv("KI_EVAL_LEXICAL_CANDIDATES", "20"))
+    KI_EVAL_RELEVANT_GRADE: float = float(os.getenv("KI_EVAL_RELEVANT_GRADE", "0.5"))
+    # Comma-separated metric names (empty = every registered metric) and optional "name:weight" pairs.
+    KI_EVAL_METRICS: str = os.getenv("KI_EVAL_METRICS", "")
+    KI_EVAL_METRIC_WEIGHTS: str = os.getenv("KI_EVAL_METRIC_WEIGHTS", "")
+    # Largest allowed drop of any metric's mean (0-1), and per-metric overrides as "name:drop" pairs.
+    KI_EVAL_MAX_METRIC_DROP: float = float(os.getenv("KI_EVAL_MAX_METRIC_DROP", "0.02"))
+    KI_EVAL_METRIC_MAX_DROPS: str = os.getenv("KI_EVAL_METRIC_MAX_DROPS", "")
+    # The composite score must change by at least this much (0 = maintained is enough; > 0 = must improve).
+    KI_EVAL_MIN_COMPOSITE_GAIN: float = float(os.getenv("KI_EVAL_MIN_COMPOSITE_GAIN", "0.0"))
+    KI_EVAL_MAX_DEGRADED_SHARE: float = float(os.getenv("KI_EVAL_MAX_DEGRADED_SHARE", "0.25"))
+    KI_EVAL_QUESTION_DROP_TOLERANCE: float = float(os.getenv("KI_EVAL_QUESTION_DROP_TOLERANCE", "0.05"))
+    KI_EVAL_MIN_NEW_CONTENT_HIT_RATE: float = float(os.getenv("KI_EVAL_MIN_NEW_CONTENT_HIT_RATE", "0.5"))
+    KI_EVAL_STORED_RESULTS: int = int(os.getenv("KI_EVAL_STORED_RESULTS", "5"))
     # Private copies of detected content awaiting a decision (never served, outside the documents folder).
     KI_STAGING_DIR: str = os.getenv("KI_STAGING_DIR", "")
     # Validation (embedding probes) waits while this many chat answers are running.
@@ -521,6 +671,17 @@ class Settings(BaseSettings):
     KI_EMAIL_TRUSTED_AUTHSERV_ID: str = os.getenv("KI_EMAIL_TRUSTED_AUTHSERV_ID", "")
     # Public address of the web app, for links in emails (opening a link never approves anything).
     KI_PUBLIC_APP_URL: str = os.getenv("KI_PUBLIC_APP_URL", "")
+
+    # GitHub knowledge ingestion (backend/app/services/github_ingest): admins register repository URLs; nothing is
+    # fetched until an admin presses Start. Crawl limits and approved external domains are admin settings in the
+    # database; external domains are further limited to SSRF_ALLOWED_DOMAINS (and the egress proxy list).
+    GITHUB_INGESTION_ENABLED: bool = os.getenv("GITHUB_INGESTION_ENABLED", "True").lower() in ("true", "1")
+    # Optional token (read-only, "contents:read") for private repositories and the 5,000/h API limit
+    # (60/h without one). Sent only to api.github.com; never stored in the database or returned by the API.
+    GITHUB_TOKEN: str = os.getenv("GITHUB_TOKEN", "")
+    # Crawler threads per backend/worker process; links are claimed with database leases, so several are safe.
+    GITHUB_INGESTION_WORKERS: int = int(os.getenv("GITHUB_INGESTION_WORKERS", "2"))
+    GITHUB_INGESTION_LEASE_SECONDS: float = float(os.getenv("GITHUB_INGESTION_LEASE_SECONDS", "120"))
 
     # One settings file for the whole project: the repository-root .env, which Docker Compose
     # also reads for docker-compose.yml. Template: .env.example.
@@ -592,6 +753,11 @@ def security_settings_errors(s: Settings = settings) -> list:
         errors.append(f"JWT_SECRET must be a private random value of at least {MIN_SECRET_LENGTH} characters.")
     if s.ADMIN_API_KEY and (len(s.ADMIN_API_KEY) < MIN_SECRET_LENGTH or is_published_secret(s.ADMIN_API_KEY)):
         errors.append(f"ADMIN_API_KEY must be empty or a private random value of at least {MIN_SECRET_LENGTH} characters.")
+    if s.METRICS_TOKEN:
+        if len(s.METRICS_TOKEN) < MIN_SECRET_LENGTH or is_published_secret(s.METRICS_TOKEN):
+            errors.append(f"METRICS_TOKEN must be empty or a private random value of at least {MIN_SECRET_LENGTH} characters.")
+        if s.METRICS_TOKEN in {v for v in (s.JWT_SECRET, s.ADMIN_API_KEY, s.MFA_ENCRYPTION_KEY, s.SUPER_ADMIN_PASSWORD) if v}:
+            errors.append("METRICS_TOKEN must not reuse another secret.")
     if bool(s.SUPER_ADMIN_EMAIL.strip()) != bool(s.SUPER_ADMIN_PASSWORD):
         errors.append("Set both SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD, or neither.")
     elif s.SUPER_ADMIN_PASSWORD and (
@@ -603,6 +769,9 @@ def security_settings_errors(s: Settings = settings) -> list:
             errors.append("Production requires PARSER_PROCESS_ISOLATION and PARSER_REQUIRE_OS_SANDBOX.")
         if s.DEBUG:
             errors.append("DEBUG must be False in production.")
+        if s.ADMIN_API_KEY:
+            # X-Admin-Key acts as an admin without a user, a session or MFA, so production must not accept it.
+            errors.append("ADMIN_API_KEY must be empty in production; sign in with an admin account instead.")
         if not s.RATE_LIMIT_ENABLED:
             errors.append("RATE_LIMIT_ENABLED must be True in production.")
         try:

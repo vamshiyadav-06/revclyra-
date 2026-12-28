@@ -25,12 +25,19 @@ jobs:
         with:
           python-version: "3.12"
       # Isolated tooling: no dependency resolution, model download or application
-      # installation. Unknown lock entries and incomplete audits fail the job.
+      # installation. Unknown lock entries, unhashed pins and incomplete audits fail the job.
+      # The derived file keeps every hash, so pip-audit treats it as fully pre-resolved (no --no-deps).
+      # The wrapper runs pip-audit --strict and ignores only GHSA-rr9w-vmjp-9cg9, and only while the lock pins
+      # the reviewed patched Pillow wheel whose SHA-256 it re-verifies (ACCEPTED_RISKS.md DEP-PIL-01).
       - run: python -m pip install "pip-audit==2.10.0"
       - name: Audit all locked backend releases
         run: |
+          python scripts/security/audit_requirements.py --run-pip-audit backend/requirements.lock "$RUNNER_TEMP/backend-audit.txt"
           python scripts/security/audit_requirements.py backend/requirements.lock "$RUNNER_TEMP/backend-audit.txt"
-          python -m pip_audit --disable-pip --no-deps --strict --progress-spinner off -r "$RUNNER_TEMP/backend-audit.txt"
+          # Each ignored advisory has no fixed release yet and is recorded in ACCEPTED_RISKS.md; remove it as soon as
+          # a fix ships. Never ignore an advisory that an upgrade can fix.
+          python -m pip_audit --disable-pip --strict --progress-spinner off -r "$RUNNER_TEMP/backend-audit.txt" \
+            --ignore-vuln CVE-2026-137940
 
   backend:
     runs-on: ubuntu-24.04
@@ -70,7 +77,7 @@ jobs:
       - name: Install the same hashed lock the production image uses
         run: |
           python -m pip install --upgrade "pip>=26.2"
-          pip install --require-hashes --no-deps --only-binary :all: \
+          pip install --require-hashes --no-deps --only-binary :all: --find-links backend/vendor/wheels \
             --extra-index-url https://download.pytorch.org/whl/cpu -r backend/requirements.lock -r backend/requirements-test.lock
           pip check
       - name: Enable pgvector in the test database

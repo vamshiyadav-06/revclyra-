@@ -1,6 +1,13 @@
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
+from pydantic import field_validator
+
+from backend.app.schemas.message import (
+    DocumentAttachment,
+    MAX_ATTACHMENTS,
+    MAX_ATTACHMENT_TOTAL_CHARS,
+)
 
 
 class DiscoveryRequirementFact(BaseModel):
@@ -104,9 +111,25 @@ class DiscoveryRegenerateSectionRequest(BaseModel):
     version: int = Field(ge=1)
 
 
+class RfpIntentCheck(BaseModel):
+    text: str = Field(min_length=1, max_length=12000)
+
+
+class RfpIntentResult(BaseModel):
+    start_rfp: bool
+
+
 class DiscoveryStart(BaseModel):
     chat_id: str = Field(min_length=1, max_length=36)
     initial_request: str = Field(min_length=8, max_length=12000)
+    attachments: Optional[List[DocumentAttachment]] = Field(default=None, max_length=MAX_ATTACHMENTS)
+
+    @field_validator("attachments")
+    @classmethod
+    def enforce_attachment_limits(cls, value):
+        if value and sum(len(item.text) for item in value) > MAX_ATTACHMENT_TOTAL_CHARS:
+            raise ValueError("The attached files are too large together. Attach fewer or smaller files.")
+        return value
 
 
 class DiscoveryAnswerBatch(BaseModel):

@@ -10,7 +10,10 @@ finishes and they are moved into document_chunks in one transaction.
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text,
+)
 
 from backend.app.database import Base
 from backend.app.models.chunk import EmbeddingVector
@@ -109,6 +112,31 @@ class IngestionStagedChunk(Base):
     embedding = Column(EmbeddingVector, nullable=False)
     embedding_model = Column(String(255), nullable=False)
     embedding_version = Column(String(64), nullable=False)
+
+
+class IngestionStagedEmbedding(Base):
+    """The dense-profile (BGE-M3) vector of one staged chunk, committed batch by batch during promotion
+    (migration 0030), so a restarted task embeds only what is still missing. Deleted with its staged chunk;
+    retrieval never reads this table."""
+
+    __tablename__ = "ingestion_staged_embeddings"
+    __table_args__ = (
+        UniqueConstraint("staged_chunk_id", "embedding_key", name="uq_ingestion_staged_embedding"),
+        CheckConstraint("dimensions IN (384, 1024)", name="ck_ingestion_staged_embedding_dimensions"),
+        CheckConstraint("vector_dims(embedding) = dimensions", name="ck_ingestion_staged_embedding_vector_dimensions"),
+    )
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    staged_chunk_id = Column(String(36), ForeignKey("ingestion_staged_chunks.id", ondelete="CASCADE"), nullable=False)
+    task_id = Column(String(36), ForeignKey("ingestion_tasks.id", ondelete="CASCADE"), nullable=False, index=True)
+    embedding_key = Column(String(100), nullable=False)
+    model_name = Column(String(255), nullable=False)
+    model_revision = Column(String(64), nullable=False)
+    embedding_version = Column(String(64), nullable=False)
+    dimensions = Column(Integer, nullable=False)
+    preprocessing = Column(Text, nullable=False)
+    embedding = Column(Vector(), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class IngestionWorkerHeartbeat(Base):

@@ -39,7 +39,7 @@ describe('savingsMessage', () => {
   });
 
   it('writes token counts in thousands or millions, never the raw number', () => {
-    expect(compactTokens(0)).toBe('0k');
+    expect(compactTokens(0)).toBe('0'); // never "0k", which reads like "ok"
     expect(compactTokens(40)).toBe('<0.1k');
     expect(compactTokens(742)).toBe('0.7k');
     expect(compactTokens(1000)).toBe('1k');
@@ -48,7 +48,7 @@ describe('savingsMessage', () => {
     expect(compactTokens(998_714)).toBe('998.7k');
     expect(compactTokens(999_960)).toBe('1M');
     expect(compactTokens(1_000_000)).toBe('1M');
-    expect(compactTokens(-5)).toBe('0k');
+    expect(compactTokens(-5)).toBe('0');
   });
 
   it('formats whole, non-negative token counts', () => {
@@ -62,18 +62,30 @@ describe('TokenMeterBadge', () => {
     expect(renderToStaticMarkup(<TokenMeterBadge />)).toBe('');
   });
 
-  it('shows the tokens this answer consumed in thousands, with a lightning bolt in the logo green and orange', () => {
+  it('shows the tokens this answer consumed in thousands, with a lightning bolt on the palette tint', () => {
     const html = renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 1286 }} />);
 
     expect(html).toContain('aria-label="1.3k consumed"');
     expect(html).toContain('<span aria-hidden="true">⚡</span>');
     expect(html).not.toContain('😊');
-    expect(html).toContain('from-[#A1CCB8]/40 to-[#FF6439]/20');
+    expect(html).toContain('from-surface-alt to-accent-soft');
+    expect(html).not.toMatch(/#[0-9a-f]{6}/i);
     expect(html).not.toContain('1,286');
   });
 
-  it('shows that a general or simple question consumed nothing', () => {
-    expect(renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 0 }} />)).toContain('>0k consumed<');
+  it('shows that a general or simple question used no tokens, in words rather than "0k"', () => {
+    const html = renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 0 }} />);
+    expect(html).toContain('>0 tokens used<');
+    expect(html).toContain('aria-label="0 tokens used"');
+    expect(html).not.toContain('0k');
+    expect(renderToStaticMarkup(<TokenMeterBadge usage={{ ...SAVED, cost: 0 }} wallet={{ balance: 0, allowance: 1_000_000 }} />))
+      .toContain('0 tokens used · 0 of 1M left');
+  });
+
+  it('starts the live counter at 0, not "0k"', async () => {
+    const { TokenConsumedCounter } = await import('./TokenConsumedCounter');
+    const html = renderToStaticMarkup(<TokenConsumedCounter />);
+    expect(html).toMatch(/<span class="tabular-nums font-semibold text-ink">0<\/span><span>consumed<\/span>/);
   });
 
   it('marks a tiny answer as under 0.1k and shows nothing without a cost', () => {
@@ -92,7 +104,7 @@ describe('TokenSavedToast', () => {
     expect(html).toContain('whitespace-nowrap');
     expect(html).toContain('w-max');
     expect(html).toContain('lucide-shield-check');
-    expect(html).toMatch(/<svg[^>]*text-emerald-600/);
+    expect(html).toMatch(/<svg[^>]*text-success/);
     expect(html).not.toMatch(/<p[ >]/);
     expect(html).not.toMatch(/😊|🎉/);
   });

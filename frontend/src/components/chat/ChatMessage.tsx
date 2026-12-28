@@ -228,7 +228,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
 
   return (
     <>
-      <div className="py-6 px-4 md:px-8 transition-colors border-b border-divider bg-canvas">
+      <div className={`py-6 px-4 md:px-8 transition-colors bg-canvas${isUser ? ' group/prompt' : ''}`}>
         <div className={`max-w-4xl mx-auto flex gap-4 items-start ${isUser ? 'flex-row-reverse' : ''}`}>
           {/* Avatar */}
           {!isThinking && (isUser ? (
@@ -260,8 +260,8 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                 )}
 
                 {!isUser && !isStreaming && (message.regeneration_count ?? 0) > 0 && (
-                  <span className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800/60 shadow-sm">
-                    <RefreshCw className="w-3 h-3 text-purple-500" aria-hidden="true" />
+                  <span className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-surface-alt text-secondary border border-divider">
+                    <RefreshCw className="w-3 h-3 text-secondary" aria-hidden="true" />
                     <span>Regeneration #{message.regeneration_count}</span>
                   </span>
                 )}
@@ -276,14 +276,14 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                           verificationStatus={message.verification_status}
                         />}
                         {message.external_search_used && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-cyan-100 dark:bg-cyan-950/80 text-cyan-800 dark:text-cyan-300 border border-cyan-300 dark:border-cyan-800/40">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-surface-alt text-ink border border-divider">
                             🌐 External sources checked
                           </span>
                         )}
                         {message.source_scores && Object.keys(message.source_scores).length > 0 && (
                           <span className="inline-flex items-center gap-2 flex-wrap px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-hover dark:bg-panel/90 text-ink border border-divider dark:border-divider/60 shadow-sm">
                             {Object.entries(message.source_scores).map(([source, score]) => (
-                              <span key={source} className={source === message.source_type ? 'font-bold text-emerald-700 dark:text-emerald-300' : 'text-secondary'}>
+                              <span key={source} className={source === message.source_type ? 'font-bold text-success' : 'text-secondary'}>
                                 {source === message.source_type ? '🏆 ' : ''}{source.replaceAll('_', ' ')} {Math.round(score * 100)}%
                               </span>
                             ))}
@@ -373,11 +373,12 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               </div>
             )}
 
-            {/* Prompt actions: copy, share, edit */}
+            {/* Prompt actions: copy, share, edit. Shown while the question is hovered or a button has keyboard focus
+                (like ChatGPT); always shown on touch screens, which have no hover. The space stays reserved. */}
             {isUser && !isEditing && displayContent && (
-              <div className="mt-1.5 flex items-center gap-0.5">
+              <div className="mt-1.5 flex items-center gap-0.5 opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100">
                 <button type="button" onClick={handleCopy} className={promptActionClass} title={copied ? 'Copied' : 'Copy prompt'} aria-label="Copy prompt">
-                  {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                  {copied ? <Check className="w-4 h-4 text-success" /> : <Copy className="w-4 h-4" />}
                 </button>
                 {isStoredMessage(message) && (
                   <button type="button" onClick={() => setShowShare(true)} className={promptActionClass} title="Share prompt" aria-label="Share prompt">
@@ -404,7 +405,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
             {!isUser && !isStreaming && displayContent && (
               <div className="mt-3 -ml-1.5 flex items-center gap-0.5">
                 <button type="button" onClick={handleCopy} className={promptActionClass} title={copied ? 'Copied' : 'Copy'} aria-label="Copy response">
-                  {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
+                  {copied ? <Check className="w-4 h-4 text-success" /> : <Copy className="w-4 h-4" />}
                 </button>
                 {isStoredMessage(message) && (
                   <>
@@ -475,7 +476,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                 )}
                 {orgShare === 'shared' && (
                   <span
-                    className="inline-flex items-center gap-1 p-1.5 text-emerald-600 dark:text-emerald-400"
+                    className="inline-flex items-center gap-1 p-1.5 text-success"
                     title="Shared to your organisation's Knowledge Hub"
                     aria-label="Shared with your organisation"
                   >
@@ -517,13 +518,13 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
                 {orgShare === 'shared' ? (
                   // Styling on the span: index.css a{color:inherit;text-decoration:none} beats utilities on <a> (UI-001).
-                  <Link to="/app/organisation" className="group rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600">
-                    <span className="font-medium text-emerald-700 dark:text-emerald-300 underline underline-offset-2 group-hover:text-emerald-900 dark:group-hover:text-emerald-100">
+                  <Link to="/app/organisation" className="group rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success">
+                    <span className="font-medium text-success underline underline-offset-2 group-hover:text-success">
                       View in Knowledge Hub
                     </span>
                   </Link>
                 ) : (
-                  <span role="alert" className="text-rose-700 dark:text-rose-300">
+                  <span role="alert" className="text-error">
                     {orgShareError}
                   </span>
                 )}

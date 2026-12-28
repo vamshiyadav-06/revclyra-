@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "revclyra/sap_brim_eval_v3.row",
+  "title": "SAP BRIM evaluation dataset v3: one row",
+  "description": "One line of backend/evaluation/datasets/sap_brim_eval_v3.jsonl. This file documents the row for reviewers and builders; backend/evaluation/brim_dataset.py (validate_rows) enforces it, including the rules across fields listed in x-rules, and check_sources proves every quote and expected identifier is on its page of the knowledge base.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "category", "kind", "query", "answerable", "reference_answer", "required_facts", "must_not_claim", "gold_passages", "expected_identifiers", "expected_behaviour", "source", "review"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1, "description": "Stable identifier, for example v3-001."},
+    "category": {"enum": ["single_document", "transaction_code", "transaction_code_trap", "multi_document", "unsupported"]},
+    "kind": {"type": "string", "description": "One of x-kinds-by-category for the row's category."},
+    "query": {"type": "string", "minLength": 1, "description": "The question as a user would ask it."},
+    "answerable": {"type": "boolean", "description": "Whether the knowledge base supports an answer."},
+    "reference_answer": {"type": "string", "minLength": 1, "description": "What a correct answer says, or how a correct refusal or correction reads."},
+    "required_facts": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Facts a correct answer must state."},
+    "must_not_claim": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Claims a correct answer must not make."},
+    "gold_passages": {"type": "array", "items": {"$ref": "#/$defs/passage"}, "description": "Where the knowledge base supports the answer."},
+    "expected_identifiers": {"type": "array", "items": {"$ref": "#/$defs/identifier"}, "description": "SAP codes a correct answer names, each with the page that shows it."},
+    "expected_behaviour": {"enum": ["answer", "refuse", "no_fabrication", "correct_premise", "answer_without_sources"]},
+    "source": {"type": "string", "minLength": 1, "description": "Where the question came from: new, or the dataset and row it was adapted from."},
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "reviewer", "reviewed_on", "notes", "spreadsheet_sha256"],
+      "properties": {
+        "status": {"enum": ["draft", "sme_validated", "sme_rejected", "needs_fix"]},
+        "reviewer": {"type": ["string", "null"], "minLength": 1, "description": "Name of the subject-matter expert who decided."},
+        "reviewed_on": {"type": ["string", "null"], "format": "date", "description": "Date of the decision, YYYY-MM-DD."},
+        "notes": {"type": "string"},
+        "spreadsheet_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 of the review spreadsheet the decision was imported from."}
+      }
+    }
+  },
+  "$defs": {
+    "passage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document", "page", "quote"],
+      "properties": {
+        "document": {"type": "string", "minLength": 1, "description": "The chunk document_name exactly as stored, the value retrieval returns."},
+        "page": {"type": "integer", "minimum": 1},
+        "quote": {"type": "string", "minLength": 20, "maxLength": 400, "description": "Exact text from that page; compared after normalising case, quotes, dashes and whitespace."}
+      }
+    },
+    "identifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "kind", "document", "page"],
+      "properties": {
+        "code": {"type": "string", "minLength": 1, "description": "Matched as a whole word in matching case."},
+        "kind": {"enum": ["transaction", "table", "program", "other"]},
+        "document": {"type": "string", "minLength": 1},
+        "page": {"type": "integer", "minimum": 1}
+      }
+    }
+  },
+  "x-kinds-by-category": {
+    "single_document": ["process_flow", "configuration", "troubleshooting", "integration", "conceptual"],
+    "transaction_code": ["transaction", "table", "program"],
+    "transaction_code_trap": ["table_as_transaction", "other_module"],
+    "multi_document": ["process_flow", "configuration", "integration", "comparison"],
+    "unsupported": ["out_of_domain", "invented_identifier", "false_premise", "not_in_corpus"]
+  },
+  "x-rules": [
+    "single_document, transaction_code and multi_document rows are answerable.",
+    "An answerable row outside the unsupported category has at least one gold passage.",
+    "A multi_document row has gold passages from at least two documents.",
+    "A transaction_code row has at least one expected identifier whose code appears, as a whole word in matching case, in a gold quote from the same document and page.",
+    "An unsupported row is not answerable and has no gold passages, except a false_premise row, which may cite the passage that corrects the premise.",
+    "expected_behaviour is answer for single_document, transaction_code and multi_document; correct_premise for transaction_code_trap; for unsupported: refuse (out_of_domain), no_fabrication (invented_identifier), correct_premise (false_premise), answer_without_sources (not_in_corpus).",
+    "A row whose review status is not draft names its reviewer and reviewed_on date.",
+    "Ids are unique."
+  ]
+}

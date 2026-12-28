@@ -101,9 +101,32 @@ describe('answer header', () => {
 
   it('applies the user message colour to the bubble inside the shared chat canvas', () => {
     const user = render(answer({ role: 'user' }));
-    expect(user).toContain('transition-colors border-b border-divider bg-canvas');
+    expect(user).toContain('transition-colors bg-canvas');
     expect(user).toMatch(/class="prose-sap [^"]*\bbg-user-message\b[^"]*"/);
     expect(render(answer())).not.toContain('bg-user-message');
+  });
+
+  it('shows the question\'s copy/share/edit buttons only while the question is hovered or focused (like ChatGPT)', () => {
+    const user = render(answer({ role: 'user' }));
+    const row = user.match(/<div class="py-6 [^"]*">/)![0];
+    expect(row).toContain('group/prompt');
+    const bar = user.match(/<div class="([^"]*)"><button[^>]*aria-label="Copy prompt"/)![1].split(/\s+/);
+    expect(bar).toEqual(expect.arrayContaining([
+      'opacity-0', 'group-hover/prompt:opacity-100', 'focus-within:opacity-100', '[@media(hover:none)]:opacity-100',
+    ]));
+    // Answers keep their buttons visible.
+    const reply = render(answer());
+    expect(reply).not.toContain('group/prompt');
+    expect(reply).not.toContain('group-hover/prompt');
+    const replyBar = reply.match(/<div class="([^"]*)"><button[^>]*aria-label="Copy response"/)![1];
+    expect(replyBar).not.toMatch(/\bopacity-0\b/);
+  });
+
+  it('draws no separator line between a question, its answer and the next question (like ChatGPT)', () => {
+    for (const html of [render(answer({ role: 'user' })), render(answer())]) {
+      const row = html.match(/<div class="py-6 [^"]*">/)![0];
+      expect(row).not.toMatch(/\bborder-(b|t|y)\b/);
+    }
   });
 
   it('shows the RC loader, ordered topic labels and original dots together before streaming text', () => {
@@ -133,7 +156,7 @@ describe('answer header', () => {
     // Under the unchanged loader: the status line and the live token count, starting at zero.
     expect(html).not.toContain('Counting tokens…');
     expect(html).toMatch(/<\/div><div class="mt-1 flex flex-col gap-1 text-xs text-secondary select-none pl-10"><span>Generating response\.\.\.<\/span>/);
-    expect(html).toMatch(/<span class="tabular-nums font-semibold text-ink">0k<\/span><span>consumed<\/span>/);
+    expect(html).toMatch(/<span class="tabular-nums font-semibold text-ink">0<\/span><span>consumed<\/span>/);
     expect(html.indexOf('signature-rc-loader.svg')).toBeLessThan(html.indexOf('>consumed<'));
   });
 
@@ -191,6 +214,14 @@ describe('answer header', () => {
     expect(animatedSignature).toContain('@media(prefers-reduced-motion:reduce){.c,.r,.m{animation:none}}');
     expect(animatedSignature).not.toMatch(/stroke-dash|transform:|filter:|shadow/);
     expect(staticSignature).not.toMatch(/<style\b|<animate\b|animation:/);
+  });
+
+  it('draws the RevClyra logo: orange R and C with the navy accent, no earlier teal artwork', () => {
+    const fills = (svg: string) => Array.from(svg.matchAll(/fill="([^"]+)"/g), ([, color]) => color);
+    for (const svg of [staticSignature, animatedSignature]) {
+      expect(fills(svg)).toEqual(['#E64A00', '#E64A00', '#282A7A']);
+      expect(svg).not.toMatch(/#073B3D|#A1CCB8|#FF6439/i);
+    }
   });
 
   it.each([

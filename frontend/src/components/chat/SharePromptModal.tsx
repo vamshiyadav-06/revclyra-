@@ -34,12 +34,12 @@ const OrganisationShare: React.FC<OrgShareControl> = ({ shared, sharing, error, 
     <div className="pt-3 flex flex-wrap items-center gap-3 text-xs">
       {shared ? (
         <>
-          <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+          <span className="inline-flex items-center gap-1.5 font-semibold text-success">
             <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
             Shared
           </span>
-          <Link to={ORG_HUB_PATH} className="group rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600">
-            <span className="font-medium text-emerald-700 dark:text-emerald-300 underline underline-offset-2 group-hover:text-emerald-900 dark:group-hover:text-emerald-100">
+          <Link to={ORG_HUB_PATH} className="group rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-success">
+            <span className="font-medium text-success underline underline-offset-2 group-hover:text-success">
               View in Knowledge Hub
             </span>
           </Link>
@@ -61,7 +61,7 @@ const OrganisationShare: React.FC<OrgShareControl> = ({ shared, sharing, error, 
         </button>
       )}
       {error && !shared && (
-        <span role="alert" className="text-rose-700 dark:text-rose-300">{error}</span>
+        <span role="alert" className="text-error">{error}</span>
       )}
     </div>
   </div>
@@ -180,7 +180,7 @@ export const SharePromptModal: React.FC<SharePromptModalProps> = ({
           Anyone with this link can read the shared prompt and answer. Attachments and internal sources are excluded.
         </p>
         {error && (
-          <p className="px-6 pt-2 text-xs text-red-600 dark:text-red-400">Could not create a link. Please try again.</p>
+          <p className="px-6 pt-2 text-xs text-error">Could not create a link. Please try again.</p>
         )}
 
         <div className="mt-4 border-t border-divider px-6 py-5 flex justify-center gap-10 sm:gap-14">
@@ -194,7 +194,7 @@ export const SharePromptModal: React.FC<SharePromptModalProps> = ({
               {!shareUrl && !error ? (
                 <Loader2 className="w-5 h-5 animate-spin" />
               ) : copied ? (
-                <Check className="w-5 h-5 text-emerald-500" />
+                <Check className="w-5 h-5 text-success" />
               ) : (
                 <Link2 className="w-5 h-5" />
               )}

@@ -1,13 +1,115 @@
 # Known issues
 
+## Phase 4 answer quality: open items (2026-12-26)
+
+- **Expert review pending:** all 119 rows of `sap_brim_eval_v3.jsonl` are `draft`; every figure is provisional until an SAP BRIM expert returns `backend/evaluation/results/review/sap_brim_eval_v3_review_round1.xlsx` (import with `backend/evaluation/review/import_review.py`).
+- **No clean merged-code baseline yet:** `p4-baseline-merged` had 11 keyword-only searches (the test suite ran alongside it), and `p4-after-claim-check` stopped at 104/119 when the Gemini daily quota ran out (`GenerateRequestsPerDayPerProjectPerModel`; v3-080 onward unscored, answers fell back to web sources). The accepted baseline is the clean pre-merge `p4-baseline`. One full run needs about 25-30 minutes and roughly 250 Gemini judge and answer calls.
+- **Provider mix changes the numbers:** Groq daily limits push answers to Gemini (17 of 119 in `p4-baseline`, 53 in `p4-baseline-merged`), so run-to-run differences are not only code changes.
+- **Claim checker:** agrees with the judge on about 59 % of checkable statements and calls about 38 % "supported" that the judge rejects. Scoring only cited passages (Task 7) changed nothing on 551 statements and was reverted; 15 of 16 judge-checkable statements it downgraded to `partially_supported` were ones the judge rejected, so how `partially_supported` is treated is the next thing to measure (a grading/publication change, needs owner approval).
+- **Self-judged baseline:** 17 of 119 `p4-baseline` answers were written and judged by Gemini; the runner now prevents this (other-provider judge, else unscored), so the next clean run's claim figures are not directly comparable with `p4-baseline`.
+- **Deferred minor findings from the final review:** the spreadsheet reader does not decode Excel `_xHHHH_` escapes (`_x000D_` after pasting CRLF text); `check_sources` does not apply the default access-group filter; the import report does not list dataset rows missing from the sheet, lists an ID with decided and undecided duplicates as both, and a deleted Notes column wipes drafting notes; `latest_summary` compares `generated_at` as strings; a cited passage beyond the 8 shown to the judge is listed without text; `compare` does not check judge provider/model, retrieval profile or reference mode.
+- **Reference-mode removal decision** still with the owner; **pending documents** and the production corpus may differ from the stand-in corpus the runs use; the **weekly run** is documented (DEPLOYMENT.md) but not scheduled on a server.
+
+## Integration verification blocker: duplicate test-database Alembic rows (2026-12-25) - RESOLVED 2026-12-25
+- Resolved: the schema of `revclyra_emb_test` was checked to contain both branches (`citations.source_url`, `knowledge_sources.last_scan`, `llm_usage_events.cached_tokens`/`optimization_id`, the `ingestion_staged_*` tables), then only the stale `0030_ingestion_staged_embeddings` row was deleted from that disposable test database's `alembic_version`. The full backend suite runs again (2026-12-26: 4130 passed, 25 skipped, 2 xfailed). The staging copy `revclyra_emb_staging_1225` was migrated to `0033_merge_main_staged`. The live database was not touched.
+
+- Offline Alembic graph is consistent and has one head, `0033_merge_main_staged`; all revision IDs fit the existing 32-character version column.
+- The disposable `revclyra_emb_test` database currently reports both `0030_ingestion_staged_embeddings` and `0033_merge_main_staged` in `alembic_version`. The latter descends from the former, so the guarded pytest fixture rejects the overlapping current revisions before tests execute.
+- No reset, purge, stamp, or manual metadata edit was performed. Database-backed backend test results are blocked until the test database is safely reconciled. Production and `revclyra_emb_staging_1225` were not accessed by these checks.
+
+## Pillow CVE-2026-137940: fixed by a vendored patched build; audit still lists it (2026-12-22)
+
+- GHSA-rr9w-vmjp-9cg9 (medium): ImageMath `I`-mode divide/modulo of INT32_MIN by -1 crashes the process (SIGFPE); affects pillow <= 13.0.0. Upstream fix f1d7ae1 (PR #10641) merged, not released; PyPI latest is still 13.0.0.
+- Fixed in the deployed code: the lock pins `pillow==13.0.0+revclyra.1` from `backend/vendor/wheels/` (official wheel, only `PIL._imagingmath` rebuilt from the official sdist + the verbatim upstream patch; reproducible recipe and verification in `backend/vendor/pillow/README.md`). Advisory PoC: crash before, correct values after.
+- **CI `dependency-security` still fails on it:** `audit_requirements.py` maps the build to upstream `13.0.0` on purpose (a version-based scanner cannot see a backport; mapping the local label through would also hide future `last_affected: 13.0.0` advisories). Making the job pass needs an owner decision: an advisory-ID-scoped backport record (e.g. `--ignore-vuln GHSA-rr9w-vmjp-9cg9` only while the lock pins exactly this build hash) plus an `ACCEPTED_RISKS.md` entry. Not implemented.
+- When Pillow releases a fix: pin it from PyPI and remove `backend/vendor/`, both `--find-links` options (Dockerfile, CI backend job) and the `pillow` entry in `LOCAL_BUILDS` (README "Remove this when").
+- The local Windows `.venv` still has the official Windows Pillow 13.0.0 (the patched build is Linux x86_64 / cp312 only); RevClyra does not call `ImageMath`.
+
+## Provider quota limits (2026-12-17)
+
+- No provider limits are configured in `.env` or the dev DB: the dashboard correctly shows "Not configured" until an administrator enters values known from the provider plans (none is assumed).
+- Provider rpm/tpm/daily apply per quota group (by default all keys of a provider share one group); key limits are separate per key. Remaining provider-side quota is never read from the providers.
+- Requests per minute are not refunded when a call fails (same as the provider counters); tokens are.
+- Older admin overrides stored with 0 for empty fields now read as "Unlimited" (enforcement unchanged: no limit).
+
+## GitHub knowledge ingestion (2026-12-16)
+
+- SAP documentation sites (help/developers/community/pages.community/learning.sap.com) disallow generic crawlers in robots.txt; their links are recorded as skipped `robots_txt`. Ingesting them needs SAP permission or another source (owner decision); do not bypass robots.txt.
+- Unauthenticated GitHub API: 60 requests/hour; large crawls wait (`api_blocked_until`). Set `GITHUB_TOKEN`.
+- Embedding on CPU is the bottleneck (~1-25 chunks/s observed); the KB queue drains well after the crawl completes.
+- `progress_percent` counts cancelled links as finished, so a stopped job shows ~100%.
+- Non-repository github.com pages (docs.github.com, api.github.com links in content) are reported as `domain_not_approved`.
+- No scheduled sync yet (manual START only).
+
+## LLM resource management (2026-12-17)
+
+- Without `REDIS_URL` (the host dev backend) every resource limit, reservation and the queue are per backend process. With `LLM_RESOURCE_REQUIRE_REDIS` in effect (auto = ENVIRONMENT=production, or true) there is no per-process fallback: while Redis is unreachable new answers get 503, `/health/ready` reports `shared_state: false`, and answers already running end with the normal "unavailable" reply (they do not wait for Redis to return). The monitoring store (circuit breakers, usage counters, health) still falls back per process for 10 s per error.
+- A Redis restart without persistence (the prod compose runs `--save "" --appendonly no`) erases live reservations and leases of answers in flight: for up to one lease period the provider/user concurrency can be exceeded by the calls that were running at that moment. Day/month counters are reseeded from PostgreSQL. Not observed exceeding limits in the restart load test, but not prevented by design.
+- Durable queue: a stopped worker's waiting answers are released and shown to the user as "interrupted" (send again); they are not re-executed on another worker (their stream and context lived in the stopped worker). Detection takes up to WORKER_ALIVE_SECONDS (30 s) + LEASE_SECONDS (15 s).
+- Remaining provider quota is shown only for limits configured here; provider-side quotas are not read from providers.
+- The chat queue panel polls GET /api/llm/queue every 2 s only while an answer runs (one check 1.5 s after it ends); it was rendered in unit tests, not clicked through in a browser.
+## LLM provider monitoring (2026-12-16)
+
+- Live health check: `GROQ_API_KEY_FALLBACK_3` and `GEMINI_API_KEY_FALLBACK_1` are rejected by their providers; OpenRouter no longer offers `liquid/lfm-2.5-2.6b:free` (still configured). Replace/remove in `.env` (owner).
+- "adaptive" routing windows (success rate, latency) are per process; counters, circuit state and spend are shared only with `REDIS_URL`.
+- Without `REDIS_URL` the dashboard usage counters live in the backend process: `uvicorn --reload` (any code edit) or a restart clears them; the panel shows "Usage counted since ...". Streamed answers report estimated tokens (flagged); empty streams and client disconnects are not counted as failures.
+- Without `LLM_MODEL_PRICING` every cost is "unknown" and budgets never trigger (preflight warns).
+- The PERF-001 note below ("no circuit breaker") is superseded: a provider circuit breaker exists since 2026-12-16; the per-request cascade still tries every eligible model while the circuit is closed.
+
+## LLM provider fallback (2026-12-16)
+
+- **OpenRouter unreachable as a fallback with the then-current `.env`:** only `:free` models configured and `LLM_ALLOW_FREE_TIER=False`. Preflight now warns. Resolved by the owner setting `LLM_ALLOW_FREE_TIER=True` (2026-12-16).
+- `GenerationResult.providers_attempted` can list a provider twice (second, last-resort pool pass), e.g. `['groq','gemini','groq']`; diagnostics only.
+- Connection errors (provider down, refused) set no cooldown, so each request retries every model of that provider before falling over; timeouts cool down 60 s. Since the circuit breaker, this stops after 5 consecutive provider failures (provider skipped for `LLM_CIRCUIT_COOLDOWN_SECONDS`).
+- First Gemini call in a process paid ~7 s before streaming (SDK import/configure); later calls faster. Not investigated further.
+- Gemini failures are logged with the provider's raw error text (no key observed in it).
+
+## Local environment (2026-12-15)
+
+- `OrgConsoleLayout.test.tsx` `beforeAll` (pre-imports lazy routes) can exceed vitest's 10 s hook timeout on a loaded Windows/OneDrive machine; passes with `--hookTimeout=60000`.
+- Host backend embedding warm-up took ~22 min once (cause not investigated).
+
+## Embedding/retrieval remediation open items (2026-12-09)
+
+- **Verified 2026-12-15 (minilm only):** the Docker image build/start with the bake step and the `/health/ready` health check (`docker-compose.local.yml`). BGE-M3 baking is still not verified.
+- **Previously not verified:** the Docker image build/start with the new bake step (`bake_embedding_models.py`) and the `/health/ready` health check. Build host C: was full; Docker Desktop crashed under memory pressure during the session.
+
+## OBS-001 - Monitoring: what Phase 3 does not cover yet (2026-12-25)
+
+- **One process:** the Prometheus metrics, the per-minute window behind the Operations card and the last 10 server errors live in the API process's memory. Production runs `uvicorn --workers 1` (`backend/Dockerfile`); with more workers each would report only its own share (Prometheus multiprocess mode would be needed). A restart sets every counter to zero: Prometheus `increase()` handles the reset, and the card starts empty.
+- **The ingestion worker exports nothing itself:** it has no metrics port. The API reads the queue, the live workers and the indexing rate from the database (cached 15 s, 2 s statement timeout); when it cannot, `/metrics` omits those gauges and the card says ingestion is unavailable, never zero.
+- **Length continuations are not counted as calls:** a successful continuation adds nothing; a failed Groq continuation adds a failure (it passes through the model cooldown); failed Gemini and OpenRouter continuations add nothing. A provider's failure share can therefore differ slightly from the share of answers that failed.
+- **CPU percentages cover only the time since the previous read:** `/metrics` scrapes and the Operations card share one psutil measurement, so the first read after a start shows 0 and two reads close together measure only the gap between them (seen live: 0% right after a scrape, 7% otherwise). The process figure is a share of one core, as in `docker stats`, so it can pass 100% (seen live: 104%).
+- **Memory without a container limit is the whole machine's:** on a host without a cgroup limit (this laptop) the 85% check compares host memory and fires on a busy developer machine (seen live at 92-97%). In a container with a limit the limit is used and the used figure is the working set, usage minus the reclaimable file cache (unit-tested with cgroup v1 and v2 files; not yet run in Docker).
+- **Model loading prints progress bars, not JSON:** with `LOG_FORMAT=json` every log record is JSON, but the embedding models' "Loading weights" progress bars go to stderr as plain text (4 lines per start, seen live). Log collectors keep them as plain lines.
+- **No alert delivery:** `docker/monitoring/alerts.yml` holds the rules, but Prometheus is not deployed and no Alertmanager or notification channel is configured. Until then, warnings appear only on the Operations card, and only while someone has it open.
+- **Rules not checked by Prometheus's own parser:** `promtool check rules` was not run (no promtool and no Prometheus image on this machine). Tests check the names, thresholds, severities, `for:` values and that every metric a rule uses is exported; the PromQL was reviewed by hand.
+- **Prometheus and the card can disagree near a threshold:** `increase()` extrapolates and `histogram_quantile` interpolates between buckets, while the card counts recorded events in whole minutes (the current minute counts as one). A counter series created by its first event (a new provider, model and error combination) counts in Prometheus only from its second event. The 2-second bucket boundary makes the retrieval-time rule exact ("more than 5% of retrievals over 2 s").
+- **Navigation label:** the Operations card sits at the top of the admin page that the navigation still calls "System configuration".
+- **Identifiers still in some log lines (all predate Phase 3; left for the owner):** the rate-limit warning keeps the client address for anonymous callers (the only handle for blocking an abusive caller); the 500 handler's line carries the URL path (chat or document ids) and the exception text after the privacy filter; two stream log lines in `api/messages.py` carry full chat ids. Resource ids are not user identifiers, but they reach shipped logs.
+- **Deferred from the final Phase 3 review (minor; not fixed):**
+  - a. `RevClyraAllLLMProvidersFailing` is critical on a single failed call with no success in 15 minutes; a minimum volume (about 3) or two failing providers would stop quiet-hour false alarms.
+  - b. `RevClyraIngestionBacklogOld` fires during large uploads that progress normally (every task gets `enqueued_at` when the job is created); also requiring "no task finished recently" would separate a big job from a stalled one.
+  - c. Provider failures not counted: OpenRouter streams that break, hit the deadline or end incomplete (`LLMStreamInterrupted` is re-raised before `record_failure`), Gemini non-streamed empty or discarded replies, non-streamed deadline breaks.
+  - d. The Sprint stream's success record hardcodes mode `sprint`, so a Scholar chat's identity replies and memory commands count under sprint (the new failure record uses the real mode).
+  - e. CPU: the first process reading after a start shows 0% instead of no data; `system_cpu_percent` (JSON only) is per thread in psutil 7.2.2, so it covers an arbitrary interval.
+  - f. Prometheus misses the first event of each lazily created counter series after a restart, so its alerts need one more event than the card; pre-creating the label sets the rules read would close the gap.
+  - g. A paused job's queued tasks count as waiting in the Ingestion tile and in the stuck alert's count and message.
+  - h. The card shows ingestion tasks, not jobs ("in N jobs" would answer "how many ingestion jobs are pending" literally); answer outcomes and the unavailable, failed, 5xx and unhandled counts are only in the JSON and in Prometheus.
+  - i. Without a container limit, `memory_used_bytes` is the cgroup's working set while `memory_used_ratio` is the host's percentage.
+  - j. The ingestion read can wait for a pool connection (10 s pool timeout plus 5 s connect) before its 2 s statement timeout, so under a slow database a scrape can pass Prometheus's 10 s `scrape_timeout` and raise a misleading `RevClyraBackendDown`.
+  - l. Test gaps: no end-to-end test of the request id through the real detached producer thread (the streaming live check covered it once); `JsonLogFormatter` on the uvicorn handlers is untested.
+  - m. Nits: compose hardcodes `LOG_FORMAT: "json"` (`${LOG_FORMAT:-json}` would let operators switch); the ingestion worker receives `METRICS_TOKEN` through `env_file` (blank it like `MFA_ENCRYPTION_KEY`); the comment at `rag_stages/trace.py:77` still says there is no request-id context variable; the JSON formatter drops `stack_info`.
+
 ## Embedding/retrieval remediation open items (2026-12-09)
 
 - **Not verified:** the Docker image build/start with the new bake step (`bake_embedding_models.py`) and the `/health/ready` health check. Build host C: was full; Docker Desktop crashed under memory pressure during the session.
-- **Transaction guard false removals:** about 40 % of *correct* T-code statements are removed when the code is in the evidence (`operation_not_evidenced`, strict object-word matching). This is fail-closed by design; relaxing it needs SME data and false-acceptance measurement.
+- **Transaction guard false removals (re-measured 2026-12-26, replaces the 2026-12-09 "about 40 %"):** on real retrieved passages (12 purpose cases, 8 passages each) 5 of 45 correct statements whose code is in the passages are removed (11 %), and all 96 wrong statements are removed. Of the 5, three are FARR_RAI_MON, whose only mention is a contrast line in another code's entry ("Not the RAR inbound monitor FARR_RAI_MON"): its purpose is not in the evidence, so removal is correct. Two are FPVA "create a dunning proposal": the passages naming FPVA call it "Dunning Proposal Run" (the guard keeps "run/execute/start the dunning proposal run"); "create" is only in a passage that does not name FPVA, and accepting that two-passage inference would loosen the guard for every code, so it was not changed. In the Phase 4 evaluation (v3, 23 T-code answers) the guard removed FPVA (v3-042, both runs) and FP06 (v3-041, pre-merge run only) with the code in the passages; the removed sentences are not recorded and could not be reproduced (provider quota), so the cause is open. On v3-042's own passages "Use transaction FPVA to create a dunning proposal" is kept. Fixed 2026-12-26: "Use transaction FPVA to execute dunning activities" was accepted (half of the object words, "dunning", was enough); a process noun that names the object ("dunning activities") must now be in the evidence, and "activity" is generic only in "mass activity". Regression cases added: `cs_fpva_disambig`, `wp_fpva_disambig_activities`, `wp_fpva_disambig_reverse`, `wp_fp08_disambig_reset`, `wp_fp08_disambig_clear` (46 must-remove / 37 must-keep, 0 errors).
+- **Trap and invented-identifier answers:** in the Phase 4 runs 3-5 answers per run did not correct a false premise (a table asked about as a transaction, an invented report) although the guard removed nothing wrong; this is answer behaviour, not the guard, and is measured by the evaluation's behaviour pass rate.
 - **Unverified registry entries:** `FKKINV_M` and `FKKBIX_M` were not checked against SAP catalogues; FKKINV_MA is the verified mass-run code.
 - **KB content:** `00_Master_All_SAP_TCodes.pdf` p.37 lists the table COMM_PRODUCT as a T-code. The guard now blocks such claims, but the source PDF needs correction by the KB owner.
 - **Labels not SME-reviewed:** the 44-case eval set is agent-verified only, and the corpus is a 746-chunk stand-in, not the production KB.
-- **pgvector_hnsw latency:** at 50k chunks it costs about 2× `memory` end to end (two SQL round trips; the planner picks exact plans under group filters); `memory` stays the default.
+- **pgvector_hnsw latency:** at 50k chunks it costs about 2Ã— `memory` end to end (two SQL round trips; the planner picks exact plans under group filters); `memory` stays the default.
 - **Memory limits:** API/worker limits are not certified on the production corpus (H-2 partial).
 - **Model file format:** BGE-M3 still loads `pytorch_model.bin` (hash-verified pickle); a safetensors switch was not evaluated.
 
@@ -51,8 +153,17 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 - The `ingest-worker` container was not built or started. The cgroup memory probe has only run on Windows (it uses the Windows probe there).
 - Every background index refresh rebuilds the whole in-memory index in the API process (about 32k chunks on the test DB). During a long run that is one rebuild per `INGESTION_INDEX_REFRESH_SECONDS` at most. Queries are not blocked, but the CPU cost on a large corpus is unmeasured.
 - `INGESTION_YIELD_TO_CHAT` and the resource thresholds are defaults, not tuned values.
-- `backend/app/ingestion/ingest.py` (the CLI / `/admin/documents/ingest` path) does not use the queue and still writes `documents` rows without `source_path`. The disk scan repairs such rows when their file sits in a subfolder.
-- A changed file uploaded under an existing name becomes a second document with a suffixed name, as before. There is no "replace this document" flow.
+- `backend/app/ingestion/ingest.py` (the CLI path) does not use the queue and still writes `documents` rows without `source_path`. The disk scan repairs such rows when their file sits in a subfolder. Since 2026-12-24 `/admin/documents/ingest` queues instead of calling it.
+- A changed file uploaded under an existing name becomes a second document with a suffixed name, as before. There is no "replace this document" flow. (Owner decision pending, 2026-12-24 audit: an upload is never allowed to overwrite a file today. A file edited on disk is handled as a replacement since 2026-12-24.)
+- A timed-out chat answer shows the generic "couldn't generate a verified response" text. A dedicated timeout message needs the many exact-text checks of `UNAVAILABLE_RESPONSE` changed first (2026-12-24).
+- Keyword-only chat answers (embedding model down) are labelled, but the note is plain answer text: a client that hides or rewrites the answer would hide it too. Only the embedding of the search query falls back; if the embedding model is down, conversation-memory vectors for new messages are skipped (as before) and admin knowledge-update probes still fail (2026-12-24).
+- Saved BGE-M3 vectors begin with migration 0030. A task interrupted before it (job `cb32f95f`, FKKINVDOC at 320 of 470) redoes its vectors once. Staged vectors of a paused job stay in the database until the job is resumed and finished or cancelled (about 4 KB per chunk for BGE-M3) (2026-12-24).
+- **Stale answers for repeated questions after a document changes (found 2026-12-25 staging; FIXED the same day):** `hybrid_search` and `batch_hybrid_search` answered a repeated identical query from `_query_result_cache` before the corpus check, so repeated questions kept citing a re-processed document's deleted chunks (60+ s observed, until any new question). They now call `_revalidate_index` first. Still by design: after a change, cached and new questions alike get the old index for up to `CACHE_VALIDATION_INTERVAL_SECONDS` (30 s) plus the background rebuild (23 s measured on staging). A change to profile vectors alone (BGE-M3 backfill without new chunks) is still noticed only by the profile check of an uncached question.
+- When the intent LLM is rate-limited, the rule-based router can reject a real SAP question that names no SAP term ("How is the clearing control configured?" -> `OUT_OF_DOMAIN` after a Groq 429, 2026-12-25). Pre-existing; Groq rate limits were hit after 5 quick questions.
+- `/health/ready` checks that the embedding models are loaded, not that they answer in time: with the model unresponsive every chat used keyword-only search while readiness said "ready" (missing model files do report not ready). Only the admin counter `degraded_lexical_only_searches` shows it (2026-12-25).
+- External worker mode: a resumed job shows as running but nothing is processed until a worker process (`python -m backend.app.ingestion.worker`) is running; observed live on 2026-12-25 (resumed for 80 s, no worker).
+- Laptop memory: each BGE-M3 process holds about 1.8-2.3 GB. With the staging API, the owner's own backend and the IDE, free RAM fell to 0.4 GB and commit headroom to 1.3 GB, so chat latency under an external worker was not measured (2026-12-25).
+- **Test-database trap:** the live database is named `revclyra_emb_eval_test`; `backend/tests/conftest.py` falls back to `.env` when `TEST_DATABASE_URL` is unset and accepts any name ending in `_test`. On 2026-12-24 two test runs reached the live database this way (migration 0030 applied early; the fixtures' users and chats were created and removed, no rows remain). Fix: rename the live database or make conftest refuse the `.env` database.
 
 ## BRIM-001 - BRIM classification worker is per process
 
@@ -66,7 +177,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 ## BRIM-002 - "Matching evidence" needs only one authoritative chunk
 
 * Severity: P3 (wording strength). Added 2026-11-24 (checkpoint 3 review L1).
-* As specified in §10.7, a topic is "Matching evidence" with at least `min_chunks` matching chunks, of which at least one is from an official or partner tier. Some topics qualify on 1 authoritative chunk out of hundreds.
+* As specified in Â§10.7, a topic is "Matching evidence" with at least `min_chunks` matching chunks, of which at least one is from an official or partner tier. Some topics qualify on 1 authoritative chunk out of hundreds.
 * The UI labels the metric as keyword evidence, not verified knowledge.
 * Planned in Phase 2: require `min_evidence` authoritative chunks.
 * Status: open (owner decision).
@@ -75,7 +186,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 
 * Severity: P4. Added 2026-11-24 (checkpoint 4 review L4c, L6a).
 * The Documents page's SSE stream sends its first (idle) frame on mount, which triggers one extra, cheap reload of the admin summaries.
-* BRIM folder pages keep the browser title "BRIM · Super Admin".
+* BRIM folder pages keep the browser title "BRIM Â· Super Admin".
 * Status: open.
 
 ## ADMIN-001 - Login-lockout timestamps are sent without a UTC offset
@@ -118,7 +229,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * Fix options: e-mail verification (needs an e-mail sender), or let a Super Admin convert/claim an individual account into an organisation; F-21 budgets.
 * Status: open (owner).
 
-## UI-001 — Tailwind colour and text-size utilities have no effect on `<button>` elements
+## UI-001 â€” Tailwind colour and text-size utilities have no effect on `<button>` elements
 
 * Severity: P3 (visual; app-wide)
 * Observed 2026-11-03 in headless-Edge screenshots of `ChatMessage`: `frontend/src/index.css` line 17 has `button{color:inherit}` outside any CSS layer. In Tailwind v4, un-layered CSS beats every utility class, so `text-*` and `hover:text-*` on a `<button>` are ignored and the button takes its parent's colour. Example: the answer action icons (`promptActionClass`, meant to be `text-slate-400`) render in the body ink colour.
@@ -128,7 +239,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * Fix: move both rules into `@layer base { ... }` (Tailwind's preflight already sets them there). This changes the colour and size of every button whose `text-*`/`font-*` classes were being ignored, so review the main pages visually before shipping it.
 * Status: open (owner decision).
 
-## LLM-002 — Local provider configuration names unusable models
+## LLM-002 â€” Local provider configuration names unusable models
 
 * Severity: P2 (owner action; `.env` not edited)
 * Observed 2026-11-02 with a one-word live probe per configured model:
@@ -139,7 +250,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * Fix: set `LLM_MODEL` to a model the key can use (for example `openai/gpt-oss-120b`, as in `.env.example`), and drop `apodex/...` from `LLM_OPENROUTER_MODELS` if the local `.env` sets it.
 * Status: open (owner).
 
-## TEST-002 — Rate-limit expiry test depends on host uptime
+## TEST-002 â€” Rate-limit expiry test depends on host uptime
 
 * Severity: P3 (test bug, not a product bug)
 * Affected: `backend/tests/test_audit_auth.py::test_f06_memory_backend_caps_keys_and_expires_buckets`
@@ -147,7 +258,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * Proposed fix: patch to `time.monotonic() + 10_000`. Not changed (unrelated to the fallback work).
 * Status: open.
 
-## TEST-003 — Some tests assume `.env.example` defaults
+## TEST-003 â€” Some tests assume `.env.example` defaults
 
 * Severity: P3 (test isolation, not a product bug)
 * Affected: `test_repo_retrieval_and_comparison.py::test_feature_flags_default_to_false`, `test_source_registry_and_web_sources.py::test_web_sources_feature_flag_defaults_to_false`, `test_solution_design_answers.py::test_tight_budget_asks_gpt_oss_for_low_reasoning_effort`, `test_provider_search_fallbacks.py::test_web_search_returns_no_results_when_tavily_is_unavailable`, and `test_conversation_memory.py::test_15_graceful_operation_empty_history` (calls live providers and gets `web` with multi-source on). Also `test_document_attachment_flow.py::test_rag_query_with_attached_document`: it needs a working LLM key and returns `unavailable` (`missing_api_key`) when provider keys are blanked for an offline run (2026-11-04).
@@ -155,7 +266,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * Proposed fix: have these tests patch the settings they depend on, as most of the suite does.
 * Status: open.
 
-## TEST-004 — Stale expectations in router and comparator tests (pre-existing)
+## TEST-004 â€” Stale expectations in router and comparator tests (pre-existing)
 
 * Severity: P3
 * `test_query_router.py::test_path_a_greetings_bypass_retrieval`, `test_path_a_emotional_bypass_retrieval`, `test_streaming_path_a_greeting` expect `source_type == "direct_llm"` for greetings; `rag_service` returns `"conversational"` on that path (the line predates the 2026-11-03 merge). Decide which value is the contract (the UI `SourceTypeBadge` reads it) and align the other.
@@ -163,21 +274,21 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * All five failed identically before and after the 2026-11-03 merge fixes. Not changed.
 * Status: open.
 
-## LLM-003 — No whole-request deadline across the LLM tiers
+## LLM-003 â€” No whole-request deadline across the LLM tiers
 
 * Severity: P3
 * Observed: each model call times out after 45 s and timeouts put the model on a 60 s cooldown, but a request whose every model times out can wait up to 9 x 45 s before the web-search fallback runs.
 * Proposed fix: a per-request generation deadline that skips the remaining tiers and goes straight to web search.
 * Status: open.
 
-## DOC-001 — Compose stack is for local dependencies
+## DOC-001 â€” Compose stack is for local dependencies
 
 * Severity: Informational
 * Observed: Docker Compose runs PostgreSQL/pgvector; optional SAP web search is through Tavily. FastAPI and React/Vite are run on the host for development.
 * Guidance: use `SETUP.md` for a fresh checkout (`docker-setup/README.md` now points there). It is not a production deployment manifest.
 * Status: documented.
 
-## SEC-001 — Security audit remediation incomplete
+## SEC-001 â€” Security audit remediation incomplete
 
 * Severity: P1
 * Observed: initial fixes cover public demo login, privilege assignment, token expiry/revocation, direct RAG metadata, bounded uploads with signature and PDF page checks, process-local rate limits, admin SSE token URLs, explicit CORS, response headers, and share revocation.
@@ -193,7 +304,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * Remaining: verify rollout and restore procedures against a production-like backup before enabling automatic migration in production.
 * Status: migration framework implemented; deployment verification open.
 
-## MEM-001 — Rolling summary is bounded and lossy
+## MEM-001 â€” Rolling summary is bounded and lossy
 
 * Severity: P2
 * Affected files: `backend/app/services/conversation_memory_service.py`, `backend/app/models/chat.py`, `backend/app/database.py`
@@ -203,7 +314,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * Status: partial by design.
 * Regression tests: `test_16_summary_covers_messages_that_leave_recent_window_and_is_idempotent`, `test_19_concurrent_summary_updates_do_not_duplicate_excerpts`, and `test_17_summary_failure_does_not_advance_watermark`.
 
-## QA-001 — Focused pytest result not captured
+## QA-001 â€” Focused pytest result not captured
 
 * Severity: P2
 * Affected files: test execution environment.
@@ -212,7 +323,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * Root cause: unconfirmed; likely execution-wrapper timeout/streaming behavior.
 * Status: resolved for this session: focused isolated suite completed with 54 passed and 2 deselected.
 
-## QA-002 — Full suite blocked by local runtime/storage failure
+## QA-002 â€” Full suite blocked by local runtime/storage failure
 
 * Severity: P2
 * Affected files: test environment; `backend/tests/test_security.py` triggers ingestion.
@@ -223,7 +334,7 @@ Remaining production gates: exact locked Linux image/CI verification; real proxy
 * Proposed fix: restore Docker Desktop storage, then rerun ingestion on a supported stable Python/Torch runtime.
 * Status: environment blocked; pytest counts unavailable.
 
-## DOCKER-001 — Docker Desktop WSL data-disk startup failure
+## DOCKER-001 â€” Docker Desktop WSL data-disk startup failure
 
 * Severity: P1 for local startup; recovered on 2026-10-27.
 * Affected configuration: Docker Desktop/containerd and existing `sap_assistant_postgres` container.
@@ -273,7 +384,7 @@ The RAG pipeline no longer converts retrieved passages into fallback answer text
 * Severity: P2
 * Affected files: `backend/app/models/document.py`, `backend/app/ingestion/ingest.py`, `backend/app/services/document_processing_service.py`, `backend/migrations/versions/0004_document_source_tier.py`
 * Observed: new `Document` rows default to `source_tier="self_authored"` and `retrieval_service.hybrid_search` skips that tier unless `INCLUDE_SELF_AUTHORED_DOCS=True`. Migration 0004 back-fills the reviewed `DOCUMENT_TIER_MAPPING` only for rows that already exist, and neither ingestion path applies the mapping, so on a fresh database every ingested document is excluded from Scholar retrieval. The admin UI has no tier control (`PATCH /api/documents/{id}/tier` only).
-* Workaround: documented in `SETUP.md` §9.3 (`INCLUDE_SELF_AUTHORED_DOCS=True` for development, or set tiers via the API).
+* Workaround: documented in `SETUP.md` Â§9.3 (`INCLUDE_SELF_AUTHORED_DOCS=True` for development, or set tiers via the API).
 * Fix needs an owner decision: apply `DOCUMENT_TIER_MAPPING` at ingestion time and/or add a tier control to the Document Manager.
 * Status: open.
 
@@ -342,8 +453,18 @@ The RAG pipeline no longer converts retrieved passages into fallback answer text
 * Recommendation: a conftest guard that blanks provider keys so no test can reach a live provider.
 * Fixed 2026-11-16: `backend/tests/conftest.py` blanks `GROQ/GEMINI/OPENROUTER_API_KEY` (and the three fallback keys of each), `LLM_API_KEY` and `WEB_SEARCH_API_KEY` on `settings` and removes them from `os.environ` before any service is imported (the LLM service reads its keys when it is created). `test_no_live_provider_keys.py` (14 parametrised key checks + the LLM service/fallback-key check) pins it; it failed before the guard because the local `.env` holds real keys.
 * Status: fixed.
-# AUDIT-20261127 — Runtime verification is incomplete
+# AUDIT-20261127 â€” Runtime verification is incomplete
 
 * Severity: P2
 * Production Docker images built successfully during the audit cleanup, but the isolated runtime-stack image/health and internal-network verification could not finish: the approval service rejected the required elevated Docker command for exhausted workspace credits. Treat INF-02, INF-10 and INF-21 as implemented but unverified. The temporary isolated stack should be stopped by an operator once Docker authority is available.
 * Status: open.
+
+## Token optimizer (2026-12-17)
+
+- Savings come from conversation history, the stored summary, recalled memory and large/duplicated retrieval sets. A single-turn question with a few short knowledge-base passages saves nothing ("no_gain"): most of that prompt is the fixed system prompt + answer instructions (~2,900 tokens), which are never cut, and the builder already caps KB passages at 1,200 characters.
+- Fixed instructions exceed the profile's system + overhead allocation on every Scholar request (system prompt alone ~1,650 tokens vs 300-500). By default (strict_total=false) the excess is reported as `mandatory_overflow` and added to the request total; with strict_total=true it reduces the optional context instead.
+- Token figures stored per request are estimates (method recorded); actual usage exists only for calls whose provider reported it (Gemini streams and OpenRouter streams report usage on the last chunk when the provider sends it; otherwise the call row stays `tokens_estimated=true`).
+- The optimizer is CPU work under the GIL: 35-80 ms per Scholar request in the benchmark (p50, one thread; 35 ms on an idle machine, 80 ms under load); 16 concurrent requests in one worker queue behind each other (p50 0.5-0.9 s optimizer time). Scale with workers.
+- Relevance scoring is lexical (suffix-folded words + SAP anchors). A passage that dense retrieval matched without shared words is kept only among retrieval's own top `rag_min_chunks` results.
+- Admin settings changes reach other workers within 10 s (config reload interval).
+- Summary selection is extractive (lines of the stored rolling summary + older turns); no abstractive LLM summary is generated (by design: no extra LLM call per message).

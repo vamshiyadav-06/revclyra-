@@ -20,6 +20,8 @@ const contentSecurityPolicy = (apiBaseUrl?: string): Plugin => {
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data: blob:",
     `connect-src 'self'${apiOrigin ? ` ${apiOrigin}` : ''}`,
+    // The PDF.js worker of the document preview panel is a same-origin script.
+    "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

@@ -18,11 +18,11 @@ export const SavedToastPill: React.FC<SavedToastPillProps> = ({ text, detail, le
       role="status"
       title={detail}
       style={leaving ? { animationDuration: `${WIPE_MS}ms` } : undefined}
-      className={`w-max max-w-full flex items-center gap-2 rounded-full border px-3 py-1.5 shadow-lg backdrop-blur-md whitespace-nowrap bg-emerald-50/95 dark:bg-emerald-950/90 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-100 ${
+      className={`w-max max-w-full flex items-center gap-2 rounded-full border px-3 py-1.5 shadow-lg backdrop-blur-md whitespace-nowrap bg-success-soft border-success/30 text-success  ${
         leaving ? 'toast-dissolve' : 'animate-[modal-enter_.25s_ease-out]'
       }`}
     >
-      <ShieldCheck className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+      <ShieldCheck className="size-4 shrink-0 text-success" aria-hidden="true" />
       <span className="min-w-0 truncate text-xs font-semibold">{text}</span>
       <button
         type="button"
@@ -34,7 +34,7 @@ export const SavedToastPill: React.FC<SavedToastPillProps> = ({ text, detail, le
       </button>
     </div>
     {leaving && (
-      <div aria-hidden="true" className="absolute inset-0 text-emerald-600 dark:text-emerald-400">
+      <div aria-hidden="true" className="absolute inset-0 text-success">
         {DUST.map((speck) => (
           <i
             key={speck.left}

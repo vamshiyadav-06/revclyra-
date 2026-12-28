@@ -26,6 +26,8 @@ from typing import Callable, Deque, Dict, List, Optional
 
 import numpy as np
 
+from backend.app.observability.metrics import record_embedding_encode, record_embedding_timeout
+
 logger = logging.getLogger(__name__)
 
 INTERACTIVE = "interactive"
@@ -152,6 +154,7 @@ class InferenceScheduler:
                     remaining = request.deadline - time.monotonic()
                     if remaining <= 0:
                         self.stats.incr("timeouts_bulk")
+                        record_embedding_timeout(self.name, priority)
                         raise EmbeddingTimeout(f"Bulk embedding admission for {self.name} timed out.")
                     self._cond.wait(min(remaining, 1.0))
                 if self._closed:
@@ -169,6 +172,7 @@ class InferenceScheduler:
                 if not request.done.is_set():
                     request.cancelled = True  # the worker skips it; partial bulk work is discarded
                     self.stats.incr(f"timeouts_{priority}")
+                    record_embedding_timeout(self.name, priority)
                     raise EmbeddingTimeout(f"Embedding request for {self.name} exceeded its deadline.")
         if request.error is not None:
             raise request.error
@@ -190,6 +194,7 @@ class InferenceScheduler:
                 req.cancelled = True
                 req.error = EmbeddingTimeout(f"Embedding request for {self.name} expired in the queue.")
                 self.stats.incr(f"timeouts_{req.priority}")
+                record_embedding_timeout(self.name, req.priority)
                 req.done.set()
                 continue
             keep.append(req)
@@ -246,6 +251,7 @@ class InferenceScheduler:
                 self.stats.last_error = type(exc).__name__
                 self.stats.incr("failures")
             elapsed = (time.monotonic() - started) * 1000.0
+            record_embedding_encode(self.name, elapsed / 1000)
             self.stats.encode_ms.append(elapsed)
             self.stats.batch_sizes.append(len(texts))
             self.stats.incr("batches")

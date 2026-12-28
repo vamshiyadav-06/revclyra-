@@ -23,28 +23,34 @@ QUARANTINED = "QUARANTINED"
 EXPIRED = "EXPIRED"
 SUPERSEDED = "SUPERSEDED"
 ROLLED_BACK = "ROLLED_BACK"
+ARCHIVED = "ARCHIVED"
 
 ALL_STATES = (DISCOVERED, PENDING_APPROVAL, APPROVED, REJECTED, ON_HOLD, PROCESSING, VALIDATING, PUBLISHED, FAILED,
-              QUARANTINED, EXPIRED, SUPERSEDED, ROLLED_BACK)
+              QUARANTINED, EXPIRED, SUPERSEDED, ROLLED_BACK, ARCHIVED)
 
 TRANSITIONS: Dict[str, frozenset] = {
-    # DISCOVERED is terminal only for DUPLICATE / IRRELEVANT findings, which never ask for approval.
-    DISCOVERED: frozenset({PENDING_APPROVAL, SUPERSEDED}),
+    # DISCOVERED is terminal only for DUPLICATE / IRRELEVANT findings, which never ask for approval. An
+    # administrator may archive them (approval.decide checks the classification).
+    DISCOVERED: frozenset({PENDING_APPROVAL, SUPERSEDED, ARCHIVED}),
     PENDING_APPROVAL: frozenset({APPROVED, REJECTED, ON_HOLD, EXPIRED, SUPERSEDED}),
     ON_HOLD: frozenset({PENDING_APPROVAL, APPROVED, REJECTED, EXPIRED, SUPERSEDED}),
     APPROVED: frozenset({PROCESSING, FAILED, SUPERSEDED}),
     # SUPERSEDED here = the source changed after approval; the new revision needs its own approval.
     PROCESSING: frozenset({VALIDATING, FAILED, SUPERSEDED}),
     VALIDATING: frozenset({PUBLISHED, QUARANTINED, FAILED, SUPERSEDED}),
-    # A failed update can be retried (same approved revision) or given up.
-    FAILED: frozenset({APPROVED, REJECTED, SUPERSEDED}),
-    # Quarantine ends with an administrator decision: expert-confirmed (re-validate) or rejected.
-    QUARANTINED: frozenset({VALIDATING, REJECTED, SUPERSEDED}),
+    # A failed update can be retried (same approved revision), given up or archived.
+    FAILED: frozenset({APPROVED, REJECTED, SUPERSEDED, ARCHIVED}),
+    # Quarantine ends with an administrator decision: expert-confirmed or rejected. Its staging was removed, so an
+    # expert confirmation processes the approved content again (APPROVED) and validates the new staging attempt.
+    QUARANTINED: frozenset({APPROVED, REJECTED, SUPERSEDED}),
     PUBLISHED: frozenset({ROLLED_BACK, SUPERSEDED}),
     REJECTED: frozenset(),
     EXPIRED: frozenset({PENDING_APPROVAL}),  # an administrator may reopen an expired proposal
-    SUPERSEDED: frozenset(),
+    # Only by rollback: when the revision that replaced a published one is rolled back, the replaced revision's
+    # document is active again, and so is its update (pipeline.rollback).
+    SUPERSEDED: frozenset({PUBLISHED}),
     ROLLED_BACK: frozenset(),
+    ARCHIVED: frozenset(),
 }
 
 # States in which the update still waits for a person.

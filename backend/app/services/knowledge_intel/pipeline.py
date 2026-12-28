@@ -8,19 +8,17 @@ notices. Rollback flips it back out and restores what it replaced. Nothing is de
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import shutil
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import numpy as np
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from backend.app.config import ROOT_DIR, settings
+from backend.app.config import settings
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.chunk_embedding import ChunkEmbedding
 from backend.app.models.document import Document
@@ -30,13 +28,15 @@ from backend.app.models.knowledge_update import (KnowledgeMonitorState, Knowledg
 from backend.app.services import audit_log
 from backend.app.services.knowledge_intel import analysis as an
 from backend.app.services.knowledge_intel import notify, sources, states
+from backend.app.services.knowledge_intel import retrieval_eval, staging
+from backend.app.services.kb_visibility import KB_ACTIVE, KI_UPLOAD_FOLDER, in_production
 
 logger = logging.getLogger("knowledge_intel")
-STAGED = "staged"
-ACTIVE = "active"
+STAGED = staging.STAGED
+ACTIVE = KB_ACTIVE
 SUPERSEDED_DOC = "superseded"
 ROLLED_BACK_DOC = "rolled_back"
-UPLOAD_FOLDER = "knowledge-updates"
+UPLOAD_FOLDER = KI_UPLOAD_FOLDER
 _STUCK_MINUTES = 15
 
 
@@ -175,9 +175,11 @@ def _identifier_set_from(result: an.Analysis) -> set:
 
 # ---- processing ---------------------------------------------------------------------------------------------------
 
-def _fail(db: Session, update: KnowledgeUpdate, code: str, detail: str = "") -> None:
+def _fail(db: Session, update: KnowledgeUpdate, code: str, detail: str = "",
+          recorded: Optional[Dict[str, Any]] = None) -> None:
+    """`recorded` goes into the FAILED event: what the failure details need after the staging is removed."""
     update.error_code = code
-    states.transition(db, update, states.FAILED, detail={"error": code})
+    states.transition(db, update, states.FAILED, detail={"error": code, **(recorded or {})})
     source = db.get(KnowledgeSource, update.source_id)
     notify.announce_outcome(db, update, source, "failed",
                             detail or f"Processing stopped ({code}). The active knowledge base is unchanged.")
@@ -274,7 +276,8 @@ def _register_document(db: Session, update_id: str, data: bytes) -> str:
     update.document_id = document.id
     update.progress = 20
     db.commit()
-    task_queue.enqueue(db, [document.id], created_by="knowledge-intel")
+    # A private job of its own: the Ingestion page never shows, pauses or cancels it, and no upload joins it.
+    task_queue.enqueue(db, [document.id], private=True)
     _wake_ingestion()
     return states.PROCESSING
 
@@ -293,7 +296,7 @@ def _wake_ingestion() -> None:
 def advance_processing(db: Session) -> List[str]:
     """Moves PROCESSING updates on as their ingestion tasks finish. Returns the refs that reached VALIDATING."""
     from backend.app.ingestion import task_queue
-    ready = []
+    ready, failed = [], []
     for (update_id,) in db.query(KnowledgeUpdate.id).filter(KnowledgeUpdate.state == states.PROCESSING).all():
         update = states.lock_update(db, update_id)
         if update is None or update.state != states.PROCESSING:
@@ -317,19 +320,34 @@ def advance_processing(db: Session) -> List[str]:
         document = db.get(Document, update.document_id)
         if task is None:
             db.commit()
-            task_queue.enqueue(db, [update.document_id], created_by="knowledge-intel")
+            task_queue.enqueue(db, [update.document_id], private=True)
             continue
         if task.status == TASK_COMPLETED and document is not None and document.status == "completed":
             states.transition(db, update, states.VALIDATING, detail={"chunks": task.chunks_indexed})
             update.progress = 75
+            _prepare_evaluation(db, update)
             ready.append(update.ref)
         elif task.status in (TASK_FAILED, TASK_CANCELLED):
             _fail(db, update, f"INGESTION_{task.status.upper()}",
-                  f"Ingestion ended with status {task.status} ({task.error_code or 'no code'}).")
+                  f"Ingestion ended with status {task.status} ({task.error_code or 'no code'}).",
+                  recorded={"ingestion_error_code": task.error_code})
+            failed.append(update.id)
         else:
             update.progress = 20 + int(0.5 * min(100, task_queue._pct(task)))
         db.commit()
+    for update_id in failed:
+        staging.discard(db, update_id, "ingestion_failed")
     return ready
+
+
+def _prepare_evaluation(db: Session, update: KnowledgeUpdate) -> None:
+    """Right after chunking: the document's profile and evaluation questions, stored for the administrator. A failure
+    here only loses the early preview; validation builds them again."""
+    try:
+        with db.begin_nested():
+            retrieval_eval.prepare(db, update)
+    except Exception as exc:
+        logger.warning("[KI] Evaluation questions of %s could not be prepared (%s)", update.ref, type(exc).__name__)
 
 
 # ---- validation ---------------------------------------------------------------------------------------------------
@@ -340,107 +358,6 @@ def _check(name: str, passed: Optional[bool], mandatory: bool, detail: Any = Non
 
 def _profile_key() -> str:
     return settings.RAG_DENSE_EMBEDDING_PROFILE
-
-
-def _vector(values) -> np.ndarray:
-    vector = np.asarray(values, dtype=np.float32)
-    norm = float(np.linalg.norm(vector))
-    return vector / norm if norm > 0 else vector
-
-
-def _probe_queries(update: KnowledgeUpdate, chunk_texts: List[str]) -> List[str]:
-    """Questions an administrator would plausibly ask about the update, built from its own findings."""
-    queries = []
-    if update.title:
-        queries.append(update.title[:200])
-    for ident in (update.analysis or {}).get("changed_identifiers", [])[:2]:
-        queries.append(f"What is {ident} in SAP BRIM?")
-    if len(queries) < 3 and chunk_texts:
-        # The longest of the opening sentences: a document's first line is often a copyright notice or disclaimer,
-        # which says nothing about what the update changes.
-        longest = max(chunk_texts, key=len)
-        sentences = [part.strip() for part in an.normalised_text(longest).split(". ") if part.strip()][:6]
-        if sentences:
-            queries.append(max(sentences, key=len)[:200])
-    return queries[:3]
-
-
-def _baseline_questions() -> List[Dict[str, Any]]:
-    path = Path(settings.KI_REGRESSION_DATASET)
-    if not path.is_absolute():
-        path = ROOT_DIR / path
-    if not path.is_file():
-        return []
-    rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
-            continue
-        if row.get("query") and not row.get("is_refusal_expected"):
-            rows.append(row)
-        if len(rows) >= max(0, settings.KI_REGRESSION_QUESTIONS):
-            break
-    return rows
-
-
-def _retrieval_checks(db: Session, update: KnowledgeUpdate, chunk_ids: List[str],
-                      chunk_texts: List[str]) -> List[Dict[str, Any]]:
-    from backend.app.services import dense_backends
-    from backend.app.services.embedding_service import embedding_service
-    profile = _profile_key()
-    k = max(1, settings.KI_PROBE_TOP_K)
-    checks = []
-    probes = _probe_queries(update, chunk_texts)
-    questions = _baseline_questions()
-    texts = probes + [q["query"] for q in questions]
-    vectors = [_vector(v) for v in embedding_service.embed_profile_batch(profile, texts, query=True)] if texts else []
-
-    probe_rows = []
-    for query, vector in zip(probes, vectors[:len(probes)]):
-        staged = dense_backends.similarities_for(db, profile, vector, chunk_ids)
-        best = max(staged.values()) if staged else 0.0
-        active = dense_backends.nearest(db, profile, vector, limit=k, exact=True)
-        kth = active[-1][1] if len(active) >= k else -1.0
-        probe_rows.append({"query": query, "best_new_similarity": round(best, 4), "kth_active_similarity":
-                           round(kth, 4), "in_top_k": best >= kth})
-    found = [r for r in probe_rows if r["in_top_k"] and r["best_new_similarity"] >= settings.KI_PROBE_MIN_SIMILARITY]
-    checks.append(_check("retrieval_relevance", bool(probe_rows) and len(found) >= max(1, len(probe_rows) // 2 + 1)
-                         if len(probe_rows) > 1 else bool(found), True, probe_rows))
-
-    if not questions:
-        checks.append(_check("regression", None, False, "Baseline question set not available; not run."))
-        return checks
-    gold_total = hits_before = hits_after = displaced = 0
-    rows = []
-    for row, vector in zip(questions, vectors[len(probes):]):
-        active = dense_backends.nearest(db, profile, vector, limit=k, exact=True)
-        staged = dense_backends.similarities_for(db, profile, vector, chunk_ids)
-        best_new = max(staged.values()) if staged else -1.0
-        merged = sorted([(cid, s, False) for cid, s in active] + [(cid, s, True) for cid, s in staged.items()],
-                        key=lambda t: -t[1])[:k]
-        took_top = bool(merged) and merged[0][2]
-        displaced += int(took_top)
-        gold = set(row.get("gold_chunk_ids") or [])
-        present = gold & {cid for cid, _ in active} if gold else set()
-        if gold:
-            gold_total += 1
-            before = bool(present)
-            after = bool(gold & {cid for cid, _, new in merged if not new})
-            hits_before += int(before)
-            hits_after += int(after)
-        rows.append({"id": row.get("id"), "new_content_ranked_first": took_top, "best_new_similarity":
-                     round(best_new, 4)})
-    drop = (hits_before - hits_after) / gold_total if gold_total else 0.0
-    displacement = displaced / len(questions)
-    # A hit-rate drop can only be measured when the baseline set's gold passages are in this corpus; otherwise the
-    # check rests on displacement alone, and the detail says so.
-    detail = {"questions": len(questions), "gold_questions": gold_total, "gold_hits_before": hits_before,
-              "gold_hits_after": hits_after, "hit_rate_measured": hits_before > 0, "hit_rate_drop": round(drop, 3),
-              "displacement": round(displacement, 3), "rows": rows}
-    checks.append(_check("regression", drop <= settings.KI_MAX_REGRESSION_DROP
-                         and displacement <= settings.KI_MAX_DISPLACEMENT, True, detail))
-    return checks
 
 
 def _vector_check(db: Session, chunk_ids: List[str]) -> Dict[str, Any]:
@@ -472,12 +389,14 @@ def validate(db: Session, update_id: str) -> str:
     blockers = sources.processing_blockers(source)
     checks.append(_check("source_authorization", not blockers, True, blockers or "authorized"))
     checks.append(_check("content_integrity", bool(document and document.file_hash == update.content_sha256), True))
+    # Publication must not add a second production copy (e.g. the same file uploaded to Documents meanwhile).
+    in_kb = (db.query(Document.id).filter(Document.file_hash == update.content_sha256, in_production(),
+                                          Document.id != update.document_id).count() if document else 0)
+    checks.append(_check("not_in_production", in_kb == 0, True, {"production_copies": in_kb}))
     checks.append(_check("brim_relevance", update.relevance >= settings.KI_RELEVANCE_MIN, True,
                          round(update.relevance, 3)))
-    chunk_rows = (db.query(DocumentChunk.id, DocumentChunk.chunk_text)
-                  .filter(DocumentChunk.document_id == update.document_id).all()) if document else []
-    chunk_ids = [r[0] for r in chunk_rows]
-    chunk_texts = [r[1] or "" for r in chunk_rows]
+    chunks = retrieval_eval.runner.chunk_views(db, update.document_id) if document else []
+    chunk_ids = [c.id for c in chunks]
     checks.append(_check("chunks_indexed", bool(chunk_ids), True, len(chunk_ids)))
     checks.append(_vector_check(db, chunk_ids) if chunk_ids else _check("vector_compatibility", False, True))
     expected_groups = sorted(sources.document_groups(source))
@@ -491,15 +410,19 @@ def validate(db: Session, update_id: str) -> str:
     checks.append(_check("technical_identifiers", expert_ok, True,
                          {"unverified": unverified[:20], "expert_confirmed": bool(
                              (update.evaluation or {}).get("expert_confirmed_by"))}))
+    report = None
     if chunk_ids and all(c["passed"] for c in checks):
         try:
-            checks.extend(_retrieval_checks(db, update, chunk_ids, chunk_texts))
+            check, report = retrieval_eval.evaluate(db, update, chunks)
+            checks.append(check)
         except Exception as exc:
-            logger.warning("[KI] Retrieval validation of %s failed to run (%s)", update.ref, type(exc).__name__)
-            checks.append(_check("retrieval_relevance", False, True, f"could not run ({type(exc).__name__})"))
+            logger.warning("[KI] Retrieval evaluation of %s failed to run (%s)", update.ref, type(exc).__name__)
+            checks.append(_check(retrieval_eval.CHECK_NAME, False, True, f"could not run ({type(exc).__name__})"))
 
     evaluation = dict(update.evaluation or {})
     evaluation.update({"checks": checks, "validated_at": utcnow().isoformat()})
+    if report is not None:
+        evaluation[retrieval_eval.REPORT_KEY] = report
     failed = [c["name"] for c in checks if c["mandatory"] and c["passed"] is not True]
     update = states.lock_update(db, update_id)
     if update.state != states.VALIDATING:
@@ -526,7 +449,10 @@ def validate(db: Session, update_id: str) -> str:
                                 f"Not published: quality checks failed ({', '.join(failed)}). "
                                 f"The active knowledge base is unchanged.")
     db.commit()
-    return update.state
+    outcome = update.state
+    # Not published: the staging document, passages and vectors go; the update and its evaluation stay.
+    staging.discard(db, update_id, "quarantined" if outcome == states.QUARANTINED else "validation_failed")
+    return outcome
 
 
 def _publish(db: Session, update: KnowledgeUpdate, source: KnowledgeSource, document: Document,
@@ -601,6 +527,17 @@ def rollback(db: Session, version_id: str, user) -> KnowledgeVersion:
     restored = db.get(Document, version.retired_document_id) if version.retired_document_id else None
     if restored is not None and restored.kb_state == SUPERSEDED_DOC:
         restored.kb_state = ACTIVE
+        # The update that published the restored document is published again (it was superseded by this one).
+        previous = (db.query(KnowledgeUpdate).filter(KnowledgeUpdate.document_id == restored.id,
+                                                     KnowledgeUpdate.state == states.SUPERSEDED,
+                                                     KnowledgeUpdate.superseded_by_id == update.id)
+                    .with_for_update().first())
+        if previous is not None:
+            states.transition(db, previous, states.PUBLISHED, actor_type="user", actor_id=user.id,
+                              channel="dashboard", detail={"restored_by_rollback_of": update.ref})
+            previous.superseded_by_id = None
+    elif restored is not None and restored.kb_state != ACTIVE:
+        restored = None  # not a retired revision of this one: nothing is restored
     now = utcnow()
     version.rolled_back_at = now
     number = (db.query(func.max(KnowledgeVersion.number)).scalar() or 0) + 1

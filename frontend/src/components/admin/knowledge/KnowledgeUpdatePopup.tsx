@@ -9,6 +9,7 @@ import {
   type AppNotification,
   type KnowledgeUpdateDetail,
 } from '../../../services/api';
+import { ReadinessNotice } from './KnowledgeDecisionDialog';
 import { codeMessage, formatWhen } from './knowledgeText';
 
 /**
@@ -24,7 +25,7 @@ export function KnowledgeUpdatePopup({ notification, onDone }: { notification: A
 
   const load = useEffectEvent(() => {
     if (!notification.update_id) return;
-    apiKnowledgeUpdate(notification.update_id).then(setUpdate, (err: unknown) =>
+    apiKnowledgeUpdate(notification.update_id, true).then(setUpdate, (err: unknown) =>
       setError(err instanceof Error ? codeMessage(err.message) : 'Could not load the update.'));
   });
   useEffect(() => {
@@ -83,6 +84,7 @@ export function KnowledgeUpdatePopup({ notification, onDone }: { notification: A
           )}
         </dl>
       )}
+      {update?.awaiting_decision && <ReadinessNotice readiness={update.readiness} sourceName={update.source?.name ?? 'the source'} />}
       {error && (
         <p className="org-alert" role="alert">
           {error}
@@ -109,7 +111,7 @@ export function KnowledgeUpdatePopup({ notification, onDone }: { notification: A
           Reject
         </button>
         <button type="button" className="org-btn org-btn-primary" onClick={() => void decide('approve')}
-          disabled={!update || !update.awaiting_decision || busy !== null}>
+          disabled={!update || !update.awaiting_decision || busy !== null || (update.readiness?.missing.length ?? 0) > 0}>
           {busy === 'approve' && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
           Approve &amp; update
         </button>

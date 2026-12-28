@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Sequence, Set
 _ZW = "[​‌‍⁠﻿]*"
 MARKER_PATTERN = re.compile(rf"\s?\[{_ZW}(E\d{{1,3}}(?:{_ZW}\s*,\s*{_ZW}E\d{{1,3}})*){_ZW}\]")
 _ID_PATTERN = re.compile(r"E\d{1,3}")
+_ALTERNATE_BRACKETS = re.compile(r"(?:【(E\d{1,3}(?:\s*,\s*E\d{1,3})*)】|［(E\d{1,3}(?:\s*,\s*E\d{1,3})*)］)")
 _FULL_MARKER = re.compile(rf"\[{_ZW}E\d{{1,3}}(?:{_ZW}\s*,\s*{_ZW}E\d{{1,3}})*{_ZW}\]")
 _MARKER_PREFIX = re.compile(rf"\[{_ZW}(?:E\d{{0,3}}{_ZW}(?:\s*,\s*{_ZW}(?:E\d{{0,3}}{_ZW})?)*)?")
 # Legacy source-label markers ([KB_1], [WEB_2], [REPO_3]) from older prompts; never shown to non-admins.
@@ -28,6 +29,10 @@ _LEGACY_PREFIX = re.compile(
 
 def is_citable(passage: Dict[str, Any]) -> bool:
     return not (passage.get("retrieval_gap") or passage.get("source_type") == "retrieval_gap")
+
+
+def normalize_evidence_markers(text: str) -> str:
+    return _ALTERNATE_BRACKETS.sub(lambda match: f"[{match[1] or match[2]}]", text or "")
 
 
 def assign_evidence_ids(passages: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -55,7 +60,7 @@ def extract_marker_ids(text: str) -> List[str]:
 
 def strip_markers(text: str) -> str:
     """Remove all evidence markers, including legacy [KB_n]/[WEB_n]/[REPO_n] (for users who may not see sources)."""
-    cleaned = LEGACY_MARKER_PATTERN.sub("", MARKER_PATTERN.sub("", text or ""))
+    cleaned = LEGACY_MARKER_PATTERN.sub("", MARKER_PATTERN.sub("", normalize_evidence_markers(text)))
     return re.sub(r"[ \t]+([.,;:!?])", r"\1", cleaned)
 
 

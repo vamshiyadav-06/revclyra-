@@ -29,6 +29,7 @@ from backend.app.services.llm_service import llm_service, _model_pool_scope, _mo
 from backend.app.services.evidence_selection_service import evidence_selection_service
 from backend.app.services.web_search_service import web_search_service
 from backend.app.ingestion.ingest import discover_knowledge_base_files
+from backend.app.services.kb_visibility import in_production, is_ki_managed_path
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,13 @@ def _answer_model_chain() -> List[Dict[str, Any]]:
     return chain
 
 
+def _relative(path, root) -> str:
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        return path.name
+
+
 @router.get("/system-config")
 def get_system_config(current_user: User = Depends(get_current_admin_user)) -> Dict[str, Any]:
     """The live model and threshold settings, for the admin System tab. No secrets."""
@@ -140,10 +148,14 @@ def get_document_status(
     Returns the full ingestion status for every document in the knowledge base.
     For each file: whether it has been indexed, how many chunks, embedding coverage.
     """
-    discovered_files = discover_knowledge_base_files()
+    indexed_docs = db.query(Document).filter(in_production()).all()
+    # Files Knowledge Intelligence manages are listed only once they are published (production documents).
+    published_paths = {d.source_path for d in indexed_docs if d.source_path}
+    root = settings.DOCUMENTS_DIR
+    discovered_files = [f for f in discover_knowledge_base_files()
+                        if not is_ki_managed_path(_relative(f, root)) or _relative(f, root) in published_paths]
     discovered_names = {f.name for f in discovered_files}
 
-    indexed_docs = db.query(Document).all()
     # Chunk and embedding counts for every document in one grouped query, not two COUNTs per document (API-12).
     counts = {
         document_id: (total, embedded)
@@ -202,8 +214,10 @@ def get_document_status(
             info_copy["status"] = "orphaned"
             documents.append(info_copy)
 
-    total_chunks = db.query(DocumentChunk).count()
-    total_embedded = db.query(DocumentChunk).filter(DocumentChunk.embedding != None).count()
+    production_chunks = db.query(DocumentChunk).join(Document, Document.id == DocumentChunk.document_id).filter(
+        in_production())
+    total_chunks = production_chunks.count()
+    total_embedded = production_chunks.filter(DocumentChunk.embedding != None).count()
 
     source_documents = [d for d in documents if d["status"] != "orphaned"]
     orphaned_documents = [d for d in documents if d["status"] == "orphaned"]

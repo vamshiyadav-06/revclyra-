@@ -663,6 +663,9 @@ def test_sprint_prompt_budget_trims_the_oldest_context_and_keeps_the_question(mo
 
 
 def test_scholar_prompt_budget_trims_memory_before_evidence_and_keeps_the_question(monkeypatch):
+    # The builder's last-resort trimming (token optimizer off); with the optimizer on see the test below.
+    from backend.app.services.token_optimizer.config import optimizer_config
+    monkeypatch.setattr(optimizer_config, "_test_overrides", {"mode": "off"})
     monkeypatch.setattr(settings, "MAX_PROMPT_CHARS", 30000)
     monkeypatch.setattr(settings, "ANSWER_STYLE_ROUTER_ENABLED", False)
     question = "How does Convergent Invoicing post invoicing documents to FI-CA? " * 20
@@ -678,6 +681,24 @@ def test_scholar_prompt_budget_trims_memory_before_evidence_and_keeps_the_questi
     assert prompt.count(question.strip()) == 2, "the question and its restatement stay whole"
     assert "SUMMARY" not in prompt and "RECALLED" not in prompt
     assert "PASSAGE0" in prompt, "evidence is kept before old conversation context"
+
+
+def test_optimized_scholar_prompt_fits_keeps_the_question_and_prefers_evidence_over_memory(monkeypatch):
+    from backend.app.services.token_optimizer.config import optimizer_config
+    monkeypatch.setattr(optimizer_config, "_test_overrides", {"mode": "on"})
+    monkeypatch.setattr(settings, "MAX_PROMPT_CHARS", 30000)
+    monkeypatch.setattr(settings, "ANSWER_STYLE_ROUTER_ENABLED", False)
+    question = "How does Convergent Invoicing post invoicing documents to FI-CA? " * 20
+    evidence = [{"chunk_text": f"PASSAGE{index} Convergent Invoicing posts invoicing documents to FI-CA. " + "e" * 1100,
+                 "document_name": f"Doc {index}", "evidence_id": f"E{index}"} for index in range(8)]
+    prompt = service._build_answer_prompt(
+        question, evidence, "knowledge_base", chat_history=_history(20, 5000), summary="SUMMARY " * 400,
+        historical_memory=[{"role": "user", "content": "RECALLED " + "r" * 30000, "created_at": "2026-10-01"}],
+    )
+    assert len(prompt) + len(SYSTEM_PROMPT) <= 30000
+    assert prompt.count(question.strip()) == 2, "the question and its restatement stay whole"
+    assert "PASSAGE0" in prompt, "evidence is kept"
+    assert "r" * 5000 not in prompt, "oversized memory is reduced to its budget"
 
 
 def test_the_last_line_of_defence_trims_any_oversized_prompt_and_keeps_its_end(monkeypatch):

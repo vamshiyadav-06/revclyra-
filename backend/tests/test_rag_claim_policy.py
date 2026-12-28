@@ -305,7 +305,7 @@ def test_gap_note_drops_trailing_punctuation_of_the_named_parts():
     # Question parts keep their own final "." (split_question_aspects strips only "?"); the note must not show "..".
     note = cp.gap_note(["describe how the posting area is configured in Customizing."])
     assert "Customizing.." not in note
-    assert note == cp.PARTIAL_GAP_NOTE.format(parts="describe how the posting area is configured in Customizing")
+    assert note == cp.PARTIAL_GAP_NOTE.format(parts="- describe how the posting area is configured in Customizing")
     # No unanswered part: not the generic "parts could not be answered" line any more (final review I3b).
     assert cp.gap_note([]) != cp.PARTIAL_GAP_NOTE_GENERIC
     assert cp.gap_note([" . "]) == cp.PARTIAL_GAP_NOTE_GENERIC
@@ -314,54 +314,39 @@ def test_gap_note_drops_trailing_punctuation_of_the_named_parts():
 def test_partial_note_names_unanswered_parts_or_falls_back_to_generic():
     answer, v = _partial_fixture()
     named = cp.build_partial_answer(answer, v, ["credit scoring", "dunning"])
-    assert named.rstrip().endswith(cp.PARTIAL_GAP_NOTE.format(parts="credit scoring; dunning"))
-    assert "credit scoring; dunning" in named
+    assert named.rstrip().endswith(cp.PARTIAL_GAP_NOTE.format(parts="- credit scoring\n- dunning"))
     # A single-part question whose part is unanswered gets the generic line, never the question itself.
     generic = cp.build_partial_answer(answer, v, [QUESTION], single_part=True)
     assert generic.rstrip().endswith(cp.PARTIAL_GAP_NOTE_GENERIC)
     assert QUESTION not in generic
-    assert cp.PARTIAL_GAP_NOTE.startswith("> **Note:**")
-    assert cp.PARTIAL_GAP_NOTE_GENERIC.startswith("> **Note:**")
+    assert "confirm" in cp.PARTIAL_GAP_NOTE
+    assert "confirm" in cp.PARTIAL_GAP_NOTE_GENERIC
 
 
 # ------------------------------------------------- partial answer: note wording (final review I3b)
 
 
-def test_note_when_every_part_is_answered_says_unverified_statements_were_removed():
-    # Trimming removed an unsupported sentence but left no part unanswered: "Parts of your question could not be
-    # answered" would be false.
+def test_no_note_when_trimming_leaves_every_part_answered():
     answer, v = _partial_fixture()
     out = cp.build_partial_answer(answer, v, [])
-    assert out.endswith(cp.PARTIAL_REMOVED_NOTE)
-    assert "Parts of your question" not in out
-    assert cp.gap_note([], removed=True) == cp.PARTIAL_REMOVED_NOTE
-    assert cp.gap_note([], single_part=True, removed=True) == cp.PARTIAL_REMOVED_NOTE
-    assert cp.PARTIAL_REMOVED_NOTE.startswith("> **Note:**")
-    assert "removed" in cp.PARTIAL_REMOVED_NOTE and "could not be verified" in cp.PARTIAL_REMOVED_NOTE
+    assert out == cp.kept_sentences(answer, v)
+    assert cp.gap_note([], single_part=True) == ""
 
 
-def test_note_when_nothing_was_removed_and_every_part_is_answered_says_unconfirmed():
-    # PARTIAL only because the gate failed (e.g. a technical penalty) while every statement is kept: nothing was
-    # removed and nothing is unanswered, so neither "removed" nor "not covered" is true.
+def test_no_note_for_a_grounding_score_alone_when_every_part_is_answered():
     v = _verification(
         [_claim("You configure the posting area in Customizing for Convergent Invoicing.", "supported")],
         passes_gate=False,
     )
     out = cp.build_partial_answer("You configure the posting area in Customizing for Convergent Invoicing [E1].", v, [])
-    assert out.endswith(cp.PARTIAL_UNCONFIRMED_NOTE)
-    assert cp.gap_note([], removed=False) == cp.PARTIAL_UNCONFIRMED_NOTE
-    assert "removed" not in cp.PARTIAL_UNCONFIRMED_NOTE and "Parts of your question" not in cp.PARTIAL_UNCONFIRMED_NOTE
-    # A removal in an earlier trim still counts (the pipeline trims twice).
-    assert cp.build_partial_answer(
-        "You configure the posting area in Customizing for Convergent Invoicing [E1].", v, [], already_removed=True,
-    ).endswith(cp.PARTIAL_REMOVED_NOTE)
+    assert out == "You configure the posting area in Customizing for Convergent Invoicing [E1]."
 
 
 def test_note_names_only_the_unanswered_parts_of_a_multi_part_question():
     answer, v = _partial_fixture()
     out = cp.build_partial_answer(answer, v, ["credit scoring thresholds"], single_part=False)
-    assert out.endswith(cp.PARTIAL_GAP_NOTE.format(parts="credit scoring thresholds"))
-    note = out[out.index("> **Note:**"):]
+    note = cp.PARTIAL_GAP_NOTE.format(parts="- credit scoring thresholds")
+    assert out.endswith(note)
     assert "Credit scoring is maintained per business partner" not in note  # never a dropped sentence
     # A single-part question names nothing.
     assert cp.gap_note([QUESTION], single_part=True) == cp.PARTIAL_GAP_NOTE_GENERIC
@@ -439,7 +424,7 @@ def test_partial_markdown_answer_keeps_heading_table_code_and_tight_list_structu
 
     assert cp.kept_sentences(MD_ANSWER, v) == MD_KEPT
     out = cp.build_partial_answer(MD_ANSWER, v, [])
-    assert out == f"{MD_KEPT}\n\n{cp.PARTIAL_REMOVED_NOTE}"
+    assert out == MD_KEPT
     for dropped in ("Credit limit", "mainframe", "Mainframe"):
         assert dropped not in out
 
@@ -524,7 +509,7 @@ def test_a_header_that_fails_verification_drops_the_whole_table(header, status):
     assert _header_row(v, header)["status"] == status  # precondition: the probe from the review
     out = cp.build_partial_answer(answer, v, [])
     # Header, delimiter and the (supported) row are gone; the table's removal counts as removed statements.
-    assert out == f"{KEPT_INTRO}\n\n{cp.PARTIAL_REMOVED_NOTE}"
+    assert out == KEPT_INTRO
     for cell in [c.strip() for c in header.strip("|").split("|")] + ["Posting area |", "|---|"]:
         assert cell not in out
 
@@ -536,7 +521,7 @@ def test_a_label_shaped_header_naming_a_release_is_not_labels():
     v = grounding_service.verify_answer(QUESTION, answer, [MD_PASSAGE])
     row = _header_row(v, header)
     assert row["status"] == "unsupported" and not row["unsupported_technical_ids"] and not row["technical_checks"]
-    assert cp.build_partial_answer(answer, v, []) == f"{KEPT_INTRO}\n\n{cp.PARTIAL_REMOVED_NOTE}"
+    assert cp.build_partial_answer(answer, v, []) == KEPT_INTRO
 
 
 @pytest.mark.parametrize("header", ["| Field | Description |", "| Setting | Where to configure it |"],

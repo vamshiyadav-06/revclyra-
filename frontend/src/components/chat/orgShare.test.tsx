@@ -16,7 +16,7 @@ const individual: User = { id: 'u2', email: 'i@x.com', name: 'I', account_type: 
 const ORG_BUTTON = 'aria-label="Share with your organisation"';
 // The colour and underline sit on a span inside the link: index.css a{color:inherit;text-decoration:none}
 // is outside any layer and beats Tailwind utilities on the <a> itself (KNOWN_ISSUES UI-001).
-const HUB_LINK = /href="\/app\/organisation"[^>]*><span class="[^"]*\btext-emerald-700\b[^"]*\bunderline\b[^"]*">View in Knowledge Hub</;
+const HUB_LINK = /href="\/app\/organisation"[^>]*><span class="[^"]*\btext-success\b[^"]*\bunderline\b[^"]*">View in Knowledge Hub</;
 
 const answer = (overrides: Partial<Message> = {}): Message => ({
   id: '7f1c2a9e-0000-4000-8000-000000000001',

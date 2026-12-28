@@ -315,7 +315,7 @@ def test_grounding_rejection_publishes_labelled_answer_instead_of_generic_failur
     assert calls["generate"] == 1
     assert result["answer"] != UNAVAILABLE_RESPONSE
     assert result["answer"].startswith("SAP BRIM consists of four main components")
-    assert UNVERIFIED_ANSWER_NOTE in result["answer"]
+    assert UNVERIFIED_ANSWER_NOTE not in result["answer"]
     assert result["verification_status"] in ("partial", "unverified")
     assert result["source_type"] == "knowledge_base"
 
@@ -347,7 +347,7 @@ def test_unverified_web_backed_answer_lists_its_web_sources():
                 patch("backend.app.services.rag_service.grounding_service.verify_answer", return_value=_rejected()):
             result = _run(SIMPLE_QUESTION, stream=False)
 
-    assert UNVERIFIED_ANSWER_NOTE in result["answer"]
+    assert UNVERIFIED_ANSWER_NOTE not in result["answer"]
     assert f"[{WEB_PASSAGE['title']}]({WEB_PASSAGE['url']})" in result["answer"]
     assert result["verification_status"] != "verified"
 

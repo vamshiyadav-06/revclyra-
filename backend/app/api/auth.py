@@ -71,10 +71,6 @@ def _guard_login(request: Request, email: str, db: Session, unlock_key: Optional
         audit_log.record("login", "denied", request=request, target=privacy_fingerprint(email.strip().lower()), details={"reason": "ip_rate_limit"})
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=TOO_MANY_ATTEMPTS)
     user = db.query(User).filter(User.email == email.strip().lower()).first()
-    # Super admins remain able to recover/manage user accounts. Ignore legacy
-    # persistent/shared locks too; successful authentication clears that state.
-    if user is not None and user.is_admin:
-        return None
     if user is not None and user.login_locked_at is not None:
         if not unlock_key:
             audit_log.record("login", "denied", request=request, principal=user, details={"reason": "admin_unlock_required"})
@@ -92,8 +88,6 @@ def _record_login_failure(db: Session, email: str) -> bool:
     """Persist failures for known accounts so a lock survives restarts and worker changes."""
     normalized = email.strip().lower()
     user = db.query(User).filter(User.email == normalized).with_for_update().first()
-    if user is not None and user.is_admin:
-        return False
     if user is not None and user.login_locked_at is None:
         user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
         if user.failed_login_attempts >= max(1, settings.LOGIN_MAX_FAILURES):
@@ -185,7 +179,10 @@ def issue_login_token(request: Request, action: str, user: User, db: Session, re
     db.commit()
     set_refresh_cookie(response, raw)
     audit_log.record(action, request=request, principal=user)
-    logger.info("[AUTH] User authenticated successfully: user_id=%s (role=%s)", user.id, "admin" if user.is_admin else "user")
+    # audit_log.record keeps who signed in; the log line names the user by the 8-character prefix the chat log uses
+    # (no user identifiers in logs).
+    logger.info("[AUTH] User authenticated successfully: user_id=%s... (role=%s)", str(user.id)[:8],
+                "admin" if user.is_admin else "user")
     return token
 
 
@@ -322,7 +319,7 @@ class LanguageIn(BaseModel):
 def set_language(body: LanguageIn, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Choose the language answers are written in (and questions may be asked in, besides English)."""
     if body.language.strip().lower() not in languages.LANGUAGES:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported language.")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unsupported language.")
     current_user.preferred_language = languages.normalize(body.language)
     db.commit()
     db.refresh(current_user)
@@ -339,7 +336,7 @@ def set_question_language(body: QuestionLanguageIn, current_user: User = Depends
     """Choose the language questions are written in; empty means the same as the answer language."""
     code = (body.language or "").strip().lower()
     if code and code not in languages.LANGUAGES:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported language.")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unsupported language.")
     current_user.question_language = code or None
     db.commit()
     db.refresh(current_user)

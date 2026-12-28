@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from backend.app.config import settings
 from backend.app.services.answer_planner import TROUBLESHOOTING_PATTERN, answer_planner
+from backend.app.services.rag_stages.business_intent import BusinessIntent
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ class AnswerPlan(BaseModel):
     explicit_requests: List[str] = Field(default_factory=list)
     domain_archetype: str = "conceptual"
     is_follow_up: bool = False
-    routed_by: Literal["explicit", "rules", "llm", "fallback"] = "rules"
+    routed_by: Literal["explicit", "rules", "semantic", "llm", "fallback"] = "rules"
 
 
 class _LLMStyleChoice(BaseModel):
@@ -90,6 +91,7 @@ _DOC_REFERENCE = re.compile(
     r"|\baccording\s+to\s+the\b|\bin\s+the\s+(?:attached|uploaded)\b",
     re.I,
 )
+_CONFIRMATION = re.compile(r"(?:,\s*right|\bis that (?:right|correct)|\bcorrect)\s*\?\s*$", re.I)
 _FACTUAL_START = re.compile(
     r"^\s*(?:what\s+(?:is|are|does|do)\b|what'?s\b|which\b|when\b|who\b|where\b|is\s+(?:there|it)\b"
     r"|are\s+there\b|can\s+(?:i|we|you)\b|does\b|define\b)",
@@ -184,13 +186,14 @@ class AnswerStyleRouter:
         evidence: Optional[List[Dict[str, Any]]] = None,
         raw_question: Optional[str] = None,
         is_follow_up: bool = False,
+        intent: Optional[BusinessIntent] = None,
     ) -> AnswerPlan:
         """
         question: the (possibly follow-up-resolved) question the answer is generated for.
         raw_question: what the user literally typed; formatting instructions are read from both.
         """
         try:
-            return self._route(question or "", evidence or [], raw_question, is_follow_up=is_follow_up)
+            return self._route(question or "", evidence or [], raw_question, is_follow_up=is_follow_up, intent=intent)
         except Exception as exc:  # routing must never break answer generation
             logger.warning("Answer style routing failed (%s); using safe fallback.", exc)
             return self.fallback_plan(evidence or [])
@@ -201,6 +204,7 @@ class AnswerStyleRouter:
         evidence: List[Dict[str, Any]],
         raw_question: Optional[str],
         is_follow_up: bool = False,
+        intent: Optional[BusinessIntent] = None,
     ) -> AnswerPlan:
         text = question if not raw_question or raw_question.strip() == question.strip() else f"{raw_question}\n{question}"
         archetype = answer_planner.plan_answer(question, is_follow_up=is_follow_up)["question_type"]
@@ -209,22 +213,24 @@ class AnswerStyleRouter:
         has_attachment = any(e.get("source_type") == "attached_document" for e in evidence)
         explicit = self._explicit_requests(text)
 
-        answer_type, routed_by, extra = self._classify(question, text, archetype, has_attachment, explicit)
+        answer_type, routed_by, extra = self._classify(question, text, archetype, has_attachment, explicit, intent)
         detail = self._detail_level(question, answer_type, archetype, explicit, extra.get("detail_level"), is_follow_up=is_follow_up)
 
         needs_table = (
             answer_type == "comparison"
             or archetype == "upgrade_invoice_reconciliation"
+            or intent in (BusinessIntent.ACCOUNTING_ENTRIES, BusinessIntent.TRANSACTION_CODES) and detail != "concise"
             or bool(extra.get("needs_table"))
         )
         if "table" in explicit:
             needs_table = True
-        if "no_table" in explicit:
+        if "no_table" in explicit or ("concise" in explicit and "table" not in explicit and answer_type == "comparison"):
             needs_table = False
 
         needs_steps = (
             answer_type in ("step_by_step", "troubleshooting", "solution_design", "production_incident")
             or archetype == "integration"
+            or intent in (BusinessIntent.BUSINESS_PROCESS, BusinessIntent.INTEGRATION)
             or "steps" in explicit
             or bool(extra.get("needs_steps"))
         )
@@ -245,7 +251,8 @@ class AnswerStyleRouter:
 
     # -- classification ------------------------------------------------------
 
-    def _classify(self, question: str, text: str, archetype: str, has_attachment: bool, explicit: List[str]):
+    def _classify(self, question: str, text: str, archetype: str, has_attachment: bool, explicit: List[str],
+                  intent: Optional[BusinessIntent] = None):
         """Returns (answer_type, routed_by, extra hints from the LLM classifier)."""
         if "steps" in explicit and archetype not in ("troubleshooting", "upgrade_invoice_reconciliation", "production_incident"):
             return "step_by_step", "explicit", {}
@@ -278,6 +285,18 @@ class AnswerStyleRouter:
             return "step_by_step", "rules", {}
         if has_attachment or _DOC_REFERENCE.search(text):
             return "document_research", "rules", {}
+        if _CONFIRMATION.search(text) and len(question.split()) < 24 and question.count("?") == 1:
+            return "direct_answer", "rules", {}
+        semantic = {
+            BusinessIntent.CONFIGURATION: "step_by_step",
+            BusinessIntent.TROUBLESHOOTING: "troubleshooting",
+            BusinessIntent.INTEGRATION: "technical_explanation",
+            BusinessIntent.BUSINESS_PROCESS: "technical_explanation",
+            BusinessIntent.ACCOUNTING_ENTRIES: "technical_explanation",
+            BusinessIntent.TECHNICAL_IMPLEMENTATION: "technical_explanation",
+        }.get(intent)
+        if semantic:
+            return semantic, "semantic", {}
         if self._is_short_factual(question):
             return "direct_answer", "rules", {}
         if archetype == "tcode_table" and "detailed" not in explicit and question.count("?") <= 1 and len(question.split()) <= 20:
@@ -443,6 +462,20 @@ FORMATTING_RULES = """FORMATTING RULES:
 - Use only the individual evidence IDs shown, such as [E2] or [E1][E3]; never ranges like [E1-E5] or labels like [All evidence].
 - State uncertainty and conflicting evidence plainly."""
 
+# The token optimizer's compact instruction profile (reference mode): the rules of FORMATTING_RULES that the compact
+# system prompt (llm_service.REFERENCE_SYSTEM_PROMPT_COMPACT) does not already state: answer first, no filler, one
+# statement per fact, keep essential details, citation IDs and uncertainty are said there once for every request.
+FORMATTING_RULES_COMPACT = """FORMATTING RULES:
+- Adapt the layout to the question: concise prose for short answers, "## " headings only when they genuinely improve readability (short, specific titles; never repeat a heading's content elsewhere), bullets only for distinct items, numbered lists for ordered procedures, **bold** for key terms, identifiers, table names and T-codes. Paragraphs of 3 sentences or fewer.
+- Never write HTML tags such as <br>. Use a Markdown table only for a real comparison or genuinely tabular data: one short phrase per cell, longer lists in bullets below the table.
+- No closing "Key points", "Summary" or "Overview" section that restates earlier content.
+- Formatting never relaxes the evidence and citation rules."""
+
+# A direct answer without headings or tables (its ANSWER FORMAT already says so) needs only these.
+FORMATTING_RULES_MINIMAL = """FORMATTING RULES:
+- Plain prose; **bold** for key terms, identifiers and T-codes; never HTML tags such as <br>.
+- Formatting never relaxes the evidence and citation rules."""
+
 _LAYOUTS = {
     "direct_answer": (
         "Give the answer in the first sentence. Add one or two sentences of supporting context only if they help. "
@@ -521,8 +554,9 @@ _EXPLICIT_LABELS = {
 }
 
 
-def render_style_instructions(plan: AnswerPlan) -> str:
-    """Formatting directive for the generation prompt. Internal; the model must not echo it."""
+def render_style_instructions(plan: AnswerPlan, formatting: str = "full") -> str:
+    """Formatting directive for the generation prompt. Internal; the model must not echo it. formatting "compact" is the
+    token optimizer's compact instruction profile (only with the compact system prompt, which holds the other rules)."""
     lines = [
         "ANSWER FORMAT (internal guidance; never mention it or reproduce it in the answer):",
         f"Answer type: {plan.answer_type.replace('_', ' ')}. Detail level: {plan.detail_level}.",
@@ -562,17 +596,10 @@ def render_style_instructions(plan: AnswerPlan) -> str:
         lines.append("Do not use a Markdown table unless the evidence contains genuinely tabular data.")
 
     if plan.needs_steps and plan.answer_type not in ("step_by_step", "troubleshooting", "solution_design", "production_incident"):
-        lines.append("Present any ordered sequence or process flow as a numbered list.")
+        lines.append("Show a workflow as numbered steps or a compact text flow with named handoffs.")
 
     if not plan.needs_citations:
-        lines.append("No citable evidence was retrieved: cite nothing, and say plainly what could not be established.")
-    elif plan.source_mode == "hybrid":
-        lines.append(
-            "Evidence comes from internal documents and from web sources. Make clear which statements rest on web "
-            "sources (for example \"SAP Help Portal states ... [E3]\") so internal and external evidence stay distinguishable."
-        )
-    elif plan.source_mode == "web":
-        lines.append("All evidence comes from web sources, not internal documents; do not present it as internal documentation.")
+        lines.append("Use no citation markers. State only gaps that change the answer or next step.")
 
     if plan.explicit_requests:
         wanted = ", ".join(_EXPLICIT_LABELS[r] for r in plan.explicit_requests if r in _EXPLICIT_LABELS)
@@ -581,6 +608,9 @@ def render_style_instructions(plan: AnswerPlan) -> str:
             "(but never over the evidence and citation rules)."
         )
 
+    if formatting == "compact":
+        simple = plan.answer_type == "direct_answer" and plan.max_sections == 0 and not plan.needs_table
+        return "\n".join(lines) + "\n\n" + (FORMATTING_RULES_MINIMAL if simple else FORMATTING_RULES_COMPACT)
     return "\n".join(lines) + "\n\n" + FORMATTING_RULES
 
 

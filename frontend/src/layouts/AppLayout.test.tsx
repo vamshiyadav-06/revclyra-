@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -35,7 +36,10 @@ describe('AppLayout sidebar navigation', () => {
 
   it('restores Projects separately from Chats and only for its owning profile', () => {
     vi.stubGlobal('localStorage', {
-      getItem: (key: string) => key === userStorageKey('one', 'projects_expanded') ? 'true' : null,
+      getItem: (key: string) => ({
+        [userStorageKey('one', 'projects_expanded')]: 'true',
+        [userStorageKey('one', 'chat_history_expanded')]: 'false',
+      } as Record<string, string>)[key] ?? null,
     });
     const one = renderLayout({ id: 'one', email: 'one@x.com', name: 'One' });
     expect(one).toMatch(/aria-expanded="true" aria-controls="sidebar-project-list"/);
@@ -44,9 +48,9 @@ describe('AppLayout sidebar navigation', () => {
     expect(renderLayout({ id: 'two', email: 'two@x.com', name: 'Two' })).toContain('<div id="sidebar-project-list" hidden="">');
   });
 
-  it('starts Chats collapsed until opened, with Projects outside the dropdown', () => {
+  it('opens the recent Chats at sign-in (nothing saved yet), with Projects outside the dropdown', () => {
     const html = renderLayout({ id: 'i', email: 'i@x.com', name: 'I' });
-    expect(html).toContain('<details class="sidebar-chats">');
+    expect(html).toContain('<details class="sidebar-chats" open="">');
     expect(html).toMatch(/<summary[^>]*aria-controls="sidebar-chat-list"[^>]*><span>Chats<\/span>/);
     expect(html).toContain('id="sidebar-chat-list"');
     expect(html.indexOf('</details>')).toBeLessThan(html.indexOf('aria-label="Create a project"'));
@@ -54,10 +58,21 @@ describe('AppLayout sidebar navigation', () => {
 
   it('restores the signed-in account dropdown choice without applying it to other profiles', () => {
     vi.stubGlobal('localStorage', {
-      getItem: (key: string) => key === userStorageKey('one', 'chat_history_expanded') ? 'true' : null,
+      getItem: (key: string) => key === userStorageKey('one', 'chat_history_expanded') ? 'false' : null,
     });
+    expect(renderLayout({ id: 'one', email: 'one@x.com', name: 'One' })).toContain('<details class="sidebar-chats">');
+    expect(renderLayout({ id: 'two', email: 'two@x.com', name: 'Two' })).toContain('<details class="sidebar-chats" open="">');
+  });
+
+  it('keeps the recent Chats open when browser storage is unavailable', () => {
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('Storage blocked'); } });
     expect(renderLayout({ id: 'one', email: 'one@x.com', name: 'One' })).toContain('<details class="sidebar-chats" open="">');
-    expect(renderLayout({ id: 'two', email: 'two@x.com', name: 'Two' })).toContain('<details class="sidebar-chats">');
+  });
+
+  it('opens Chats again at the next sign-in, because sign-out clears the saved choice', () => {
+    const provider = readFileSync(new URL('../context/AuthProvider.tsx', import.meta.url), 'utf-8');
+    expect(provider).toMatch(/const clearSession = \(\): void => \{[\s\S]*?clearCurrentUserStorage\(\);/);
+    expect(provider).toMatch(/const clearCurrentUserStorage = \(\) => \{\s*if \(userIdRef\.current\) clearUserStorage\(userIdRef\.current\);/);
   });
 
   it('keeps a saved collapsed choice when the workspace remounts', () => {

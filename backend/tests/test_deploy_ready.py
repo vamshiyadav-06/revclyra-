@@ -93,6 +93,16 @@ def test_untouched_short_template_is_refused_without_printing_values(capsys):
     assert "ENV CHECK FAILED" in out and "change-me" not in out
 
 
+def test_env_check_refuses_any_admin_key_without_printing_it():
+    errors, _ = validate_env.check({"ADMIN_API_KEY": "Zq8" * 16})
+    assert any("ADMIN_API_KEY must be empty" in error for error in errors)
+    assert not any("Zq8" in error for error in errors)
+
+
+def test_staging_env_generator_no_longer_creates_an_admin_key():
+    assert "'ADMIN_API_KEY'" not in _script("staging/init-env.sh")
+
+
 def test_short_template_production_defaults():
     values = _values(SHORT_TEMPLATE)
     assert values["ENVIRONMENT"] == "production"
@@ -100,8 +110,26 @@ def test_short_template_production_defaults():
     assert values["OUTBOUND_HTTP_PROXY_URL"] == "http://egress-proxy:3128"
     assert values["SSRF_REQUIRE_PROXY"] == "True"
     assert values["REGISTRATION_ENABLED"] == "False"
-    assert values["DOCUMENT_DISCOVERY_ENABLED"] == "False"
+    assert "ADMIN_API_KEY" in values and not values["ADMIN_API_KEY"]
     assert values["PARSER_PROCESS_ISOLATION"] == values["PARSER_REQUIRE_OS_SANDBOX"] == "True"
+
+
+@pytest.mark.parametrize("template", [SHORT_TEMPLATE, FULL_TEMPLATE], ids=["short", "full"])
+def test_templates_enable_the_features_the_owner_runs(template):
+    # Owner decision 2026-12-28: RFP generation and Knowledge Intelligence ship switched on.
+    values = _values(template)
+    assert values["DOCUMENT_DISCOVERY_ENABLED"] == "True"
+    assert values["KI_ENABLED"] == "True"
+
+
+def test_full_template_never_switches_off_a_feature_that_is_on_by_default():
+    # .env.example must not silently disable something the code enables. A fresh interpreter without the
+    # developer's environment is not needed: the defaults are read from the source text.
+    source = (ROOT_DIR / "backend" / "app" / "config.py").read_text(encoding="utf-8")
+    on = re.findall(r'^    ([A-Z0-9_]+): bool = os\.getenv\("\1", "True"\)', source, re.MULTILINE)
+    assert len(on) > 20
+    values = _values(FULL_TEMPLATE)
+    assert [key for key in on if values.get(key, "True").lower() not in ("true", "1")] == []
 
 
 def test_completed_short_template_passes_the_startup_checks():
@@ -235,6 +263,28 @@ def test_smoke_test_checks_health_login_page_and_one_api_call_with_a_single_logi
         assert expected in script
     assert script.count('"$base/api/auth/login"') == 1
     assert "-k " not in script and "--insecure" not in script  # certificate validity is part of the test
+
+
+def test_compose_keeps_evaluation_results_on_a_volume():
+    compose = _compose()
+    backend = compose["services"]["backend"]
+    assert backend["environment"]["EVALUATION_RESULTS_DIR"] == "/app/evaluation_results"
+    assert "evaluation_results:/app/evaluation_results" in backend["volumes"]
+    assert "evaluation_results" in compose["volumes"]
+    # The image creates the folder for the app user, so a new named volume starts writable by APP_UID.
+    dockerfile = (ROOT_DIR / "backend" / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"mkdir -p [^&]*/app/evaluation_results", dockerfile)
+    assert re.search(r"chown -R app:app [^&\n]*/app/evaluation_results", dockerfile)
+
+
+def test_the_weekly_evaluation_mounts_its_runner_read_only():
+    # The evaluation tools stay out of the image, so the documented weekly run mounts the checkout's copy.
+    assert "backend/evaluation/" in (ROOT_DIR / ".dockerignore").read_text(encoding="utf-8").splitlines()
+    guide = (ROOT_DIR / "DEPLOYMENT.md").read_text(encoding="utf-8")
+    cron = next(line for line in guide.splitlines() if line.startswith("0 2 * * 1 "))
+    assert "cd /opt/clyptus/app" in cron and "-f docker-compose.prod.yml run --rm" in cron
+    assert "-v /opt/clyptus/app/backend/evaluation:/app/backend/evaluation:ro" in cron
+    assert "backend/evaluation/brim_eval.py --label weekly-$(date +\\%F)" in cron
 
 
 def test_preflight_checks_every_listed_prerequisite_read_only():

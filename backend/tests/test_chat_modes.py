@@ -100,7 +100,7 @@ def test_sprint_stream_uses_direct_llm_without_rag_or_embeddings(monkeypatch):
     events = _sse_events(response)
 
     assert "".join(event.get("content", "") for event in events if event["type"] == "token") == (
-        "## SAP answer\n\n- Direct response\n"
+        "## SAP answer\n\n- Direct response"
     )
     done = next(event for event in events if event["type"] == "done")
     assert done["source_type"] == "sprint"

@@ -118,7 +118,7 @@ def list_organisations(
     query = db.query(Organization)
     if status_filter:
         if status_filter not in ORG_STATUSES:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unknown status.")
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Unknown status.")
         query = query.filter(Organization.status == status_filter)
     organisations = query.order_by(Organization.created_at.desc()).all()
     counts = member_counts(db, [organisation.id for organisation in organisations])

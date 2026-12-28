@@ -12,13 +12,15 @@ from backend.app.database import get_db
 from backend.app.config import APP_VERSION, settings
 from backend.app.models.audit_event import AuditEvent
 from backend.app.models.chunk import DocumentChunk
+from backend.app.services.kb_visibility import in_production
 from backend.app.models.document import Document
 from backend.app.services import security_controls
 from backend.app.models.user import User
+from backend.app.observability.operations import operations_snapshot
 from backend.app.schemas.auth import UserResponse
 from backend.app.security.access import normalize_groups
 from backend.app.security.auth import get_current_admin_user, verify_admin_key_or_user
-from backend.app.ingestion.ingest import run_ingestion
+from backend.app.services.document_processing_service import document_processing_service
 from backend.app.services import audit_log
 from backend.app.services.organisations import escape_like, iso  # iso: UTC with an explicit offset (audit API-09)
 
@@ -67,7 +69,7 @@ def list_login_lockouts(
 ):
     rows = (
         db.query(User)
-        .filter(User.login_locked_at.isnot(None), User.is_admin.is_(False))
+        .filter(User.login_locked_at.isnot(None))
         .order_by(User.login_locked_at.desc())
         .limit(200)
         .all()
@@ -97,8 +99,6 @@ def issue_login_unlock_key(
     user = db.query(User).filter(User.id == user_id).with_for_update().first()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
-    if user.is_admin:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Super admin accounts do not require an unlock key.")
     if user.login_locked_at is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This account is not locked.")
 
@@ -117,22 +117,24 @@ def issue_login_unlock_key(
     return {"user_id": user.id, "email": user.email, "key": key, "expires_at": iso(expires_at)}
 
 
-@router.post("/documents/ingest")
+@router.post("/documents/ingest", status_code=status.HTTP_202_ACCEPTED)
 def trigger_ingestion(
     request: Request,
     principal=Depends(verify_admin_key_or_user),
-    db: Session = Depends(get_db)
 ):
-    """
-    Developer-only ingestion endpoint.
-    Scans backend/knowledge_base/documents/ for PDFs, extracts, chunks, embeds, and stores them.
+    """Queue every pending or failed document in backend/knowledge_base/documents/ for processing.
+
+    It goes through the ingestion queue, like Documents & ingestion: the worker that owns the queue does the work,
+    with its leases, source-path checks and duplicate protection. It used to run the old in-request ingestion
+    instead, which bypassed all of that and held the request open for the whole run (2026-12-24 audit).
     """
     audit_log.record("ingestion_trigger", request=request, principal=principal)
-    results = run_ingestion(db)
+    result = document_processing_service.start_processing(created_by=principal)
     return {
-        "status": "success",
-        "message": "Ingestion process completed successfully.",
-        "details": results
+        "status": result["status"],
+        "message": result["message"],
+        "job_id": result["job_id"],
+        "queued": result["queued"],
     }
 
 
@@ -167,7 +169,7 @@ def set_user_groups(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     groups = normalize_groups(update.groups)
     if not groups:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At least one group is required")
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="At least one group is required")
     previous = list(user.groups or [])
     user.groups = groups
     db.commit()
@@ -222,6 +224,14 @@ def list_audit_events(
     }
 
 
+@router.get("/operations")
+def operations(admin: User = Depends(get_current_admin_user)) -> dict:
+    """Live operations figures for the System page (Phase 3): questions, retrieval time, provider failures, the
+    ingestion queue, degraded answers, CPU and memory, recent errors and active alerts. Counts and timings only:
+    no question text, user, chat or document ids."""
+    return operations_snapshot()
+
+
 @router.get("/system-health")
 def system_health(admin: User = Depends(get_current_admin_user), db: Session = Depends(get_db)):
     """Corpus counts and model settings that /health no longer exposes publicly (AUDIT_REPORT F-42)."""
@@ -232,8 +242,9 @@ def system_health(admin: User = Depends(get_current_admin_user), db: Session = D
         "environment": settings.ENVIRONMENT,
         "database": {"engine": "postgresql+pgvector", "status": "connected"},
         "knowledge_base": {
-            "documents_count": db.query(Document).count(),
-            "chunks_count": db.query(DocumentChunk).count(),
+            "documents_count": db.query(Document).filter(in_production()).count(),
+            "chunks_count": db.query(DocumentChunk).join(Document, Document.id == DocumentChunk.document_id)
+            .filter(in_production()).count(),
             "model": settings.EMBEDDING_MODEL,
         },
     }

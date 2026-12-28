@@ -1,4 +1,5 @@
 import logging
+from functools import partial
 from typing import List, Optional
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File
@@ -163,7 +164,8 @@ async def extract_chat_document(
 
     try:
         scan_upload(content, file.filename)
-        extractor = analyze_chat_image if is_chat_image(file.filename) else extract_document
+        # Word and PDF attachments keep their structure, so an attached RFP can be edited and rebuilt.
+        extractor = analyze_chat_image if is_chat_image(file.filename) else partial(extract_document, structured=True)
         extracted = await run_in_threadpool(extractor, file.filename, content)
         if not extracted.get("text", "").strip():
             raise ValueError(f"No readable text could be extracted from '{file.filename}'.")

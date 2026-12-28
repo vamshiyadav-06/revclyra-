@@ -1,0 +1,22 @@
+# Example Prometheus configuration for RevClyra (DEPLOYMENT.md, "Monitoring and Redis").
+#
+# Run Prometheus on the compose "internal" network so it reaches backend:8000 directly; /metrics is never
+# published through Caddy. Mount this file and alerts.yml in /etc/prometheus, and the METRICS_TOKEN value
+# (the file holds only the token) as /etc/prometheus/metrics_token. No Alertmanager is configured here: add an
+# `alerting:` section for the delivery you use.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  - job_name: revclyra-backend
+    metrics_path: /metrics
+    scheme: http
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/metrics_token
+    static_configs:
+      - targets: ["backend:8000"]

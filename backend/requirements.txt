@@ -17,6 +17,10 @@ sentence-transformers>=2.5.0
 torch>=2.2.0
 # Security floor for the transitive dependency used by torch and huggingface-hub.
 filelock>=4.3.0
+# Security floor for the transitive dependency used by sentence-transformers (CVE-2026-145808).
+# Security floor for sentence-transformers and its model library:
+# CVE-2026-145808 and GHSA-p9cj-vqc4-6qf6 (model pin bypass; fixed in 5.25.0).
+transformers>=5.25.0
 openai>=1.14.0
 groq>=0.5.0
 google-generativeai>=0.8.0
@@ -24,7 +28,9 @@ httpx>=0.27.0
 # Shared production rate limits/login lockout storage (`REDIS_URL`).
 limits[redis]>=5.8.0,<6
 tavily-python>=0.3.0
-pypdf>=4.1.0
+# Security floor (CVE-2026-150312 / GHSA-vxwm-8m4v-3m2w, crafted CMap memory use).
+# Security floor: CVE-2026-150312 / GHSA-vxwm-8m4v-3m2w (excessive memory use while parsing CMaps) is fixed in 7.2.0.
+pypdf>=7.2.0
 PyMuPDF>=1.24.0
 python-docx>=1.1.0
 # Reading web pages and uploaded HTML (document_extractor.html_to_text)
@@ -46,4 +52,6 @@ PyYAML>=6.0
 # imported; it stays in the lock as a transitive dependency.
 cryptography>=42.0.0
 psutil>=5.9.0
+# Prometheus metrics for /metrics (observability/metrics.py).
+prometheus-client>=0.27.0
 lxml>=5.0.0

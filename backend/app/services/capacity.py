@@ -43,18 +43,29 @@ class CapacityExceeded(Exception):
 class AnswerTicket:
     """One occupied slot. `release()` is idempotent; `detached` is set when a background thread took over."""
 
-    __slots__ = ("_bulkhead", "_owner", "_state", "detached", "__weakref__")
+    __slots__ = ("_bulkhead", "_owner", "_state", "_on_release", "detached", "__weakref__")
 
     def __init__(self, bulkhead: "Bulkhead", owner: Optional[str], counted: bool):
         self._bulkhead, self._owner = bulkhead, owner
         self._state: Dict[str, bool] = {"released": not counted}
+        self._on_release: list = []
         self.detached = False
         if counted:
             # Safety net: the callback must not reference the ticket itself.
             weakref.finalize(self, bulkhead._reclaim_leaked, owner, self._state)
 
+    def on_release(self, callback: Callable[[], None]) -> None:
+        """Run `callback` once when the answer ends (also for an uncounted ticket)."""
+        self._on_release.append(callback)
+
     def release(self) -> None:
         self._bulkhead._release(self._owner, self._state)
+        callbacks, self._on_release = self._on_release, []
+        for callback in callbacks:
+            try:
+                callback()
+            except Exception:
+                logger.exception("Answer release callback failed")
 
 
 class Bulkhead:
@@ -212,13 +223,26 @@ def answer_capacity(endpoint: Callable) -> Callable:
             logger.warning("Answer rejected (%s): %s", exc.status, answer_bulkhead.stats())
             raise HTTPException(status_code=exc.status, detail=exc.detail,
                                 headers={"Retry-After": str(exc.retry_after)}) from None
+        # Shared LLM limits across all workers (services/llm_resources): the user's concurrent answers and token
+        # budget, reserved atomically; released with the answer slot.
+        from backend.app.services.llm_resources.manager import ResourceLimitExceeded, resource_manager
+        try:
+            scope = resource_manager.begin_request(kwargs.get("current_user"))
+        except ResourceLimitExceeded as exc:
+            ticket.release()
+            logger.warning("Answer rejected by the LLM resource manager (%s)", exc.reason)
+            raise HTTPException(status_code=exc.status, detail=exc.detail,
+                                headers={"Retry-After": str(exc.retry_after)}) from None
+        ticket.on_release(lambda: resource_manager.end_request(scope))
         token = _current_ticket.set(ticket)
+        scope_token = resource_manager.activate(scope)
         try:
             response = endpoint(*args, **kwargs)
         except BaseException:
             ticket.release()
             raise
         finally:
+            resource_manager.deactivate(scope_token)
             _current_ticket.reset(token)
         if isinstance(response, StreamingResponse):
             release_request_connection(kwargs.get("db"))

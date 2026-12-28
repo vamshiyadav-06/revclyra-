@@ -31,6 +31,28 @@ def test_init_db_brings_the_test_database_to_the_head_revision():
     assert schema_revision_status() == (head, head)
 
 
+def test_migration_history_has_a_single_head():
+    # Startup and readiness call get_current_head(), which raises when two branches were merged without a
+    # merge revision (as happened with the token wallet and token optimizer branches).
+    from alembic.script import ScriptDirectory
+
+    assert len(ScriptDirectory.from_config(database._alembic_config()).get_heads()) == 1
+
+
+def test_migration_graph_has_a_single_head():
+    # get_current_head() (init_db, /health/ready) raises when parallel branches add revisions without a merge.
+    from alembic.script import ScriptDirectory
+    assert len(ScriptDirectory.from_config(database._alembic_config()).get_heads()) == 1
+
+
+def test_every_revision_id_fits_the_alembic_version_column():
+    # alembic_version.version_num is VARCHAR(32); a longer id fails the upgrade's final stamp.
+    from alembic.script import ScriptDirectory
+    too_long = [rev.revision for rev in ScriptDirectory.from_config(database._alembic_config()).walk_revisions()
+                if len(rev.revision) > 32]
+    assert not too_long
+
+
 def _empty_database_engine():
     """A database holding only the pgvector extension (no tables), e.g. created with:
     createdb -O sap_brim_ai sap_brim_ai_empty_test && psql -d sap_brim_ai_empty_test -c "CREATE EXTENSION vector"

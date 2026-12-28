@@ -197,6 +197,10 @@ def _history(count=20, size=5000):
 
 
 def test_scholar_history_keeps_six_messages_verbatim_and_excerpts_the_rest(monkeypatch, plain_guidance):
+    # The prompt builder itself (token optimizer off): with the optimizer on, older excerpts are further selected by
+    # relevance within the summary budget (test_token_optimizer.py, scenario 4).
+    from backend.app.services.token_optimizer.config import optimizer_config
+    monkeypatch.setattr(optimizer_config, "_test_overrides", {"mode": "off"})
     service = _service(monkeypatch)
     prompt = service._build_answer_prompt("How is it configured?", [], "knowledge_base", chat_history=_history())
 

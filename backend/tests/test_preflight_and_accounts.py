@@ -184,3 +184,80 @@ def test_production_mode_warns_about_open_sign_up(monkeypatch):
                             expect_production=True)
     assert not report.failed
     assert any(line.startswith("WARN") and "REGISTRATION_ENABLED" in line for line in report.lines)
+
+
+FREE_ONLY = "liquid/lfm-2.5-2.6b:free,nvidia/nemotron-3.5-lightning:free"
+
+
+def _no_model_warnings(report):
+    return [line for line in report.lines if line.startswith("WARN") and "no eligible model" in line]
+
+
+def test_preflight_warns_when_a_keyed_provider_has_only_free_models_and_free_tier_is_off():
+    # Live finding 2026-12-16: OpenRouter had 4 keys, but every configured model was ':free' with
+    # LLM_ALLOW_FREE_TIER=False, so the Groq -> Gemini -> OpenRouter chain could never reach OpenRouter.
+    report = check_settings(_settings(LLM_OPENROUTER_MODELS=FREE_ONLY, LLM_ALLOW_FREE_TIER=False,
+                                      OPENROUTER_API_KEY="or-test-key"))
+    warnings = _no_model_warnings(report)
+    assert len(warnings) == 1 and warnings[0].startswith("WARN  openrouter has an API key")
+    assert not report.failed  # a warning only: deploy gates are unchanged
+    assert "or-test-key" not in "\n".join(report.lines)
+
+
+@pytest.mark.parametrize("overrides", [
+    {"LLM_ALLOW_FREE_TIER": True},
+    {"LLM_OPENROUTER_MODELS": FREE_ONLY + ",openai/gpt-4.1-mini"},
+    {"LLM_PROVIDER": "openrouter", "LLM_MODEL": "openai/gpt-4.1-mini"},
+    {"OPENROUTER_API_KEY": "", "GROQ_API_KEY": "gsk-test"},  # no OpenRouter key: nothing to warn about
+])
+def test_preflight_stays_quiet_when_the_keyed_provider_has_an_eligible_model(overrides):
+    settings = _settings(**{"LLM_OPENROUTER_MODELS": FREE_ONLY, "LLM_ALLOW_FREE_TIER": False, **overrides})
+    assert _no_model_warnings(check_settings(settings)) == []
+
+
+@pytest.mark.parametrize("provider", ["groq", "gemini", "openrouter"])
+@pytest.mark.parametrize("allow_free", [False, True])
+def test_preflight_model_eligibility_matches_the_router(monkeypatch, provider, allow_free):
+    from backend.app.config import settings as live_settings
+    from backend.app.preflight import _eligible_models
+    from backend.app.services.llm_service import LLMService
+
+    values = {"LLM_PROVIDER": provider, "LLM_MODEL": "primary/model", "LLM_ALLOW_FREE_TIER": allow_free,
+              f"LLM_{provider.upper()}_MODELS": "a/model,b/model:free,primary/model"}
+    for name, value in values.items():
+        monkeypatch.setattr(live_settings, name, value, raising=False)
+    expected = LLMService._configured_models(provider, [])
+    assert _eligible_models(_settings(**values), provider) == expected
+
+
+# ----------------------------------------------------------------------------- smart routing settings
+
+def _routing_warnings(report):
+    names = ("LLM_ROUTING_STRATEGY", "LLM_MODEL_PRICING", "LLM_DAILY_BUDGET_USD", "LLM_REQUIRE_FREE_MODELS")
+    return [line for line in report.lines if line.startswith("WARN") and line[6:].startswith(names)]
+
+
+@pytest.mark.parametrize("overrides, expected", [
+    ({"LLM_ROUTING_STRATEGY": "fastest"}, "LLM_ROUTING_STRATEGY"),
+    ({"LLM_MODEL_PRICING": "{not json"}, "LLM_MODEL_PRICING"),
+    ({"LLM_DAILY_BUDGET_USD": 5.0}, "LLM_DAILY_BUDGET_USD"),
+    ({"LLM_REQUIRE_FREE_MODELS": True, "LLM_ALLOW_FREE_TIER": False}, "LLM_REQUIRE_FREE_MODELS"),
+])
+def test_preflight_warns_about_routing_settings_that_cannot_work(overrides, expected):
+    report = check_settings(_settings(GROQ_API_KEY="gsk-test", **overrides))
+    warnings = _routing_warnings(report)
+    assert len(warnings) == 1 and warnings[0][6:].startswith(expected), report.lines
+    assert not report.failed
+    assert "gsk-test" not in "\n".join(report.lines)
+
+
+@pytest.mark.parametrize("overrides", [
+    {},
+    {"LLM_ROUTING_STRATEGY": "Adaptive"},
+    {"LLM_DAILY_BUDGET_USD": 5.0, "LLM_MODEL_PRICING": '{"groq:m": {"input": 1, "output": 2}}'},
+    {"LLM_REQUIRE_FREE_MODELS": True, "LLM_GROQ_MODELS": "m", "LLM_MODEL_PRICING": '{"groq:m": {"input": 0, "output": 0}}'},
+    {"LLM_REQUIRE_FREE_MODELS": True, "LLM_ALLOW_FREE_TIER": True, "LLM_GROQ_MODELS": "m:free"},
+])
+def test_preflight_accepts_workable_routing_settings(overrides):
+    report = check_settings(_settings(GROQ_API_KEY="gsk-test", **{"LLM_PROVIDER": "groq", "LLM_MODEL": "", **overrides}))
+    assert _routing_warnings(report) == [], report.lines

@@ -178,7 +178,7 @@ def test_usable_passages_drop_retrieval_gap_markers():
 def test_abstain_wording_and_free_source_types():
     assert INSUFFICIENT_SOURCE_TYPE == "insufficient_evidence"
     assert FREE_SOURCE_TYPES == frozenset({"refusal", "insufficient_evidence", "product_profile"})
-    assert "approved" in INSUFFICIENT_EVIDENCE_RESPONSE and "sources" in INSUFFICIENT_EVIDENCE_RESPONSE
+    assert "reliable SAP answer" in INSUFFICIENT_EVIDENCE_RESPONSE
     assert "[E" not in INSUFFICIENT_EVIDENCE_RESPONSE and "http" not in INSUFFICIENT_EVIDENCE_RESPONSE
 
 
@@ -310,7 +310,7 @@ def test_failing_strict_gate_abstains_under_the_policy_and_is_evidence_limited_w
             patch.object(grounding_service, "verify_answer", side_effect=lambda *a, **k: dict(FAILING_VERIFICATION)):
         limited = rag_service.process_query(db=MagicMock(), query=RAG_QUESTION)
     assert calls["generate"] == 1 and calls["repair"] == 1
-    assert UNVERIFIED_ANSWER_NOTE in limited["answer"]
+    assert UNVERIFIED_ANSWER_NOTE not in limited["answer"]
     assert limited["verification_status"] != "verified"
     assert limited["source_type"] == "knowledge_base"  # generated content: metered like any answer
     assert limited["citations"]
@@ -548,7 +548,8 @@ def test_scholar_stream_still_charges_an_evidence_limited_answer_without_the_pol
             patch.object(grounding_service, "verify_answer", side_effect=lambda *a, **k: dict(FAILING_VERIFICATION)):
         events, stored, charged = _scholar_stream(monkeypatch)
     done = events[-1]
-    assert done["type"] == "done" and "could not be confirmed" in done["answer"], events
+    assert done["type"] == "done" and "Convergent Invoicing transfers" in done["answer"], events
+    assert "could not be confirmed" not in done["answer"]
     assert "token_usage" in done and done["token_balance"] == 1.0
     assert len(charged) == 1
     assert stored[0].source_type == "knowledge_base" and stored[0].tokens_used is not None

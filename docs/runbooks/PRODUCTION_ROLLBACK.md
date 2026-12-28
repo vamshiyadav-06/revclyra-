@@ -24,6 +24,12 @@ downgrades as a routine application rollback.
    "of 100 left"; its refill would reset balances to 100. Running `alembic downgrade 0026_knowledge_intelligence`
    caps balances at 100 tokens and restores INTEGER (lossy for balances); it also drops
    `messages.tokens_charged`, added by `0028_message_tokens_charged` (additive; older code ignores it).
+   Migration `0029_generated_documents` only adds the `generated_documents` table (document previews);
+   older code ignores it and generated-file downloads keep working. Its downgrade drops the table.
+   Migration `0027_knowledge_discovery` adds the `knowledge_discovered_documents` table and the nullable
+   `knowledge_sources.last_scan` column (automatic discovery); older code ignores both. Its downgrade drops them.
+   `0029_merge_discovery_and_tokens` and `0030_merge_previews_discovery` only join migration branches and
+   change no schema.
 4. After compatibility/security approval, use the exact previous image tag:
 
    ```bash

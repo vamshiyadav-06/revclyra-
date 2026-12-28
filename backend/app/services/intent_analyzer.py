@@ -22,6 +22,7 @@ from backend.app.services.brim_scope import brim_scope_active
 from backend.app.services.document_generator import normalize_formats
 from backend.app.services.llm_service import llm_service
 from backend.app.services.identity_service import IdentityIntent, classify_identity
+from backend.app.services.rag_stages.business_intent import BusinessIntent
 from backend.app.core.product_identity import PublicField
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,9 @@ Return ONE JSON object and nothing else, with exactly these keys:
  "output_formats": array of strings,
  "requested_language": string,
  "identity_intent": string,
- "identity_fields": array of strings
+ "identity_fields": array of strings,
+ "business_intent": string,
+ "request_parts": array of strings
 }
 
 category:
@@ -58,6 +61,7 @@ category:
 - "clarification": asks to clarify, rephrase, correct or redo a previous answer ("I meant...", "that is wrong", "simpler please", "in a table").
 corrected_question: the user's message with spelling mistakes, grammar errors and broken sentence structure fixed, keeping its meaning and its language. If it is already understandable, return it unchanged. NEVER change SAP terminology, transaction codes, table or field names, program names, abbreviations (CI, CC, SOM, FI-CA), versions or other technical expressions, and never add information.
 standalone_question: corrected_question rewritten so that it can be understood without the conversation, using the conversation to resolve references. If it already stands alone, copy corrected_question. Same language.
+request_parts: for two to four independently answerable SAP asks, copy the exact phrases from standalone_question in order. Otherwise use []. Treat requested format, answer length and level of detail as modifiers, not separate questions. Keep compared objects together. Do not add a question the user did not ask.
 scope (the subject of the current message, read together with the conversation). Before choosing, run every check below; the message is in scope as soon as one of them holds:
   1. BRIM itself: it names or describes SAP BRIM or its subject matter (CI, CC, SOM, FI-CA, provider contracts, billable or consumption items, charging, rating, invoicing, dunning, payments and receivables of contract accounts, subscription or usage-based billing, revenue accounting for BRIM). A billing, invoicing, charging, rating, metering, subscription, dunning or receivables question counts even when it does not say SAP: read it as a SAP BRIM question.
   2. Continuation: it follows up, corrects, deepens or asks for an example of the BRIM topic of the conversation ("explain it", "what about X", "how is that posted", "and the steps?"), including a related SAP area reached from that topic.
@@ -81,6 +85,21 @@ _SYSTEM += "\nFor a question solely about the assistant/product/company itself, 
 
 _SYSTEM += "\nFor product questions, return identity_fields as the requested public information slots (multiple allowed): " + ", ".join(f.value for f in PublicField) + ". These two identity keys are REQUIRED in the JSON schema above. Product/company questions are legitimate even when category is general and technical scope is unrelated: those values do not prevent identity_fields. Understand questions about the character, purpose, behavior or trustworthiness of the assistant's responses by meaning; do not require its name or exact field vocabulary. Specific slots take precedence over introduction. Resolve product follow-ups only from the latest subject, never from old identity turns after SAP context switching. Who implemented plus when implemented requires developer AND implementation_date. How/where answers originate requires methodology AND knowledge. Scope questions require scope, not introduction. Unknown public dates/credits remain unknown. For SAP technical or unrelated general-subject requests, identity_fields must be empty; adding a product introduction must not authorize an unrelated request."
 
+_SYSTEM += """
+business_intent: choose the primary deliverable of the standalone SAP question. Use an empty string outside SAP.
+- accounting_entries: journal postings, what ledger accounts are hit, or the debit and credit effect of a business event. "share me accounting entries in FI-CA" asks for journal postings. "and if their money goes back?" after discussing debit and credit asks for refund postings.
+- database_storage: tables, persistence, fields or where records are stored. "Where are those journal entries stored?" is storage.
+- transaction_codes: which transaction or app to use. "Which code displays a posted entry?" asks for a code.
+- configuration: steps to set up behavior or account determination. A conceptual explanation of main and sub-transactions is functional_concept.
+- business_process: lifecycle, business steps or what happens next. A question about reversing an incoming payment on its own asks what happens to clearing and open items. Class it as accounting_entries if the request seeks the journal impact or follows a posting discussion.
+- troubleshooting: diagnose a failure or incorrect result.
+- integration: interfaces, document flow or handoff between modules, e.g. how FI-CA totals reach FI-GL.
+- technical_implementation: enhancements, code, APIs or implementation mechanics within a component.
+- functional_concept: definition, comparison or rule, e.g. billing versus invoicing or the timing rule for RAR revenue recognition. Use business_process when the user wants the processing sequence or workflow.
+- scenario: recommend a design or work through a concrete case whose deliverable isn't one of the above.
+Use meaning and recent context, including typos and ellipses. Preserve every requested component in standalone_question even when one intent is primary.
+"""
+
 @dataclass
 class IntentAnalysis:
     category: str
@@ -95,6 +114,8 @@ class IntentAnalysis:
     scope: str = ""  # brim | brim_integration | other_sap | unrelated; "" when the model gave none
     identity_intent: str = ""
     identity_fields: List[str] = field(default_factory=list)
+    business_intent: Optional[BusinessIntent] = None
+    request_parts: tuple[str, ...] = ()
 
     @property
     def is_follow_up(self) -> bool:
@@ -206,6 +227,20 @@ def parse_analysis(raw: str, original: str) -> Optional[IntentAnalysis]:
         standalone = corrected
     clarification = str(data.get("clarification_question") or "").strip()[:500]
     needs = _as_bool(data.get("needs_clarification")) and bool(clarification) and not small_talk
+    business_intent = next((intent for intent in BusinessIntent if intent.value == data.get("business_intent")), None)
+    parts = data.get("request_parts")
+    request_parts = []
+    if about_sap and not needs and isinstance(parts, list) and 2 <= len(parts) <= 4:
+        haystack = standalone.casefold()
+        offset = 0
+        for value in parts:
+            part = value.strip(" ?.;\t\n") if isinstance(value, str) else ""
+            position = haystack.find(part.casefold(), offset)
+            if not 8 <= len(part) <= 400 or position < 0:
+                request_parts.clear()
+                break
+            request_parts.append(part)
+            offset = position + len(part.casefold())
     return IntentAnalysis(
         category=category,
         corrected_question=corrected,
@@ -219,6 +254,8 @@ def parse_analysis(raw: str, original: str) -> Optional[IntentAnalysis]:
         scope=scope,
         identity_fields=list(dict.fromkeys(value for value in data.get("identity_fields", []) if isinstance(value, str) and value in {f.value for f in PublicField})) if isinstance(data.get("identity_fields"), list) else [],
         identity_intent=str(data.get("identity_intent") or "") if data.get("identity_intent") in {i.value for i in IdentityIntent} else "",
+        business_intent=business_intent if about_sap and not needs else None,
+        request_parts=tuple(request_parts),
     )
 
 

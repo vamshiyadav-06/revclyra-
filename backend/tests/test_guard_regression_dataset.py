@@ -7,9 +7,13 @@ invented/unsupported codes, unsupported purposes, release and conflict cases, an
 import pytest
 
 from backend.app.services.sap_identifier_validator import (
+    EvidenceWindow,
     SAPIdentifierValidator,
     _entry_text,
+    _names_purpose,
+    _naming_process_nouns,
     _required_objects,
+    _verb_stem,
     identifier_windows,
 )
 from backend.app.services.transaction_guard import guard_transaction_claims
@@ -64,6 +68,28 @@ def test_required_objects_expand_abbreviations_and_drop_non_distinguishing_words
     # Nothing else names the object: the qualifier stays required.
     assert _required_objects(["run"]) == (["run"], [])
     assert _required_objects(["parked", "document"]) == (["parked", "document"], [])
+
+
+def test_activity_is_generic_only_in_a_mass_activity():
+    # A "mass activity" is a mass run; "dunning activities" are what FPVB executes, not FPVA's dunning proposal run.
+    # The object words and their thresholds are unchanged; the naming noun is an extra requirement on top.
+    assert _required_objects(["mass", "activity"]) == (["mass"], [])
+    assert _required_objects(["dunning", "activity"]) == (["dunning"], [])
+    assert _naming_process_nouns(["mass", "activity"]) == []
+    assert _naming_process_nouns(["dunning", "activity"]) == ["activity"]
+
+
+def test_a_naming_activity_never_lowers_the_purpose_threshold():
+    # Before Phase 4 this needed two of payment/lot/correction; "activity" must not count toward them.
+    assert not _names_purpose("fp06 is used to process payment activities", _verb_stem("process"),
+                              ["payment", "lot", "correction", "activity"])
+
+
+def test_a_naming_activity_never_lowers_the_operation_threshold():
+    window = EvidenceWindow(0, "E1", "FPXX: create billing document activities for the contract account.",
+                            "knowledge_base")
+    assert SAPIdentifierValidator._operation_support(
+        "FPXX", "create", ["billing", "document", "correction", "activity"], [window]) == []
 
 
 def test_catalogue_entry_description_after_the_title_supports_the_claim():

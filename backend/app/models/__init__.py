@@ -26,13 +26,29 @@ from backend.app.models.organization import (
     OrgAnswerComment,
 )
 from backend.app.models.document_category import DocumentCategory, DocumentModuleMapping, DocumentTopicEvidence
-from backend.app.models.ingestion import IngestionJob, IngestionTask, IngestionStagedChunk, IngestionWorkerHeartbeat
+from backend.app.models.ingestion import (
+    IngestionJob, IngestionTask, IngestionStagedChunk, IngestionStagedEmbedding, IngestionWorkerHeartbeat,
+)
 from backend.app.models.document_discovery import DocumentDiscoverySession
+from backend.app.models.llm_resources import (
+    LlmResourceEvent, LlmResourceSettings, LlmUsageEvent, LlmUserLimit,
+)
+from backend.app.models.github_ingestion import (
+    DiscoveredLink,
+    GithubCrawlSettings,
+    GithubDocument,
+    GithubIngestionJob,
+    GithubIngestionLog,
+    GithubRepository,
+    IngestionRelationship,
+)
+from backend.app.models.generated_document import GeneratedDocument
 from backend.app.models.knowledge_update import (
     EmailInbound,
     EmailOutbox,
     KnowledgeApprovalToken,
     KnowledgeMonitorState,
+    KnowledgeDiscoveredDocument,
     KnowledgeSource,
     KnowledgeUpdate,
     KnowledgeUpdateEvent,
@@ -42,6 +58,13 @@ from backend.app.models.knowledge_update import (
 )
 
 __all__ = [
+    "DiscoveredLink",
+    "GithubCrawlSettings",
+    "GithubDocument",
+    "GithubIngestionJob",
+    "GithubIngestionLog",
+    "GithubRepository",
+    "IngestionRelationship",
     "User",
     "UserMfa",
     "Chat",
@@ -73,8 +96,11 @@ __all__ = [
     "IngestionJob",
     "IngestionTask",
     "IngestionStagedChunk",
+    "IngestionStagedEmbedding",
     "IngestionWorkerHeartbeat",
     "DocumentDiscoverySession",
+    "KnowledgeDiscoveredDocument",
+    "GeneratedDocument",
     "KnowledgeSource",
     "KnowledgeUpdate",
     "KnowledgeUpdateEvent",
@@ -85,4 +111,8 @@ __all__ = [
     "NotificationReceipt",
     "EmailOutbox",
     "EmailInbound",
+    "LlmUsageEvent",
+    "LlmResourceEvent",
+    "LlmResourceSettings",
+    "LlmUserLimit",
 ]

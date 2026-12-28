@@ -92,8 +92,8 @@ export const IngestionProgressPanel: React.FC<IngestionProgressPanelProps> = ({
             disabled={isProcessingAction}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border transition disabled:opacity-50 ${
               confirmCancel
-                ? 'bg-rose-600 border-rose-600 !text-white hover:bg-rose-700'
-                : 'bg-panel/80 border-divider !text-rose-600 dark:!text-rose-400 hover:bg-hover'
+                ? 'bg-error border-error !text-on-action hover:bg-error/85'
+                : 'bg-panel/80 border-divider !text-error dark:!text-error hover:bg-hover'
             }`}
             title="Stop this run; documents not yet finished keep their previous state"
           >
@@ -126,7 +126,7 @@ export const IngestionProgressPanel: React.FC<IngestionProgressPanelProps> = ({
           <span>Pages: {progress.pages_done ?? 0} / {progress.pages_total}</span>
         )}
         {(progress.retrying_count ?? 0) > 0 && (
-          <span className="text-amber-700 dark:text-amber-400">Waiting to retry: {progress.retrying_count}</span>
+          <span className="text-warning">Waiting to retry: {progress.retrying_count}</span>
         )}
         {formatDuration(progress.eta_seconds) && !progress.is_paused && (
           <span>About {formatDuration(progress.eta_seconds)} remaining</span>
@@ -134,12 +134,12 @@ export const IngestionProgressPanel: React.FC<IngestionProgressPanelProps> = ({
         <span>The chatbot keeps answering from the current index while documents are processed.</span>
       </div>
       {progress.workers?.mode === 'external' && progress.workers.online_workers === 0 && (
-        <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+        <p className="text-[11px] font-medium text-warning">
           No ingestion worker is running. Queued documents start as soon as the ingest-worker service is up.
         </p>
       )}
       {(progress.workers?.throttled || []).map((reason) => (
-        <p key={reason} className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+        <p key={reason} className="text-[11px] font-medium text-warning">
           {THROTTLE_TEXT[reason] || reason}
         </p>
       ))}
@@ -161,20 +161,20 @@ export const IngestionProgressPanel: React.FC<IngestionProgressPanelProps> = ({
           <p className="font-bold text-sm text-ink mt-0.5">{progress.total_selected}</p>
         </div>
         <div className="p-2.5 rounded-xl bg-panel/70 border border-divider">
-          <span className="text-[10px] text-emerald-600 dark:text-emerald-400 uppercase font-semibold">Completed</span>
-          <p className="font-bold text-sm text-emerald-600 dark:text-emerald-400 mt-0.5">{progress.completed_count}</p>
+          <span className="text-[10px] text-success uppercase font-semibold">Completed</span>
+          <p className="font-bold text-sm text-success mt-0.5">{progress.completed_count}</p>
         </div>
         <div className="p-2.5 rounded-xl bg-panel/70 border border-divider">
-          <span className="text-[10px] text-blue-600 dark:text-blue-400 uppercase font-semibold">Processing</span>
-          <p className="font-bold text-sm text-blue-600 dark:text-blue-400 mt-0.5">{progress.processing_count}</p>
+          <span className="text-[10px] text-accent-text uppercase font-semibold">Processing</span>
+          <p className="font-bold text-sm text-accent-text mt-0.5">{progress.processing_count}</p>
         </div>
         <div className="p-2.5 rounded-xl bg-panel/70 border border-divider">
-          <span className="text-[10px] text-amber-600 dark:text-amber-400 uppercase font-semibold">Pending</span>
-          <p className="font-bold text-sm text-amber-600 dark:text-amber-400 mt-0.5">{progress.pending_count}</p>
+          <span className="text-[10px] text-warning uppercase font-semibold">Pending</span>
+          <p className="font-bold text-sm text-warning mt-0.5">{progress.pending_count}</p>
         </div>
         <div className="p-2.5 rounded-xl bg-panel/70 border border-divider">
-          <span className="text-[10px] text-rose-600 dark:text-rose-400 uppercase font-semibold">Failed</span>
-          <p className="font-bold text-sm text-rose-600 dark:text-rose-400 mt-0.5">{progress.failed_count}</p>
+          <span className="text-[10px] text-error uppercase font-semibold">Failed</span>
+          <p className="font-bold text-sm text-error mt-0.5">{progress.failed_count}</p>
         </div>
         <div className="p-2.5 rounded-xl bg-panel/70 border border-divider">
           <span className="text-[10px] text-secondary uppercase font-semibold">Chunks</span>

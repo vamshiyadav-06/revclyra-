@@ -32,3 +32,64 @@ describe('ChatInput while an answer is being generated', () => {
     expect(render(false)).toContain('title="Send message"');
   });
 });
+
+describe('ChatInput copy', () => {
+  it('asks plainly for the question and states the SAP BRIM-only scope underneath', () => {
+    const html = render(false);
+    expect(tag(html, 'textarea')).toContain('placeholder="Ask RevClyra"');
+    expect(html).toContain('SAP BRIM answers only');
+    expect(html).not.toContain('to add files, folders or links (or drop them here');
+    expect(html).not.toMatch(/100\s*%/);
+  });
+});
+
+describe('ChatInput toolbar', () => {
+  it('puts High on the right beside the voice and send buttons, like ChatGPT\'s Think button', () => {
+    const html = render(false);
+    const plus = html.indexOf('title="Add files, folders or links"');
+    const high = html.indexOf('aria-label="High mode"');
+    const send = html.indexOf('title="Send message"');
+    expect(plus).toBeGreaterThan(-1);
+    expect(high).toBeGreaterThan(plus);
+    expect(send).toBeGreaterThan(high);
+    // The right-hand group opens after the + menu closes; High is its first button.
+    const rightGroup = html.slice(html.lastIndexOf('<div class="flex shrink-0 items-center gap-1"', high), send);
+    expect(rightGroup).toContain('aria-label="High mode"');
+  });
+
+  it('draws + and the voice button as borderless round icons and Send as a round orange button', () => {
+    const html = render(false);
+    const plus = html.match(/<button[^>]*title="Add files, folders or links"[^>]*>/)![0];
+    const send = html.match(/<button[^>]*title="Send message"[^>]*>/)![0];
+    expect(plus).toContain('rounded-full');
+    // No resting fill or ring (hover: and active fills are fine).
+    expect(plus).not.toMatch(/[\s"]bg-hover[\s"]|ring-2/);
+    expect(send).toContain('rounded-full');
+    expect(send).toContain('bg-primary');
+  });
+});
+
+describe('ChatInput single-line bar', () => {
+  it('puts +, the text box, High, voice and Send in one row, like ChatGPT', () => {
+    const html = render(false);
+    const row = html.match(/<div class="composer-row [^"]*">/)?.[0] ?? '';
+    expect(row).toContain('flex');
+    expect(row).toContain('items-end');
+    const start = html.indexOf(row);
+    const plus = html.indexOf('title="Add files, folders or links"');
+    const text = html.indexOf('<textarea');
+    const high = html.indexOf('aria-label="High mode"');
+    const send = html.indexOf('title="Send message"');
+    expect(start).toBeGreaterThan(-1);
+    expect([start < plus, plus < text, text < high, high < send]).toEqual([true, true, true, true]);
+    // No toolbar floating under the text any more.
+    expect(html).not.toContain('absolute bottom-2.5');
+    expect(tag(html, 'textarea')).not.toContain('pb-12');
+  });
+
+  it('is a fully rounded bar while it holds one line', () => {
+    const form = tag(render(false), 'form');
+    expect(form).toContain('rounded-[28px]');
+    expect(form).not.toContain('rounded-2xl');
+  });
+});

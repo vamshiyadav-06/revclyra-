@@ -24,6 +24,7 @@ from backend.app.security.ratelimit import client_ip, rate_limiter
 from backend.app.services.capacity import Bulkhead, CapacityExceeded
 from backend.app.ingestion.paths import folder_of
 from backend.app.services import audit_log
+from backend.app.services.kb_visibility import in_production, is_ki_managed_path, is_production
 from backend.app.services.organisations import iso  # UTC with an explicit offset (audit API-09)
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,13 @@ class SourceTierUpdate(BaseModel):
         "official_sap", "sap_partner_or_book", "official_sap_domain", "forum",
         "self_authored", "github_repo", "unknown", "unreviewed",
     ]
+
+
+def _production_document(db: Session, document_id: str) -> Optional[Document]:
+    """The document, if it is production knowledge. Knowledge Intelligence staging documents and retired revisions
+    are private to Knowledge Intelligence: here they do not exist (404), so they cannot be viewed, reprocessed,
+    re-grouped, re-tiered or deleted from the Documents workflow."""
+    return db.query(Document).filter(Document.id == document_id, in_production()).first()
 
 
 @router.get("", summary="List knowledge base documents with statuses, filters, and chunk metrics")
@@ -201,6 +209,8 @@ async def upload_documents(
             if relative_paths and index < len(relative_paths):
                 relative_path = relative_paths[index] or None
             try:
+                if relative_path and is_ki_managed_path(relative_path):
+                    raise ValueError("The Knowledge Intelligence folder is managed by Knowledge Intelligence.")
                 spool, file_size, signature_prefix = await spool_limited_upload(
                     file,
                     max_file_bytes=settings.MAX_UPLOAD_BYTES,
@@ -316,7 +326,7 @@ def process_individual_document(
     db: Session = Depends(get_db),
     auth: Any = Depends(authenticate_document_operator),
 ):
-    doc = db.query(Document).filter(Document.id == document_id).first()
+    doc = _production_document(db, document_id)
     if not doc:
         raise HTTPException(status_code=404, detail=f"Document '{document_id}' not found.")
 
@@ -333,7 +343,7 @@ def get_document_details(
     db: Session = Depends(get_db),
     auth: Any = Depends(authenticate_document_operator),
 ):
-    doc = db.query(Document).filter(Document.id == document_id).first()
+    doc = _production_document(db, document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
 
@@ -388,7 +398,7 @@ def set_document_access(
     auth: Any = Depends(authenticate_document_operator),
 ):
     """Regular users retrieve a document only if they share one of its groups (AUDIT_REPORT F-01)."""
-    doc = db.query(Document).filter(Document.id == document_id).first()
+    doc = _production_document(db, document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
     groups = normalize_groups(update.allowed_groups)
@@ -412,7 +422,7 @@ def set_document_source_tier(
     db: Session = Depends(get_db),
     auth: Any = Depends(authenticate_document_operator),
 ):
-    doc = db.query(Document).filter(Document.id == document_id).first()
+    doc = _production_document(db, document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
     previous = doc.source_tier
@@ -433,6 +443,11 @@ def delete_document(
     db: Session = Depends(get_db),
     auth: Any = Depends(authenticate_document_operator),
 ):
+    # Knowledge Intelligence staging and retired revisions are not deletable from Documents; any other id keeps the
+    # existing delete handling (including its own not-found result).
+    existing = db.query(Document.kb_state).filter(Document.id == document_id).first()
+    if existing is not None and not is_production(existing):
+        raise HTTPException(status_code=404, detail="DOCUMENT_NOT_FOUND")
     try:
         result = document_processing_service.delete_document(document_id=document_id, db=db)
         audit_log.record("document_delete", request=request, principal=auth, target=document_id,

@@ -31,7 +31,7 @@ The port is bound to `127.0.0.1` only, so the database can be reached from this 
 
 ## 2. Start, stop and check the database
 
-Run these from the repository root (`SAP_BRIM_Ai`).
+Run these from the repository root (`revclyra-`).
 
 ```bash
 # Start (or confirm it is running)

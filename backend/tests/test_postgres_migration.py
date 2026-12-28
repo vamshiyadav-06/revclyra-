@@ -164,11 +164,13 @@ def test_embedding_columns_are_pgvector_384():
         indexes = {r[0] for r in conn.execute(text(
             "SELECT indexname FROM pg_indexes WHERE tablename = 'document_chunks'"))}
     # chunk_embeddings (migration 0019) holds candidate profiles of 384 or 1024 dimensions, so its column is
-    # an unsized vector; ck_chunk_embedding_vector_dimensions pins each row's size instead.
+    # an unsized vector; ck_chunk_embedding_vector_dimensions pins each row's size instead. The saved vectors of
+    # unfinished ingestion tasks (0030) are the same shape.
     assert types == {
         **{t: f"vector({settings.EMBEDDING_DIM})"
            for t in ("document_chunks", "github_repo_chunks", "web_doc_chunks", "messages", "ingestion_staged_chunks")},
         "chunk_embeddings": "vector",
+        "ingestion_staged_embeddings": "vector",
     }
     assert {"ix_document_chunks_embedding_hnsw", "ix_document_chunks_fts"} <= indexes
 

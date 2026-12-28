@@ -16,5 +16,7 @@ class Citation(Base):
     section = Column(String(255), nullable=True)
     similarity_score = Column(Float, nullable=False)
     citation_text = Column(Text, nullable=False)
+    # Original URL of crawled GitHub/web knowledge (migration 0028); admins only, like the citation itself.
+    source_url = Column(String(2000), nullable=True)
 
     message = relationship("Message", back_populates="citations")

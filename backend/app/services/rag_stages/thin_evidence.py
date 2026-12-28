@@ -12,16 +12,13 @@ it no longer gates the policy.
 from typing import Any, Dict, List, Optional
 
 from backend.app.services.query_router import QueryRoute
-from backend.app.core.product_identity import PRODUCT
 
 INSUFFICIENT_SOURCE_TYPE = "insufficient_evidence"
 # Answers that cost no tokens and show no savings figures: a declined question and an abstain.
 FREE_SOURCE_TYPES = frozenset({"refusal", INSUFFICIENT_SOURCE_TYPE, "product_profile"})
 
 INSUFFICIENT_EVIDENCE_RESPONSE = (
-    f"I could not find enough information in the approved SAP sources available to {PRODUCT['name']} to answer this "
-    "question reliably, so I will not guess. Please rephrase it with more detail (for example the SAP component, "
-    "business process or release you mean), or check the official SAP documentation."
+    "I can’t give a reliable SAP answer for this scenario from the information available."
 )
 
 
@@ -29,9 +26,7 @@ INSUFFICIENT_EVIDENCE_RESPONSE = (
 # the answer is the model's own knowledge. It is billed like any generated answer (not in FREE_SOURCE_TYPES).
 LLM_KNOWLEDGE_SOURCE_TYPE = "llm_knowledge"
 UNSUPPORTED_ANSWER_NOTICE = (
-    "Note: no supporting source was found in the knowledge base or the approved SAP web sources for this question. "
-    "This answer is based on the model's general SAP BRIM knowledge and has not been checked against a source, "
-    "so please verify it before relying on it."
+    "Treat this as general SAP BRIM guidance. Confirm implementation details for your product and release."
 )
 
 

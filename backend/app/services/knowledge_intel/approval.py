@@ -5,7 +5,7 @@ changes nothing, so exactly one processing run follows. Approval covers one upda
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import List, Optional
 
 from sqlalchemy.orm import Session
 
@@ -14,23 +14,26 @@ from backend.app.models.knowledge_update import (EmailInbound, KnowledgeApproval
                                                  KnowledgeUpdate)
 from backend.app.models.user import User
 from backend.app.services import audit_log
-from backend.app.services.knowledge_intel import email_replies, notify, states
+from backend.app.services.knowledge_intel import analysis, email_replies, notify, sources, staging, states
 from backend.app.services.knowledge_intel.email_transport import message_id_hash
 
 APPROVE = "approve"
 REJECT = "reject"
 HOLD = "hold"
 RESUME = "resume"  # ON_HOLD -> PENDING_APPROVAL
-EXPERT_CONFIRM = "expert_confirm"  # QUARANTINED (expert review only) -> VALIDATING
+EXPERT_CONFIRM = "expert_confirm"  # QUARANTINED (expert review only) -> APPROVED: a clean staging attempt
 RETRY = "retry"  # FAILED -> APPROVED, same approved revision
-DECISIONS = (APPROVE, REJECT, HOLD, RESUME, EXPERT_CONFIRM, RETRY)
+ARCHIVE = "archive"  # see _can_archive: hidden from the default list, nothing is deleted
+DECISIONS = (APPROVE, REJECT, HOLD, RESUME, EXPERT_CONFIRM, RETRY, ARCHIVE)
 
 
 class DecisionError(ValueError):
-    def __init__(self, code: str, status: int = 409):
+    def __init__(self, code: str, status: int = 409, missing: Optional[List[str]] = None):
         super().__init__(code)
         self.code = code
         self.status = status
+        # The code plus what is missing, e.g. "SOURCE_NOT_READY: NO_EMBED_PERMISSION"
+        self.detail = f"{code}: {', '.join(missing)}" if missing else code
 
 
 @dataclass
@@ -43,6 +46,12 @@ def _check_actor(user: Optional[User]) -> User:
     if user is None or not user.is_admin or not user.is_active:
         raise DecisionError("NOT_AUTHORIZED", 403)
     return user
+
+
+def _can_archive(update: KnowledgeUpdate) -> bool:
+    """Failed updates, and findings that are never offered for approval (duplicate or irrelevant)."""
+    return update.state == states.FAILED or (
+        update.state == states.DISCOVERED and update.classification in analysis.NOT_PROPOSED)
 
 
 def _expire_if_due(db: Session, update: KnowledgeUpdate) -> bool:
@@ -81,6 +90,11 @@ def decide(db: Session, update_id: str, decision: str, *, user: Optional[User], 
         if update.state not in states.AWAITING_DECISION:
             db.rollback()
             raise DecisionError("NOT_AWAITING_APPROVAL")
+        # Processing would stop on these at once, so the administrator hears it before the approval is spent.
+        missing = sources.readiness(db.get(KnowledgeSource, update.source_id))["missing"]
+        if missing:
+            db.rollback()
+            raise DecisionError("SOURCE_NOT_READY", missing=missing)
         target = states.APPROVED
     elif decision == REJECT:
         if update.state not in (*states.AWAITING_DECISION, states.FAILED, states.QUARANTINED):
@@ -106,12 +120,21 @@ def decide(db: Session, update_id: str, decision: str, *, user: Optional[User], 
             # Contradictions with verified knowledge are never waved through; only unverified identifiers are.
             db.rollback()
             raise DecisionError("EXPERT_CONFIRMATION_NOT_APPLICABLE")
-        target = states.VALIDATING
+        target = states.APPROVED
     elif decision == RETRY:
         if update.state != states.FAILED or update.approved_fingerprint != update.fingerprint:
             db.rollback()
             raise DecisionError("CANNOT_RETRY")
         target = states.APPROVED
+    elif decision == ARCHIVE:
+        if update.state == states.ARCHIVED:
+            db.rollback()
+            return DecisionResult(update, changed=False)
+        if not _can_archive(update):
+            db.rollback()
+            # The code is older than the rule (it also covers duplicates and failures); clients know it by this name.
+            raise DecisionError("ONLY_IRRELEVANT_CAN_BE_ARCHIVED")
+        target = states.ARCHIVED
 
     states.transition(db, update, target, actor_type="user" if channel == "dashboard" else "email",
                       actor_id=actor.id, channel=channel, detail={"decision": decision, "note": (note or "")[:300]})
@@ -127,6 +150,8 @@ def decide(db: Session, update_id: str, decision: str, *, user: Optional[User], 
         evaluation["expert_confirmed_by"] = actor.id
         evaluation["expert_confirmed_at"] = now.isoformat()
         update.evaluation = evaluation
+        update.error_code = None
+        update.progress = 0
     elif decision == RETRY:
         update.attempts = int(update.attempts or 0) + 1
         update.error_code = None
@@ -141,7 +166,12 @@ def decide(db: Session, update_id: str, decision: str, *, user: Optional[User], 
             {KnowledgeApprovalToken.used_at: now}, synchronize_session=False)
     db.commit()
     audit_log.record("knowledge_update_decision", actor_id=actor.id, actor_type="user", target=update.ref,
-                     details={"decision": decision, "channel": channel, "state": update.state})
+                     details={"decision": decision, "update_id": update.id, "channel": channel,
+                              "state": update.state})
+    if decision in (REJECT, ARCHIVE, RETRY, EXPERT_CONFIRM):
+        # Nothing unpublished keeps staging resources; a retry or expert confirmation starts from a clean slate.
+        staging.discard(db, update_id, decision)
+        update = db.get(KnowledgeUpdate, update_id)
     return DecisionResult(update, changed=True)
 
 
@@ -229,7 +259,7 @@ def handle_email_reply(db: Session, raw: bytes) -> InboundOutcome:
         db.rollback()
         token = db.get(KnowledgeApprovalToken, token_id)
         return finish("rejected", exc.code, command, update=update,
-                      answer=help_text.format(reason=exc.code.replace("_", " ").lower()))
+                      answer=help_text.format(reason=exc.detail.replace("_", " ").lower()))
     token = db.get(KnowledgeApprovalToken, token_id)
     update = result.update
     word = {"approve": "approved", "reject": "rejected", "hold": "put on hold"}[command]

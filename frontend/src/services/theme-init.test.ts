@@ -46,6 +46,6 @@ describe('theme before React starts', () => {
   it('ships light HTML before the startup script executes', () => {
     const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
     expect(html.match(/<html[^>]*>/)?.[0]).not.toContain('dark');
-    expect(html).toContain('<meta name="theme-color" content="#ffffff"');
+    expect(html).toContain('<meta name="theme-color" content="#FAF7F2"');
   });
 });

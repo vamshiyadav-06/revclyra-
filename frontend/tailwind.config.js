@@ -4,7 +4,7 @@ const brandOrange = {
   100: 'var(--orange-soft)',
   200: 'color-mix(in srgb, var(--orange) 30%, var(--surface))',
   300: 'color-mix(in srgb, var(--orange) 45%, var(--surface))',
-  400: 'color-mix(in srgb, var(--orange) 72%, white)',
+  400: 'color-mix(in srgb, var(--orange) 72%, var(--surface))',
   500: 'var(--orange)',
   600: 'var(--orange-dark)',
   700: 'var(--orange-text)',
@@ -26,10 +26,7 @@ export default {
         orange: brandOrange,
         sap: brandOrange,
       },
-      fontFamily: {
-        sans: ['"DM Sans"', 'Inter', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
-      },
+      // font-sans / font-mono resolve to --font-sans / --font-mono, defined once in src/index.css.
     },
   },
   plugins: [],

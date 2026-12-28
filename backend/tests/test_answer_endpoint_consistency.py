@@ -145,6 +145,23 @@ def test_a_declined_direct_rag_question_is_free(fx, monkeypatch, path):
     assert _balance_milli(user.id) == before
 
 
+def test_direct_rag_query_gives_regular_users_no_retrieval_internals(fx, monkeypatch):
+    # 2026-12-24 audit: source type, grounding score, verification status and the external-search flag reached
+    # every user here, while the chat stream's public done event already withheld them.
+    internal = {**_result("knowledge_base"), "grounding_score": 0.91, "verification_status": "verified",
+                "external_search_used": True, "kb_score": 0.8, "selection_summary": "internal routing note"}
+    monkeypatch.setattr(rag_api.rag_service, "process_query", lambda *a, **k: dict(internal))
+    user, admin = fx.user(), fx.user(is_admin=True)
+
+    public = client.post("/api/rag/query", headers=headers_for(user.id), json={"query": "What is FI-CA?"}).json()
+    assert public["source_type"] is None and public["grounding_score"] is None
+    assert public["external_search_used"] is False
+    assert not {"verification_status", "kb_score", "selection_summary", "citations"} & set(public)
+
+    full = client.post("/api/rag/query", headers=headers_for(admin.id), json={"query": "What is FI-CA?"}).json()
+    assert full["source_type"] == "knowledge_base" and full["grounding_score"] == 0.91
+
+
 def test_direct_rag_answers_for_admins_are_not_metered(fx, monkeypatch):
     monkeypatch.setattr(rag_api.rag_service, "process_query", _metered_answer())
     admin = fx.user(is_admin=True)
@@ -261,6 +278,60 @@ def test_a_declined_non_streaming_chat_question_is_free(fx, monkeypatch):
                            json={"content": "What is the weather?"})
 
     assert response.status_code == 200
+    assert _balance_milli(user.id) == before
+
+
+# --- RFP modification (a change to an attached RFP) is charged like any other answer ----------------------------
+
+RFP_ATTACHMENT = {"name": "rfp.docx", "file_type": "docx", "page_count": 1, "text": "## Scope\nUse FI-CA."}
+RFP_CHANGE = "Correct the incomplete requirements in the attached RFP and return the modified RFP."
+
+
+def _metered_modification(*args, **kwargs):
+    token_meter.stage_prompt("p" * 4000)
+    token_meter.record_usage(PROVIDER_USAGE)
+    token_meter.record_reply(ANSWER)
+    return {"answer": ANSWER, "files": [], "source_type": "rfp_generation", "grounding_score": None}
+
+
+def test_a_streamed_rfp_modification_is_charged_and_reports_the_balance(fx, monkeypatch):
+    monkeypatch.setattr(messages_api.rfp_modification_service, "modify_existing_rfp", _metered_modification)
+    user = fx.user()
+    chat = client.post("/api/chats", headers=headers_for(user.id), json={"title": "t"}).json()
+    before = _balance_milli(user.id)
+
+    response = client.post(f"/api/chats/{chat['id']}/messages?stream=true", headers=headers_for(user.id),
+                           json={"content": RFP_CHANGE, "attachments": [RFP_ATTACHMENT]})
+
+    done = _sse_events(response)[-1]
+    assert done["type"] == "done" and done["answer"] == ANSWER
+    assert before - _balance_milli(user.id) == CHARGED * token_wallet.MILLI
+    assert done["token_usage"]["used"] == USED_TOKENS and done["token_usage"]["cost"] == CHARGED
+    assert done["token_balance"] == round((before - CHARGED * token_wallet.MILLI) / token_wallet.MILLI, 2)
+    with SessionLocal() as db:
+        saved = db.get(Message, done["message_id"])
+        assert saved.tokens_used == USED_TOKENS and saved.tokens_charged == CHARGED
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_failed_rfp_modification_is_answered_and_not_charged(fx, monkeypatch, stream):
+    def fail(*args, **kwargs):
+        _metered_modification()
+        raise ValueError("plan could not be applied")
+
+    monkeypatch.setattr(messages_api.rfp_modification_service, "modify_existing_rfp", fail)
+    user = fx.user()
+    chat = client.post("/api/chats", headers=headers_for(user.id), json={"title": "t"}).json()
+    before = _balance_milli(user.id)
+
+    response = client.post(f"/api/chats/{chat['id']}/messages" + ("?stream=true" if stream else ""),
+                           headers=headers_for(user.id), json={"content": RFP_CHANGE, "attachments": [RFP_ATTACHMENT]})
+
+    assert response.status_code == 200
+    if stream:
+        assert _sse_events(response)[-1] == {"type": "error", "message": messages_api.RFP_MODIFICATION_FAILED}
+    else:
+        assert response.json()["content"] == messages_api.RFP_MODIFICATION_FAILED
     assert _balance_milli(user.id) == before
 
 

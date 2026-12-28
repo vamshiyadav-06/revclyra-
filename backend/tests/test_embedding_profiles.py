@@ -82,7 +82,7 @@ def test_profile_batch_normalizes_and_uses_same_profile_for_query_and_document(m
             return np.ones((len(texts), profile.dimensions), dtype=np.float32) * 3
 
     fake = FakeModel()
-    monkeypatch.setattr(service, "_get_profile_model", lambda key: (profile, fake))
+    monkeypatch.setattr(service, "_get_profile_model", lambda key, **_: (profile, fake))
 
     documents = service.embed_profile_batch(profile_key, ["  billable item  "], query=False)
     query = service.embed_profile_batch(profile_key, ["billable item"], query=True)
@@ -187,21 +187,28 @@ def test_profile_matrix_is_not_reloaded_while_base_index_and_sidecar_rows_are_un
            profile.revision, profile.version, profile.preprocessing)
     db = _SignatureSession([row], (1, "2026-12-09T10:00:00"))
 
+    refreshes = []
+    monkeypatch.setattr(service, "schedule_index_refresh", lambda: refreshes.append(1))
+
     first = service._get_profile_cache(db, "bge_m3")
     second = service._get_profile_cache(db, "bge_m3")
     assert db.vector_loads == 1
     assert second[1] is first[1]
 
+    # Since 2026-12-24 an out-of-date matrix keeps answering and the rebuild runs in the background
+    # (schedule_index_refresh -> _get_profile_cache(force=True)), never on the request thread.
     db.signature = (1, "2026-12-09T10:05:00")  # a backfill replaced a row
     third = service._get_profile_cache(db, "bge_m3")
-    assert db.vector_loads == 2 and third[1] is not first[1]
+    assert db.vector_loads == 1 and third[1] is first[1] and refreshes == [1]
+    rebuilt = service._get_profile_cache(db, "bge_m3", force=True)  # what the background refresh runs
+    assert db.vector_loads == 2 and rebuilt[1] is not first[1]
 
     service._cache_chunks = [dict(base[0])]  # the base index was rebuilt
     service._get_profile_cache(db, "bge_m3")
-    assert db.vector_loads == 3
+    assert db.vector_loads == 2 and refreshes == [1, 1]
 
     service._get_profile_cache(db, "bge_m3", force=True)
-    assert db.vector_loads == 4
+    assert db.vector_loads == 3
 
     service.invalidate_cache(rewarm_delay=0)
     assert service._profile_sources == {}

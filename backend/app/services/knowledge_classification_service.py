@@ -32,6 +32,7 @@ from backend.app.knowledge.brim_classifier import (
 from backend.app.knowledge.brim_coverage_topics import CHECKLIST, TAXONOMY_VERSION, count_topic_hits, topic_status
 from backend.app.models.chunk import DocumentChunk
 from backend.app.models.document import Document
+from backend.app.services.kb_visibility import in_production, is_production
 from backend.app.models.document_category import DocumentCategory, DocumentModuleMapping, DocumentTopicEvidence
 from backend.app.services import audit_log
 from backend.app.services.organisations import iso  # UTC with an explicit offset (audit API-09)
@@ -108,7 +109,8 @@ def classify_document(db: Session, document_id: str) -> Optional[DocumentCategor
         db.rollback()
         return LOCKED
     doc = db.get(Document, document_id)
-    if doc is None:
+    if doc is None or not is_production(doc):
+        # Knowledge Intelligence staging is not filed; a published update is picked up by the next summary.
         db.rollback()
         return None
 
@@ -214,11 +216,13 @@ def set_category(db: Session, document_id: str, category: Optional[str], princip
 
 def _snapshot(db: Session) -> Dict[str, Any]:
     docs = db.query(Document.id, Document.title, Document.filename, Document.status, Document.page_count,
-                    Document.file_size_bytes, Document.file_hash, Document.source_tier, Document.created_at).all()
+                    Document.file_size_bytes, Document.file_hash, Document.source_tier, Document.created_at
+                    ).filter(in_production()).all()
     live = {doc_id: (count, low, high) for doc_id, count, low, high in db.query(
         DocumentChunk.document_id, func.count(DocumentChunk.id),
         func.min(DocumentChunk.insertion_order), func.max(DocumentChunk.insertion_order),
-    ).group_by(DocumentChunk.document_id)}
+    ).join(Document, Document.id == DocumentChunk.document_id).filter(in_production())
+        .group_by(DocumentChunk.document_id)}
     rows = {r.document_id: r for r in db.query(DocumentCategory)}
 
     entries, pending = [], []
@@ -382,6 +386,6 @@ def folder(db: Session, category: str, on_pending: OnPending = None) -> Dict[str
 
 
 def all_document_ids(db: Session) -> List[str]:
-    ids = [i for (i,) in db.query(Document.id)]
+    ids = [i for (i,) in db.query(Document.id).filter(in_production())]
     db.rollback()
     return ids

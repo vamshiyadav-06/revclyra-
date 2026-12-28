@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Sequence, Tuple
 
 from sqlalchemy import text
 
@@ -63,6 +63,8 @@ def start_model_preload() -> None:
 
     def run():
         from backend.app.services.embedding_service import embedding_service
+        _wait_for_index_warm_up()
+        started = time.perf_counter()
         try:
             outcome = embedding_service.warm_up()
         except Exception as exc:  # warm_up never raises; defensive
@@ -73,9 +75,76 @@ def start_model_preload() -> None:
         if failed:
             logger.error("[EMBEDDING] Model preload incomplete: %s", failed)
         else:
-            logger.info("[EMBEDDING] Required embedding models loaded and warmed.")
+            logger.info("[EMBEDDING] Required embedding models loaded and warmed in %.1f s.",
+                        time.perf_counter() - started)
 
     threading.Thread(target=run, name="embedding-preload", daemon=True).start()
+
+
+def _wait_for_index_warm_up() -> None:
+    """Load the models after the retrieval index warm-up, not alongside it. Both hold Python's GIL most of the time:
+    run together on the dev host they took 231 s (model import) and 214 s (index) instead of 33 s and 94 s, and a
+    question asked meanwhile waited for the index longer than the browser's 120 s idle limit. Every answer needs the
+    index; while the models load, requests continue without them. Waits at most STARTUP_BACKGROUND_MAX_DELAY_SECONDS."""
+    if not settings.RETRIEVAL_CACHE_WARMUP:
+        return
+    from backend.app.services.retrieval_service import retrieval_service
+    deadline = time.monotonic() + max(0.0, float(settings.STARTUP_BACKGROUND_MAX_DELAY_SECONDS))
+    if retrieval_service.warm_up_running():
+        logger.info("[EMBEDDING] Model preload starts after the retrieval index warm-up.")
+    while retrieval_service.warm_up_running() and time.monotonic() < deadline:
+        time.sleep(0.5)
+
+
+def preload_settled() -> bool:
+    """True when no startup preload is running (it finished, or it was never started)."""
+    return not _preload_state["started"] or _preload_state["finished"]
+
+
+_deferred_lock = threading.Lock()
+_deferred_cancelled = threading.Event()
+
+
+def start_after_startup_work(services: Sequence[Tuple[str, Callable[[], None]]],
+                             startup_work_done: Callable[[], bool], max_delay: float) -> None:
+    """Start background services (ingestion worker, knowledge monitor) on one background thread once
+    `startup_work_done()` is true, or after `max_delay` seconds, in the given order. They then do not compete with
+    the model preload and the retrieval index warm-up for CPU, disk and Python's import lock while those prepare
+    what user requests need. A service that fails to start is logged; cancel_deferred_startup() stops any start
+    that has not happened yet (process shutdown)."""
+    if not services:
+        return
+    _deferred_cancelled.clear()
+
+    def run():
+        deadline = time.monotonic() + max(0.0, max_delay)
+        while not _deferred_cancelled.is_set() and time.monotonic() < deadline:
+            try:
+                if startup_work_done():
+                    break
+            except Exception:
+                break
+            _deferred_cancelled.wait(0.5)
+        else:
+            if not _deferred_cancelled.is_set():
+                logger.warning("[STARTUP] Startup work still running after %.0f s; starting background services now.",
+                               max_delay)
+        for name, start in services:
+            with _deferred_lock:
+                if _deferred_cancelled.is_set():
+                    return
+                try:
+                    start()
+                except Exception as exc:
+                    logger.error("[STARTUP] %s not started (%s)", name, type(exc).__name__)
+
+    threading.Thread(target=run, name="deferred-startup", daemon=True).start()
+
+
+def cancel_deferred_startup() -> None:
+    """Background services that have not started yet will not start (a start in progress finishes first)."""
+    with _deferred_lock:
+        _deferred_cancelled.set()
 
 
 def _schema_head() -> str:
@@ -116,6 +185,11 @@ def readiness_report(db) -> Tuple[bool, Dict[str, bool]]:
         if not _dense_index_fresh():  # a valid index is re-checked at most once a minute
             _dense_index_cache.update({"valid": _dense_index_valid(db), "checked_at": time.monotonic()})
         checks["dense_index"] = bool(_dense_index_cache.get("valid"))
+    from backend.app.services.llm_resources.manager import require_shared_state
+    if require_shared_state():
+        # The LLM limits refuse every answer without Redis: take this worker out of rotation until it is back.
+        from backend.app.services import llm_state
+        checks["shared_state"] = llm_state.store.strict.ping()
     return all(checks.values()), checks
 
 

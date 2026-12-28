@@ -55,11 +55,13 @@ function dateGroup(chat: Chat): string {
 
 const AccountWorkspace: React.FC = () => {
   const { user, logout } = useAuth();
+  // Recent chats start open at every sign-in (sign-out clears the per-user storage); a collapse is remembered
+  // only until then.
   const [chatHistoryOpen, setChatHistoryOpen] = useState(() => {
     try {
-      return Boolean(user?.id && localStorage.getItem(userStorageKey(user.id, 'chat_history_expanded')) === 'true');
+      return !(user?.id && localStorage.getItem(userStorageKey(user.id, 'chat_history_expanded')) === 'false');
     } catch {
-      return false;
+      return true;
     }
   });
   const [projectsOpen, setProjectsOpen] = useState(() => {
@@ -188,6 +190,21 @@ const AccountWorkspace: React.FC = () => {
     setSidebarRoute(routeKey);
     setSidebarOpen(false);
   }
+
+  // A modal drawer must own the touch scroll while it is open. Preserve any
+  // host-page value so leaving the workspace does not change the surrounding
+  // document's scroll behavior.
+  useEffect(() => {
+    if (!isMobile || !sidebarOpen) return;
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousBodyOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+    return () => {
+      document.body.style.overflow = previousBodyOverflow;
+      document.body.style.overscrollBehavior = previousBodyOverscroll;
+    };
+  }, [isMobile, sidebarOpen]);
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -716,7 +733,7 @@ const AccountWorkspace: React.FC = () => {
                   </NavLink>
                 )}
                 {user?.is_admin && (
-                  <NavLink to="/admin" onClick={() => setMenuOpen(false)} className="text-amber-600 dark:text-amber-400 font-bold">
+                  <NavLink to="/admin" onClick={() => setMenuOpen(false)} className="text-warning font-bold">
                     <ShieldCheck size={15} strokeWidth={2} />
                     <span className="font-semibold text-xs">Admin Dashboard</span>
                   </NavLink>
@@ -726,7 +743,7 @@ const AccountWorkspace: React.FC = () => {
                   <span className="font-semibold text-xs">Settings & Theme</span>
                 </NavLink>
                 <div className="h-px bg-hover dark:bg-panel my-1" />
-                <button type="button" onClick={handleLogout} className="text-rose-600 dark:text-rose-400">
+                <button type="button" onClick={handleLogout} className="text-error">
                   <LogOut size={15} strokeWidth={2} />
                   <span className="font-semibold text-xs">Sign out</span>
                 </button>

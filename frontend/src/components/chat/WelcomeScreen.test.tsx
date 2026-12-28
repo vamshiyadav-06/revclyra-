@@ -1,23 +1,27 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { WelcomeScreen } from './WelcomeScreen';
-import { MODES, SUGGESTIONS } from './welcomeContent';
-import { DEFAULT_CHAT_MODE, nextChatMode, type ChatMode } from '../../types';
+import { DEFAULT_CHAT_MODE, nextChatMode } from '../../types';
 import { ModeToggle } from './ModeToggle';
 
-const render = (mode: ChatMode) =>
-  renderToStaticMarkup(<WelcomeScreen mode={mode} onModeChange={() => {}} onSelectPrompt={() => {}} />);
+const render = () => renderToStaticMarkup(<WelcomeScreen />);
 
 describe('WelcomeScreen', () => {
-  it('has a High button that is off by default in the RAG Pipeline mode', () => {
-    const rag = render('scholar');
-    const direct = render('sprint');
+  it('keeps only the welcome, what to ask about and the safety note', () => {
+    const html = render();
+    expect(html).toContain('Welcome to RevClyra');
+    expect(html).toContain('Ask about SAP and SAP BRIM: configuration, transactions, processes and troubleshooting.');
+    expect(html).toContain('AI answers can contain mistakes. Test configuration changes in a non-production system first.');
+    expect(html).not.toContain('Ask any question');
+  });
 
-    expect(rag.match(/<button[^>]*aria-label="High mode"/g)).toHaveLength(1);
-    expect(rag).toContain('aria-pressed="false"');
-    expect(direct).toContain('aria-pressed="true"');
-    expect(rag).toContain('RAG Pipeline is the default');
-    expect(direct).toContain('High is on');
+  it('leaves out the eyebrow, mode description, suggestion cards and attachment hint', () => {
+    const html = render();
+    expect(html).not.toContain('SAP BRIM knowledge assistant');
+    expect(html).not.toContain('aria-label="High mode"');
+    expect(html).not.toMatch(/Try a (quick|research) question/);
+    expect(html).not.toContain('<button');
+    expect(html).not.toContain('You can attach');
   });
 
   it('defaults to the RAG Pipeline and toggles between the existing routes', () => {
@@ -26,38 +30,26 @@ describe('WelcomeScreen', () => {
     expect(nextChatMode('sprint')).toBe('scholar');
   });
 
-  it('uses Signature orange on the lightning icon in both High controls and mode states', () => {
+  it('uses Signature orange on the lightning icon of the composer High control in both modes', () => {
     for (const mode of ['scholar', 'sprint'] as const) {
       const composer = renderToStaticMarkup(<ModeToggle mode={mode} onModeChange={() => {}} />);
-      expect(composer).toMatch(/<svg[^>]*class="[^"]*lucide-zap text-orange-500 h-3\.5 w-3\.5"/);
-      expect(render(mode)).toMatch(/<svg[^>]*class="[^"]*lucide-zap text-orange-500 h-4 w-4"/);
+      expect(composer).toMatch(/<svg[^>]*class="[^"]*lucide-zap text-orange-500 h-4 w-4"/);
     }
   });
 
-  it.each<ChatMode>(['sprint', 'scholar'])('shows the %s suggestions only', (mode) => {
-    const other: ChatMode = mode === 'sprint' ? 'scholar' : 'sprint';
-    const html = render(mode);
-
-    for (const { title } of SUGGESTIONS[mode]) expect(html).toContain(title);
-    for (const { title } of SUGGESTIONS[other]) {
-      if (!SUGGESTIONS[mode].some((s) => s.title === title)) expect(html).not.toContain(title);
+  it('looks like ChatGPT\'s Think button: a borderless pill, icon before the label, tinted when on', () => {
+    const off = renderToStaticMarkup(<ModeToggle mode="scholar" onModeChange={() => {}} />);
+    const on = renderToStaticMarkup(<ModeToggle mode="sprint" onModeChange={() => {}} />);
+    for (const html of [off, on]) {
+      const classes = html.match(/<button[^>]*class="([^"]*)"/)![1].split(/\s+/);
+      expect(classes).toEqual(expect.arrayContaining(['rounded-full', 'h-8']));
+      expect(html).not.toMatch(/<button[^>]*class="[^"]*\bborder\b/);
+      expect(html).toMatch(/<\/svg><span class="text-\[13px\] font-medium leading-none">High<\/span><\/button>/);
     }
-  });
-
-  it('sets SAP-only expectations and explains both modes', () => {
-    const html = render('scholar');
-
-    expect(html).not.toContain('Ask any question');
-    expect(html).toContain('SAP BRIM');
-    expect(html).toContain(MODES.find((mode) => mode.id === 'scholar')!.detail);
-    expect(render('sprint')).toContain(MODES.find((mode) => mode.id === 'sprint')!.detail);
-    expect(html).toContain('AI answers can contain mistakes');
-  });
-
-  it('offers distinct, SAP-specific prompts', () => {
-    const prompts = [...SUGGESTIONS.sprint, ...SUGGESTIONS.scholar].map((s) => s.prompt);
-
-    expect(new Set(prompts).size).toBe(prompts.length);
-    for (const prompt of prompts) expect(prompt).toMatch(/SAP|BRIM|FI-CA|Convergent/);
+    expect(off).toContain('aria-pressed="false"');
+    expect(off).toContain('text-secondary');
+    expect(off).not.toContain('bg-accent-soft');
+    expect(on).toContain('aria-pressed="true"');
+    expect(on).toMatch(/bg-accent-soft[^"]*text-accent-text|text-accent-text[^"]*bg-accent-soft/);
   });
 });

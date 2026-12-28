@@ -50,7 +50,7 @@ There is exactly **one settings file**: `.env` in the repository root. Docker Co
 | API key | Groq, Gemini or OpenRouter | at least one, for generating answers |
 | API key (optional) | Tavily | SAP web search fallback |
 
-Disk and network: the repository includes about 490 MB of knowledge-base PDFs. The Python dependencies include PyTorch, and the first backend start downloads the `all-MiniLM-L6-v2` embedding model from Hugging Face.
+Disk and network: knowledge-base documents are **not** in the repository (only the empty `knowledge_base/documents/` folder is); get them from your team. The Python dependencies include PyTorch, and the first backend start downloads the `all-MiniLM-L6-v2` embedding model from Hugging Face.
 
 Check your tools:
 
@@ -78,11 +78,9 @@ python3.12 --version
 
 ## 3. Get the code
 
-The repository is private; you need access to `Clyptus-Soft/SAP_BRIM_Ai` on GitHub.
-
 ```sh
-git clone https://github.com/Clyptus-Soft/SAP_BRIM_Ai.git
-cd SAP_BRIM_Ai
+git clone https://github.com/vamshiyadav-06/revclyra-.git
+cd revclyra-
 ```
 
 ## 4. Configure the .env file
@@ -133,7 +131,7 @@ Optional:
 | `ADMIN_API_KEY` | empty (disabled) | enables the `X-Admin-Key` header for scripted ingestion; 32+ random characters |
 | `LLM_PROVIDER` / `LLM_MODEL` | `groq` / template value | preferred provider and the model tried first for it |
 | `LLM_ALLOWED_PROVIDERS` | `groq,gemini,openrouter` | which providers may receive prompts; empty disables cloud generation |
-| `REGISTRATION_ENABLED` | `True` | `False` closes individual sign-up (see [section 11](#11-sign-in-and-create-users)) |
+| `REGISTRATION_ENABLED` | `False` | `True` opens individual sign-up (see [section 11](#11-sign-in-and-create-users)) |
 | `INCLUDE_SELF_AUTHORED_DOCS` | `False` | see [section 9.3](#93-make-documents-retrievable-source-tiers) |
 | `POSTGRES_HOST_PORT` | `5434` | if port 5434 is taken; change `DATABASE_URL` to match |
 
@@ -159,6 +157,10 @@ ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
 
 SUPER_ADMIN_EMAIL=admin@your-company.com
 SUPER_ADMIN_PASSWORD=replace-with-a-strong-password
+
+# Features that are off unless switched on here
+DOCUMENT_DISCOVERY_ENABLED=True
+KI_ENABLED=True
 
 LLM_PROVIDER=groq
 LLM_ALLOWED_PROVIDERS=groq,gemini,openrouter
@@ -227,7 +229,7 @@ Keep the virtual environment activated for every backend command below.
 
 ## 7. Database migrations
 
-The schema is managed by **Alembic** (`backend/migrations/versions`, revisions `0001_baseline` to `0028_message_tokens_charged`). Back up the database before upgrading an existing one; `0001_baseline` cannot be downgraded.
+The schema is managed by **Alembic** (`backend/migrations/versions`, revisions `0001_baseline` to the current head `0033_merge_main_staged`). Back up the database before upgrading an existing one; `0001_baseline` cannot be downgraded.
 
 - **Development (default):** with `AUTO_MIGRATE=True` the backend applies pending migrations when it starts. Nothing to do.
 - **Manual / production:** set `AUTO_MIGRATE=False` and run the migrations yourself before starting the backend:
@@ -237,7 +239,7 @@ python -m alembic -c backend/alembic.ini upgrade head
 python -m alembic -c backend/alembic.ini current
 ```
 
-`current` should print `0028_message_tokens_charged (head)`. With `AUTO_MIGRATE=False`, the backend refuses to start against an out-of-date schema and prints the command to run. Alembic reads `DATABASE_URL` from `.env`; `backend/alembic.ini` contains no credentials.
+`current` should print `0033_merge_main_staged (head)`. With `AUTO_MIGRATE=False`, the backend refuses to start against an out-of-date schema and prints the command to run. Alembic reads `DATABASE_URL` from `.env`; `backend/alembic.ini` contains no credentials.
 
 ## 8. Start the backend
 
@@ -274,7 +276,7 @@ Expected: `{"status":"healthy","database":{"status":"connected"}}`. The interact
 
 ## 9. Load the knowledge base
 
-A new database has no indexed documents. The source PDFs are in `knowledge_base/documents/`. If your team gave you a database backup, restore it instead (see the backup and restore sections of [docker.md](docker.md)) and skip to step 10.
+A new database has no indexed documents. Put the source documents in `knowledge_base/documents/` (they are not in Git). If your team gave you a database backup, restore it instead (see the backup and restore sections of [docker.md](docker.md)) and skip to step 10.
 
 ### 9.1 Option A: command line (indexes the whole folder)
 
@@ -284,7 +286,7 @@ With the backend virtual environment active and PostgreSQL running:
 python backend/app/ingestion/ingest.py
 ```
 
-It extracts, chunks and embeds every `.pdf`, `.txt`, `.md` and `.markdown` file under `knowledge_base/documents/`. Documents whose content and embedding model are unchanged are skipped, so re-running is safe. Indexing all bundled PDFs takes a while on a CPU.
+It extracts, chunks and embeds every `.pdf`, `.txt`, `.md` and `.markdown` file under `knowledge_base/documents/`. Documents whose content and embedding model are unchanged are skipped, so re-running is safe. Indexing a large folder takes a while on a CPU.
 
 ### 9.2 Option B: the admin portal
 
@@ -327,10 +329,10 @@ The frontend calls the API on its own origin at `/api` (`frontend/src/services/a
 | Who | Where | How the account is created |
 | --- | --- | --- |
 | Super admin | `http://localhost:5173/admin/login` | from `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` on first start |
-| Individual user | `http://localhost:5173/login` | signs up on the **Sign up** tab (no code needed) |
+| Individual user | `http://localhost:5173/login` | created with `backend/scripts/create_user.py`, or signs up on the **Sign up** tab when `REGISTRATION_ENABLED=True` |
 | Organisation member | `http://localhost:5173/organisation/login` | created by the organisation's admin |
 
-- **Individual sign-up** is open by default (`REGISTRATION_ENABLED=True`): users choose **Sign up** (`/login?mode=register`) with a password of 8–72 characters, then sign in. Set `REGISTRATION_ENABLED=False` and restart the backend to close sign-up.
+- **Individual sign-up** is closed by default. Set `REGISTRATION_ENABLED=True` in `.env`, and `VITE_REGISTRATION_ENABLED=true` in `frontend/.env` for local development, to open it: users then choose **Sign up** (`/login?mode=register`) with a password of 8–72 characters, then sign in. Restart the backend and `npm run dev` after changing it.
 - **Organisations:** a company requests a workspace at `/organisation`, or the super admin creates one under **Organisations** in the admin dashboard. Approving it issues a single-use activation code (valid 72 hours, shown once). The company's admin activates at `/organisation/activate` and then creates members with a starting password (12+ characters); members choose their own password at first sign-in. Details: [docs/ORGANISATION_PORTAL.md](docs/ORGANISATION_PORTAL.md).
 - **Reset an admin password** (does not grant admin rights):
 
@@ -416,9 +418,95 @@ Backups (`pg_dump`), restores into a separate database, GUI clients and example 
 
 **Backend and frontend in Docker:** `docker-compose.prod.yml` (with `backend/Dockerfile` and `frontend/Dockerfile`) runs the whole application in containers for a server; see [DEPLOYMENT.md](DEPLOYMENT.md). It is a separate Compose project (`sap_brim_prod`) with its own volumes, so it never touches the development database above. Inside that network the database host is `postgres`, port `5432`.
 
+### 14.1 Whole application in Docker on this computer (`docker-compose.local.yml`)
+
+The overlay `docker-compose.local.yml` runs the production services (PostgreSQL, Redis, backend, ingest worker, egress proxy, Caddy web) with development settings and plain HTTP on localhost. It reuses every Dockerfile; secrets still come only from the root `.env`.
+
+```powershell
+docker compose -f docker-compose.prod.yml -f docker-compose.local.yml up -d --build   # first start / after code changes
+docker compose -f docker-compose.prod.yml -f docker-compose.local.yml ps
+docker compose -f docker-compose.prod.yml -f docker-compose.local.yml logs -f backend
+docker compose -f docker-compose.prod.yml -f docker-compose.local.yml stop             # keeps data; never add `down -v`
+```
+
+| What | Where |
+| --- | --- |
+| App (React + `/api` through Caddy) | http://localhost:8080 (admin: http://localhost:8080/admin/login) |
+| Health | http://localhost:8080/health (readiness: `docker compose ... ps` shows `healthy`; the container checks `/health/ready` internally) |
+| API docs (development only) | http://localhost:8080/docs |
+| PostgreSQL from the host | `127.0.0.1:5435`, database and role `sap_brim_ai`, password `SAP_BRIM_DB_PASSWORD` |
+
+- Its own Compose project (`revclyra_local`), images (`revclyra-*:local`), volumes and subnet (`172.29.251.0/24`), so it cannot take over another `sap_brim_prod` project on the same machine.
+- `REVCLYRA_LOCAL_WEB_PORT` / `REVCLYRA_LOCAL_PG_PORT` change the host ports. The image bakes one embedding profile, `REVCLYRA_LOCAL_EMBEDDING_PROFILE` (default `minilm`, small enough for an 8 GB Docker Desktop); changing it needs `--build` and re-ingestion.
+- The super admin from `SUPER_ADMIN_EMAIL` / `SUPER_ADMIN_PASSWORD` is created on first start of an empty database.
+
+**Host backend against this database** (no backend container needed, uses `scripts/dev/start-backend.ps1`, `.env` is never edited):
+
+```powershell
+$env:RAG_DENSE_EMBEDDING_PROFILE = 'minilm'   # same profile as the Docker stack's embeddings
+.\scripts\dev\start-backend.ps1 -DatabaseName sap_brim_ai -DatabaseUser sap_brim_ai -DatabasePort 5435
+```
+
 ## 15. Deploying to a server
 
-**Recommended: Docker.** [DEPLOYMENT.md](DEPLOYMENT.md) deploys the database, backend and web front door (with automatic HTTPS) on one Linux server with `docker compose up -d --build`, using the template `.env.example`.
+**Recommended: Docker on one Ubuntu 24.04 server** (at least 2 CPUs, 8 GB RAM and 60 GB disk; 4 CPUs and 16 GB recommended). It runs PostgreSQL, Redis, the backend, the ingestion worker, the outbound proxy and the web server with automatic HTTPS. This is the short version; [DEPLOYMENT_PLAN.md](DEPLOYMENT_PLAN.md) has every command, including installing Docker and the firewall, and [DEPLOYMENT.md](DEPLOYMENT.md) is the full reference.
+
+1. **DNS and firewall:** point an A record for your host name at the server, and open TCP 22, 80, 443 and UDP 443.
+2. **Code:**
+
+   ```sh
+   git clone https://github.com/vamshiyadav-06/revclyra-.git app
+   cd app
+   ```
+
+3. **Settings:**
+
+   ```sh
+   cp .env.example .env
+   chmod 600 .env
+   nano .env
+   ```
+
+   | Setting | Value |
+   | --- | --- |
+   | `APP_DOMAIN` | your host name, without `https://` |
+   | `ALLOWED_ORIGINS` | exactly `https://` + `APP_DOMAIN` |
+   | `APP_UID` | output of `id -u` (not 0) |
+   | `POSTGRES_PASSWORD`, `SAP_BRIM_DB_PASSWORD`, `REDIS_PASSWORD` | `openssl rand -hex 32`, a different value for each |
+   | `DATABASE_URL` | replace only the password: the same value as `SAP_BRIM_DB_PASSWORD` |
+   | `JWT_SECRET` | `openssl rand -hex 48` |
+   | `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD` | first administrator; password of 12-72 characters |
+   | `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` | at least one |
+   | `WEB_SEARCH_API_KEY` | Tavily key; without one set `WEB_FALLBACK_ENABLED=False` |
+   | `MFA_ENCRYPTION_KEY` | `openssl rand -base64 32 \| tr '+/' '-_'`; needed for authenticator sign-in. Keep a copy: losing it locks out those users |
+   | `ADMIN_API_KEY` | leave empty; production refuses it |
+
+   `REDIS_URL` can stay empty: Compose builds it from `REDIS_PASSWORD`.
+
+4. **Check, then deploy:**
+
+   ```sh
+   python3 scripts/production/validate_env.py .env   # must end with: ENV CHECK PASSED
+   bash scripts/preflight.sh                         # every line PASS (a few may say SKIP)
+   bash scripts/deploy.sh --no-pull                  # builds, backs up, migrates, starts, smoke-tests
+   ```
+
+5. **First sign-in:** open `https://<APP_DOMAIN>/admin/login`, enrol an authenticator, then load the knowledge base ([DEPLOYMENT.md](DEPLOYMENT.md), section 7).
+
+**Which features are on.** `.env.example` ships with the features this project uses switched on, including RFP generation (`DOCUMENT_DISCOVERY_ENABLED`), Knowledge Intelligence (`KI_ENABLED`), GitHub ingestion, web fallback, image reading, document generation and the token optimizer. These stay off on purpose:
+
+| Setting | Why it is off |
+| --- | --- |
+| `REGISTRATION_ENABLED` | open sign-up has no e-mail verification, so anyone could use your LLM quota |
+| `INCLUDE_SELF_AUTHORED_DOCS` | would let project-generated documents be used as if they were SAP sources |
+| `KI_DISCOVERY_EXTRACT_ENABLED` | needs an agreement with SAP that covers it |
+| `KI_EMAIL_PROVIDER=disabled` | set `smtp_imap` only together with a mailbox, server names and password |
+| `INTELLIGENT_ROUTER_ENABLED`, `REPO_SOURCE_ENABLED`, `MULTI_SOURCE_COMPARE_ENABLED`, `SAP_WEB_SOURCES_ENABLED` | optional retrieval features that this project does not run with |
+| `LLM_ALLOW_FREE_TIER`, `LLM_REQUIRE_FREE_MODELS` | they restrict or change which models may answer |
+
+RFP generation makes many LLM calls that are barely charged to the user ([ACCEPTED_RISKS.md](ACCEPTED_RISKS.md), BIL-01); set limits in **Admin > LLM resources & quotas**.
+
+**Embedding model.** The template uses `RAG_DENSE_EMBEDDING_PROFILE=minilm`. If you restore a database whose documents were indexed with another profile (for example `bge_m3`), set that profile before building, or search will not find them.
 
 **Without Docker**, the code requires the following.
 
@@ -432,6 +520,7 @@ Backups (`pg_dump`), restores into a separate database, GUI clients and example 
    - `AUTO_MIGRATE=False`, and run `python -m alembic -c backend/alembic.ini upgrade head` as a deploy step;
    - `TRUSTED_PROXIES` to the IP (or CIDR range) of your TLS-terminating reverse proxy, so the HTTPS check and client IPs use its `X-Forwarded-*` headers;
    - `REDIS_URL` if you run more than one worker or instance (the Redis client is already in `backend/requirements.txt` via `limits[redis]`); otherwise rate limits are counted per process;
+   - for several users sharing LLM capacity: `REDIS_URL` is required for the LLM resource limits to hold across workers and instances (per-user token budgets and concurrency, provider concurrency, per-minute windows, the wait queue). Redis needs no special configuration (Lua scripting is standard; no persistence is needed: live counters are rebuilt from `llm_usage_events` in PostgreSQL after a Redis restart; reservations of answers running during a restart are lost, so use Redis persistence or restart Redis at a quiet moment). In production (`LLM_RESOURCE_REQUIRE_REDIS=auto`) the limits never fall back to per-process state: while Redis is unreachable new answers get 503 and `/health/ready` is not ready (`shared_state`), so the load balancer takes the instance out of rotation; it recovers by itself. Admin > LLM resources & quotas shows the mode and how many workers share the limits. Set the known provider limits (`LLM_PROVIDER_LIMITS`, `LLM_KEY_QUOTA_GROUPS`) and per-user budgets in `.env` or on Admin > LLM resources & quotas; migration `0029_llm_resources` adds the usage-history and settings tables;
    - new, unique `JWT_SECRET`, `ADMIN_API_KEY` and database passwords. Values committed to this repository in the past are rejected at startup; see `HUMAN_ACTIONS.md`.
 4. Start without `--reload` behind the reverse proxy, for example:
 

@@ -11,10 +11,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     HF_HOME=/opt/hf-cache
 
-# Runtime libraries for the OCR (OpenCV / ONNX Runtime) and PyTorch wheels.
+# Runtime libraries for the OCR (OpenCV / ONNX Runtime) and PyTorch wheels, plus LibreOffice Writer (headless,
+# no GUI) for the PDF previews of generated Word documents (services/document_preview.py) with fonts metric-
+# compatible with Calibri, Arial and Times so the preview keeps the Word layout. tini runs as PID 1 (ENTRYPOINT
+# below) to reap the helper processes LibreOffice orphans (gpgconf, gpg, soffice.bin after a timeout kill);
+# uvicorn as PID 1 never reaps them, so each conversion left about five zombies counting against pids_limit.
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
- && apt-get install -y --no-install-recommends libglib2.0-0t64 libgomp1 libseccomp2 \
+ && apt-get install -y --no-install-recommends libglib2.0-0t64 libgomp1 libseccomp2 tini \
+      libreoffice-writer-nogui fonts-crosextra-carlito fonts-liberation2 fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -24,7 +29,9 @@ WORKDIR /app
 # Regenerate after changing backend/requirements.txt (see DEPLOYMENT.md, section 9 "Dependencies").
 RUN pip install --upgrade "pip>=26.2"
 COPY backend/requirements.lock backend/requirements.lock
-RUN pip install --require-hashes --no-deps --only-binary :all: \
+# Security-patched builds not on PyPI (Pillow with the CVE-2026-137940 fix; recipe in backend/vendor/pillow/).
+COPY backend/vendor/wheels/ backend/vendor/wheels/
+RUN pip install --require-hashes --no-deps --only-binary :all: --find-links backend/vendor/wheels \
       --extra-index-url https://download.pytorch.org/whl/cpu -r backend/requirements.lock \
  && pip check
 
@@ -54,8 +61,8 @@ COPY backend/ backend/
 # 1000 is the first user on most Linux servers. Check with `id -u`.
 ARG APP_UID=1000
 RUN useradd --uid "$APP_UID" --user-group --home-dir /app --no-create-home --shell /usr/sbin/nologin app \
- && mkdir -p /app/knowledge_base/documents /app/generated_files \
- && chown -R app:app /app/knowledge_base /app/generated_files
+ && mkdir -p /app/knowledge_base/documents /app/generated_files /app/evaluation_results \
+ && chown -R app:app /app/knowledge_base /app/generated_files /app/evaluation_results
 USER app
 
 EXPOSE 8000
@@ -67,4 +74,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 # Apply database migrations, then serve. One worker: rate limits, login lockout and answers that keep
 # generating after the browser leaves are tracked per process (see DEPLOYMENT.md before scaling out).
 # Set RUN_MIGRATIONS_ON_START=false to run `python -m alembic -c backend/alembic.ini upgrade head` yourself.
+# tini (PID 1) forwards SIGTERM to the command and reaps orphaned processes; the ingest-worker's command override
+# runs under it too. uvicorn re-raises SIGTERM after its graceful shutdown, which ends it with 143 once it is not
+# PID 1; -e 143 reports that clean stop as exit code 0, as before.
+ENTRYPOINT ["/usr/bin/tini", "-e", "143", "--"]
 CMD ["sh", "-c", "if [ \"${RUN_MIGRATIONS_ON_START:-true}\" = \"true\" ]; then python -m alembic -c backend/alembic.ini upgrade head; fi && exec python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --workers 1 --timeout-graceful-shutdown 30"]

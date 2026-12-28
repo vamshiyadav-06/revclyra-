@@ -45,7 +45,7 @@ def test_embed_batch_vectorized_norm_matches_legacy_within_tolerance(monkeypatch
         def encode(self, texts, batch_size=32, convert_to_numpy=True, show_progress_bar=False):
             return raw[["abcde".index(t) for t in texts]]
 
-    monkeypatch.setattr(svc, "_get_model", lambda: ("st", FakeModel()))
+    monkeypatch.setattr(svc, "_get_model", lambda **_: ("st", FakeModel()))
 
     monkeypatch.setattr(settings, "INGESTION_PHASE2_BATCH_OPT_ENABLED", True)
     monkeypatch.setattr(settings, "EMBEDDING_INTERNAL_BATCH_SIZE", 16)

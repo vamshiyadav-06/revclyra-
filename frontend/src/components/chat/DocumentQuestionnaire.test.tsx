@@ -6,6 +6,25 @@ import { rfpDiscoveryPreviewSession } from './documentDiscoveryPreview';
 const noop = () => {};
 
 describe('RFP questionnaire review', () => {
+  it('labels attachment-derived requirements and preserves evidence in the review screen', () => {
+    const session = rfpDiscoveryPreviewSession();
+    session.status = 'requirements_review';
+    session.questions = [];
+    session.requirements = {
+      organization_industry: {
+        value: 'Telecommunications',
+        source: 'attachment',
+        confirmation: 'explicit',
+        confidence: 0.95,
+        evidence: 'The customer operates a telecommunications service.',
+      },
+    };
+    const html = renderToStaticMarkup(<DocumentQuestionnaire session={session} onChange={noop}
+      onGenerate={noop} onRegenerateSection={noop} />);
+    expect(html).toContain('Document detected');
+    expect(html).toContain('The customer operates a telecommunications service.');
+  });
+
   it('offers a scale and an explicit unit for a usage quantity', () => {
     const session = rfpDiscoveryPreviewSession();
     session.questions = [{ ...session.questions[0], requirement_key: 'daily_usage_events',

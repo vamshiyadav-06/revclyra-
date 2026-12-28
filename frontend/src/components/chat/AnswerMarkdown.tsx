@@ -38,14 +38,14 @@ export function AnswerMarkdown({ content }: { content: string }) {
           <td className="px-3 py-2 border-t border-divider text-ink dark:text-secondary" {...props} />
         ),
         pre: ({ node: _node, ...props }) => (
-          <div className="overflow-x-auto rounded-xl bg-panel dark:bg-canvas p-3.5 my-2 border border-divider">
+          <div className="answer-code overflow-x-auto rounded-xl bg-surface-alt p-3.5 my-2 border border-divider font-mono">
             <pre {...props} />
           </div>
         ),
         code: ({ node: _node, className, children, ...props }) => {
           const isInline = !className;
           return isInline ? (
-            <code className="px-1.5 py-0.5 rounded bg-orange-50 dark:bg-panel text-accent-text font-mono text-[12px] border border-orange-200 dark:border-orange-500/25" {...props}>
+            <code className="px-1.5 py-0.5 rounded bg-surface-alt text-accent-text font-mono text-[12px] border border-divider" {...props}>
               {children}
             </code>
           ) : (

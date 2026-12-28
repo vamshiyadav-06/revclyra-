@@ -18,13 +18,13 @@ export const GroundingScoreBadge: React.FC<GroundingScoreBadgeProps> = ({
   const pct = Math.max(1, Math.min(99, Math.round(score * 100)));
 
   // Honest score display aligned with recalibrated grounding scoring
-  let colorStyles = 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/40 shadow-sm shadow-emerald-100 dark:shadow-emerald-950/30';
+  let colorStyles = 'bg-success-soft text-success border-success/40 shadow-sm';
   let label = 'Grounding';
   let Icon = CheckCircle2;
   let description = `Evidence grounding: ${pct}%. Measures how well the answer is supported by retrieved documentation.`;
 
   if (pct >= 80) {
-    colorStyles = 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-400/50 shadow-sm shadow-emerald-500/20';
+    colorStyles = 'bg-success-soft text-success border-success/50 shadow-sm';
     label = 'Grounding';
     Icon = CheckCircle2;
     description = `Strong grounding (${pct}%). Answer well-supported by internal SAP documentation with high claim verification.`;
@@ -34,12 +34,12 @@ export const GroundingScoreBadge: React.FC<GroundingScoreBadgeProps> = ({
     Icon = Target;
     description = `Good grounding (${pct}%). Most claims verified against indexed documentation. Some supplementation.`;
   } else if (pct >= 50) {
-    colorStyles = 'bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/35';
+    colorStyles = 'bg-warning-soft text-warning border-warning/35';
     label = 'Grounding';
     Icon = Sparkles;
     description = `Moderate grounding (${pct}%). Partial evidence match. Web search may have been triggered (60-70% range).`;
   } else {
-    colorStyles = 'bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 border-red-200 dark:border-red-700/50';
+    colorStyles = 'bg-error-soft text-error border-error/30';
     label = 'Low Evidence';
     Icon = AlertCircle;
     description = `Low grounding (${pct}%). Insufficient evidence in indexed documents. Answer relies on general domain knowledge.`;
@@ -68,7 +68,7 @@ export const GroundingScoreBadge: React.FC<GroundingScoreBadgeProps> = ({
               <CheckCircle2 className="w-3.5 h-3.5" />
               Evidence Verification
             </span>
-            <span className="text-[10px] font-semibold px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/40 rounded-full capitalize">
+            <span className="text-[10px] font-semibold px-2 py-0.5 bg-success-soft text-success border border-success/30 rounded-full capitalize">
               {verificationStatus || 'Verified'} • {pct}%
             </span>
           </div>

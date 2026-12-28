@@ -286,7 +286,10 @@ def render_markdown(markdown: str) -> bytes:
 
 def _html_body(markdown: str) -> str:
     from markdown_it import MarkdownIt
-    return MarkdownIt("commonmark", {"html": False}).enable("table").render(_clean_markdown(markdown))
+    html = MarkdownIt("commonmark", {"html": False}).enable("table").render(_clean_markdown(markdown))
+    # Raw HTML stays disabled; only the <br> that marks a line break inside a table cell (render_docx turns it
+    # into a line break too) is restored, instead of printing "<br>" in PDF and HTML files.
+    return re.sub(r"&lt;br\s*/?&gt;", "<br>", html, flags=re.IGNORECASE)
 
 
 _CSS = """
@@ -505,6 +508,21 @@ def _docx_runs(paragraph, runs: List[Run]):
             piece.font.size = Pt(9.5)
 
 
+def _rfp_column_widths(rows: List[List[str]], section) -> Optional[List[int]]:
+    """Column widths in proportion to their content, so identifier columns stay narrow and text columns wrap less.
+    Each column keeps at least the width of its longest header word."""
+    usable = section.page_width - section.left_margin - section.right_margin
+    if not usable or not rows or not rows[0]:
+        return None
+    weights = []
+    for column in range(len(rows[0])):
+        body = [len(values[column]) for values in rows[1:]] or [0]
+        header = max((len(word) for word in rows[0][column].split()), default=4)
+        weights.append(max(header + 2, min(60, sum(body) / len(body))))
+    total = sum(weights)
+    return [int(usable * weight / total) for weight in weights]
+
+
 def render_docx(markdown: str, title: str, *, rfp: bool = False) -> bytes:
     from docx import Document
     from docx.enum.table import WD_TABLE_ALIGNMENT
@@ -567,6 +585,9 @@ def render_docx(markdown: str, title: str, *, rfp: bool = False) -> bytes:
             table = document.add_table(rows=len(rows), cols=len(rows[0]))
             table.style = "Table Grid"
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
+            widths = _rfp_column_widths(rows, document.sections[-1]) if rfp else None
+            if widths:
+                table.autofit = False
             for r_index, values in enumerate(rows):
                 properties = table.rows[r_index]._tr.get_or_add_trPr()
                 properties.append(OxmlElement("w:cantSplit"))
@@ -575,12 +596,30 @@ def render_docx(markdown: str, title: str, *, rfp: bool = False) -> bytes:
                 for c_index, text in enumerate(values):
                     cell = table.cell(r_index, c_index)
                     cell.text = ""
-                    run = cell.paragraphs[0].add_run(re.sub(r"(?i)<br\s*/?\s*>", "\n", text))
-                    run.font.size = Pt(10)
+                    if widths:
+                        cell.width = widths[c_index]
+                    if rfp:
+                        # Cells otherwise inherit the template's 10 pt space after and 1.15 line spacing.
+                        spacing = cell.paragraphs[0].paragraph_format
+                        spacing.space_before, spacing.space_after, spacing.line_spacing = Pt(1), Pt(1), 1.0
+                    source = block.rows[r_index][c_index] if rfp and c_index < len(block.rows[r_index]) else None
+                    if source and any(item.href for item in source):
+                        # Keep links (and their URLs) and inline emphasis instead of flattening the cell to text.
+                        _docx_runs(cell.paragraphs[0], [Run(re.sub(r"(?i)<br\s*/?\s*>", "\n", item.text), item.bold, item.italic,
+                                                            item.code, item.href) for item in source])
+                    else:
+                        cell.paragraphs[0].add_run(re.sub(r"(?i)<br\s*/?\s*>", "\n", text))
+                    for run in cell.paragraphs[0].runs:
+                        run.font.size = Pt(10)
+                        if r_index == 0:
+                            run.bold = True
                     if r_index == 0:
-                        run.bold = True
                         _set_cell_shading(cell, "FDEADB")
-            document.add_paragraph()
+            spacer = document.add_paragraph()
+            if rfp:
+                # Keeps consecutive tables apart (Word would merge them) without a full blank line.
+                spacer.paragraph_format.space_before = spacer.paragraph_format.space_after = Pt(0)
+                spacer.paragraph_format.line_spacing = Pt(6)
         elif block.kind == "code":
             paragraph = document.add_paragraph()
             run = paragraph.add_run(block.text)
@@ -808,6 +847,7 @@ def delete_owner_files(owner_id: str) -> int:
             if meta.get("owner") != str(owner_id):
                 continue
             meta_path.with_suffix(".bin").unlink(missing_ok=True)
+            (folder / f"{meta_path.stem}.preview.pdf").unlink(missing_ok=True)  # services/document_preview.py
             meta_path.unlink(missing_ok=True)
             removed += 1
         except (OSError, ValueError) as exc:

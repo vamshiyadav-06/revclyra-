@@ -15,7 +15,8 @@ class DocumentAttachment(BaseModel):
     file_type: Optional[str] = Field(default="pdf", max_length=32)
     size_bytes: Optional[int] = 0
     page_count: Optional[int] = None
-    text: str = Field(..., min_length=1, max_length=150000)
+    # A whole requirements document or RFP (document_extractor.STRUCTURED_MAX_CHARACTERS); the total is bounded below.
+    text: str = Field(..., min_length=1, max_length=1_000_000)
 
     @field_validator("name")
     @classmethod

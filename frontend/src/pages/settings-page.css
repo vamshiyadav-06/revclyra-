@@ -2,21 +2,19 @@
   max-width: 840px;
   padding-block: 32px 48px;
   color: var(--ink);
-  --settings-danger-ink: #b42318;
-  --settings-danger-fill: #b42318;
-  --settings-danger-hover: #912018;
-  --settings-danger-line: #e7b0aa;
-  --settings-danger-soft: #fff3f2;
-  --settings-active-ink: #216445;
-  --settings-active-soft: #edf8f2;
+  --settings-danger-ink: var(--color-error);
+  --settings-danger-fill: var(--color-error);
+  --settings-danger-hover: color-mix(in srgb, var(--color-error) 85%, var(--color-text));
+  --settings-danger-line: color-mix(in srgb, var(--color-error) 35%, var(--color-surface));
+  --settings-danger-soft: var(--color-error-soft);
+  --settings-active-ink: var(--color-success);
+  --settings-active-soft: var(--color-success-soft);
 }
 
+/* The dark error token is a light tint for text; a filled button needs a deeper red under white text. */
 .dark .settings-page {
-  --settings-danger-ink: #ffa49b;
-  --settings-danger-line: #783a3a;
-  --settings-danger-soft: #271417;
-  --settings-active-ink: #a1ccb8;
-  --settings-active-soft: #142823;
+  --settings-danger-fill: color-mix(in srgb, var(--color-error) 45%, var(--color-error-soft));
+  --settings-danger-hover: color-mix(in srgb, var(--color-error) 35%, var(--color-error-soft));
 }
 
 .settings-page .workspace-heading { margin-bottom: 20px; }
@@ -125,7 +123,7 @@
   transition: opacity .16s ease, display .16s allow-discrete, overlay .16s allow-discrete;
 }
 .settings-dialog[open] { opacity: 1; }
-.settings-dialog::backdrop { background: rgb(15 23 42 / 42%); opacity: 0; transition: opacity .16s ease, display .16s allow-discrete, overlay .16s allow-discrete; }
+.settings-dialog::backdrop { background: var(--color-overlay); opacity: 0; transition: opacity .16s ease, display .16s allow-discrete, overlay .16s allow-discrete; }
 .settings-dialog[open]::backdrop { opacity: 1; }
 @starting-style {
   .settings-dialog[open], .settings-dialog[open]::backdrop { opacity: 0; }
@@ -135,7 +133,7 @@
 .settings-dialog-head { justify-content: space-between; }
 .settings-dialog-actions { justify-content: flex-end; flex-wrap: wrap; }
 .settings-dialog h2 { margin: 0; font: 700 19px/1.25 "Manrope", sans-serif; }
-.settings-page .settings-dialog .settings-button-confirm { color: #fff; border-color: transparent; background: var(--settings-danger-fill); }
+.settings-page .settings-dialog .settings-button-confirm { color: var(--color-on-action); border-color: transparent; background: var(--settings-danger-fill); }
 .settings-page .settings-dialog .settings-button-confirm:hover:not(:disabled) { background: var(--settings-danger-hover); }
 
 @media (max-width: 700px) {

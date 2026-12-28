@@ -32,8 +32,18 @@ def _origin(url: str) -> tuple:
 
 
 class SafeHttpError(RuntimeError):
-    """Safe outbound HTTP failure without leaking credentials or response bodies."""
+    """Safe outbound HTTP failure without leaking credentials or response bodies.
 
+    For an HTTP error status, status_code is set and rate_limit carries only the rate-limit/retry headers
+    (never the body), so a caller can back off."""
+
+    def __init__(self, message: str, status_code: int | None = None, rate_limit: Mapping[str, str] | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+        self.rate_limit = dict(rate_limit or {})
+
+
+_RATE_LIMIT_HEADERS = ("retry-after", "x-ratelimit-remaining", "x-ratelimit-reset", "x-ratelimit-limit")
 
 class SafeHttpResponse:
     def __init__(self, response: httpx.Response, client: httpx.Client, response_context, final_url: str):
@@ -130,9 +140,11 @@ class SafeHttpClient:
                     current = next_url
                     continue
                 if response.status_code >= 400:
+                    status = response.status_code
+                    limits = {name: response.headers[name] for name in _RATE_LIMIT_HEADERS if name in response.headers}
                     response_context.__exit__(None, None, None)
                     client.close()
-                    raise SafeHttpError(f"Outbound HTTP returned status {response.status_code}.")
+                    raise SafeHttpError(f"Outbound HTTP returned status {status}.", status_code=status, rate_limit=limits)
                 declared = response.headers.get("content-length")
                 limit = max_bytes or self.policy.max_bytes
                 if declared and declared.isdigit() and int(declared) > limit:

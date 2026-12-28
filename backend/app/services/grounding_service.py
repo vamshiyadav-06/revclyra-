@@ -24,6 +24,7 @@ from backend.app.services.sap_identifier_validator import (
     release_context,
 )
 from backend.app.services.evidence_markers import MARKER_PATTERN, extract_marker_ids, assign_evidence_ids
+from backend.app.services.answer_publication import split_answer_sentences
 
 
 @lru_cache(maxsize=4096)
@@ -121,8 +122,14 @@ class GroundingService:
         sentences = []
         for line in text.split("\n"):
             line = line.strip()
-            # Ignore headers, table delimiters, and meta notices
-            if not line or line.startswith("#") or line.startswith("|---") or line.startswith("---") or line.startswith("*All statements") or line.startswith("*(This"):
+            # A title can itself recommend or invent an executable identifier.
+            heading = re.match(r"^#{1,6}\s+(.+)", line)
+            if heading:
+                label = heading[1].strip()
+                if extract_sap_identifiers(label):
+                    sentences.append(label)
+                continue
+            if not line or line.startswith("|---") or line.startswith("---") or line.startswith("*All statements") or line.startswith("*(This"):
                 continue
             # Strip list numbers or bullets
             clean_line = re.sub(r"^(\*|\-|\d+\.|\d+\))\s*", "", line).strip()
@@ -130,7 +137,7 @@ class GroundingService:
                 continue
 
             # Split on sentence boundaries (. ! ?)
-            parts = re.split(r"(?<=[.!?])\s+", clean_line)
+            parts = split_answer_sentences(clean_line)
             for p in parts:
                 p = p.strip()
                 if len(p) >= 15:
@@ -324,24 +331,25 @@ class GroundingService:
 
             # Citation correctness: an attached marker must point at a passage that supports this claim.
             citation_status = None
+            unsupported_citation_ids = []
             if cited_ids and technical_checks_enabled:
                 valid = [c for c in cited_ids if c in passage_by_id]
                 invalid = [c for c in cited_ids if c not in passage_by_id]
                 citation_checks["invalid_ids"].extend(i for i in invalid if i not in citation_checks["invalid_ids"])
                 citation_checks["cited_claims"] += 1
-                cited_support = max((passage_overlaps.get(c, 0.0) for c in valid), default=0.0)
-                cited_tech_ids = set()
-                for eid in valid:
-                    cited_tech_ids.update(extract_sap_identifiers(passage_text(passage_by_id[eid])))
-                all_stmt_ids_in_cited = (not stmt_tech_ids) or all(tid in cited_tech_ids for tid in stmt_tech_ids)
                 # A passage cannot "support" a claim whose technical content it contradicts or
-                # does not establish, however much vocabulary they share.
-                if (
-                    valid
-                    and not critical_checks
-                    and all_stmt_ids_in_cited
-                    and (cited_support >= 0.25 or verified_check_ids.intersection(valid))
-                ):
+                # does not establish. Check each marker; one strong passage cannot validate another marker.
+                supported = {
+                    eid for eid in valid
+                    if not critical_checks
+                    and (passage_overlaps.get(eid, 0.0) >= 0.25 or eid in verified_check_ids)
+                    and (
+                        not stmt_tech_ids
+                        or set(stmt_tech_ids).issubset(extract_sap_identifiers(passage_text(passage_by_id[eid])))
+                    )
+                }
+                unsupported_citation_ids = [eid for eid in cited_ids if eid not in supported]
+                if not unsupported_citation_ids:
                     citation_status = "correct"
                     citation_checks["correct"] += 1
                 else:
@@ -482,6 +490,7 @@ class GroundingService:
                 "reason": reason,
                 "unsupported_technical_ids": unsupported_stmt_tech,
                 "cited_evidence_ids": cited_ids,
+                "unsupported_citation_ids": unsupported_citation_ids,
                 "citation_status": citation_status,
                 "best_evidence_id": best_id,
                 "best_passage_overlap": round(best_overlap, 3),

@@ -77,8 +77,11 @@ def test_rag_endpoint_refusal():
     )
     assert resp.status_code == 200
     data = resp.json()
-    assert data["source_type"] == "refusal"
-    assert data["grounding_score"] == 0.0
+    # Retrieval internals are admin-only: a regular user gets the neutral legacy values (2026-12-24 audit).
+    assert data["source_type"] is None
+    assert data["grounding_score"] is None
+    assert data["external_search_used"] is False
+    assert "verification_status" not in data
     assert "I can only assist with SAP BRIM" in data["answer"]
     # Regular users never receive citations (the key is stripped), and a refusal has none anyway.
     assert not data.get("citations")

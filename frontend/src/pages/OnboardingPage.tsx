@@ -78,7 +78,7 @@ export const OnboardingPage: React.FC = () => {
                 </p>
               )}
 
-              <button className="button button-dark onboarding-submit cursor-pointer" type="submit">
+              <button className="button button-brand onboarding-submit cursor-pointer" type="submit">
                 Continue to RevClyra <ArrowRight size={16} />
               </button>
             </form>

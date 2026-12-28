@@ -58,7 +58,7 @@ export const AdminLoginPage: React.FC = () => {
         {/* Ambient background glows */}
         <div className="absolute -top-40 -left-40 w-96 h-96 bg-orange-500/4 rounded-full blur-3xl pointer-events-none" />
         <div className="absolute top-1/2 -right-40 w-96 h-96 bg-orange-500/4 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-40 left-1/3 w-96 h-96 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -bottom-40 left-1/3 w-96 h-96 bg-success-soft rounded-full blur-3xl pointer-events-none" />
 
         {/* Top Header */}
         <header className="relative z-10 w-full max-w-6xl mx-auto px-6 py-6 flex items-center justify-between">
@@ -69,8 +69,8 @@ export const AdminLoginPage: React.FC = () => {
             <ArrowLeft size={14} /> Back to User Workspace
           </Link>
 
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/20 text-[11px] font-mono text-accent-text">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-warning-soft border border-warning/20 text-[11px] font-mono text-accent-text">
+            <span className="w-1.5 h-1.5 rounded-full bg-warning animate-pulse" />
             <span>SECURE RESTRICTED ZONE</span>
           </div>
         </header>
@@ -97,8 +97,8 @@ export const AdminLoginPage: React.FC = () => {
 
             {/* Error message */}
             {error && (
-              <div className="mb-5 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2.5">
-                <AlertCircle size={15} className="text-rose-700 dark:text-rose-400 shrink-0 mt-0.5" />
+              <div className="mb-5 p-3.5 rounded-xl bg-error-soft border border-error/30 text-xs text-error flex items-start gap-2.5">
+                <AlertCircle size={15} className="text-error shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{error}</span>
               </div>
             )}

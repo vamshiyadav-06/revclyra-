@@ -113,7 +113,7 @@ export const OrgVisual: React.FC<{ className?: string }> = ({ className }) => (
       </text>
 
       <rect x="444" y="58" width="66" height="22" rx="11" className="ov-live-pill" />
-      <circle cx="457" cy="69" r="3" fill="#10b981" />
+      <circle cx="457" cy="69" r="3" fill="var(--color-success)" />
       <text x="466" y="72.5" fontSize="9" fontWeight="700" letterSpacing="0.06em" className="ov-live">
         SHARED
       </text>

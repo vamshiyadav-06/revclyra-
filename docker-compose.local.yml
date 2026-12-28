@@ -1,0 +1,74 @@
+# Local full stack on this computer: the production services (docker-compose.prod.yml) with
+# development settings and plain HTTP on localhost. Overlay only: every Dockerfile and service is reused.
+#
+#   docker compose -f docker-compose.prod.yml -f docker-compose.local.yml up -d --build
+#
+#   App (Caddy -> React + /api)  http://localhost:8080
+#   PostgreSQL (for a host backend / SQL tools)  127.0.0.1:5435  db sap_brim_ai, user sap_brim_ai
+#
+# Why an overlay instead of the production file alone:
+# - Own project name, image tags, volumes and subnet. Another checkout on this machine already runs a
+#   compose project called "sap_brim_prod" (subnet 172.29.250.0/24, host port 5434, sap-brim-*:latest
+#   images); reusing those names would take over its containers and its database volume.
+# - Plain HTTP on 127.0.0.1:8080. The production Caddyfile always serves HTTPS (tls block), which on
+#   localhost means an untrusted local certificate.
+# - ENVIRONMENT=development, so the production-only startup checks (HTTPS origin, OS parser sandbox,
+#   mandatory egress proxy) do not refuse a laptop configuration.
+#
+# Secrets still come only from the repository-root .env (env_file in docker-compose.prod.yml); this file
+# holds none. Never run `down -v`: it deletes the revclyra_local_pgdata database volume.
+name: revclyra_local
+
+services:
+  postgres:
+    image: revclyra-postgres:local
+    ports:
+      - "127.0.0.1:${REVCLYRA_LOCAL_PG_PORT:-5435}:5432"
+    # "database" is internal (no published ports); this extra network only carries the host port.
+    networks: [database, host_access]
+
+  redis:
+    image: revclyra-redis:local
+
+  egress-proxy:
+    image: revclyra-egress-proxy:local
+
+  backend:
+    build:
+      args:
+        # Must equal the runtime profile below: the image bakes exactly this model (HF_HUB_OFFLINE=1).
+        RAG_DENSE_EMBEDDING_PROFILE: ${REVCLYRA_LOCAL_EMBEDDING_PROFILE:-minilm}
+    image: revclyra-backend:local
+    environment:
+      ENVIRONMENT: development
+      ALLOWED_ORIGINS: "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173"
+      TRUSTED_PROXIES: "172.29.251.10"
+      # The backend networks are internal; LLM and web-search calls leave through the allowlisting proxy.
+      OUTBOUND_HTTP_PROXY_URL: "http://egress-proxy:3128"
+      RAG_DENSE_EMBEDDING_PROFILE: ${REVCLYRA_LOCAL_EMBEDDING_PROFILE:-minilm}
+      KI_PUBLIC_APP_URL: "http://localhost:8080"
+
+  ingest-worker:
+    image: revclyra-backend:local
+    environment:
+      ENVIRONMENT: development
+      RAG_DENSE_EMBEDDING_PROFILE: ${REVCLYRA_LOCAL_EMBEDDING_PROFILE:-minilm}
+
+  web:
+    image: revclyra-web:local
+    environment:
+      APP_DOMAIN: localhost
+    ports: !override
+      - "127.0.0.1:${REVCLYRA_LOCAL_WEB_PORT:-8080}:80"
+    volumes:
+      - ./docker/local/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      internal:
+        ipv4_address: 172.29.251.10
+
+networks:
+  internal:
+    ipam: !override
+      config:
+        - subnet: 172.29.251.0/24
+  host_access: {}

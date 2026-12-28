@@ -113,7 +113,7 @@ The application has three parts: a FastAPI backend, a React single-page frontend
 ## Project structure
 
 ```text
-SAP_BRIM_Ai/
+revclyra-/
 ├── README.md                 # This document
 ├── SETUP.md                  # Local installation, configuration, troubleshooting
 ├── DEPLOYMENT.md             # Server deployment with Docker and HTTPS
@@ -313,6 +313,7 @@ PostgreSQL 16 with the pgvector extension, managed by Alembic.
 | `0017_token_allowance_100` | Free token allowance 1,000 → 100: new column default, balances above 100 capped |
 | `0027_token_allowance_1m` | Free token allowance 100 → 1,000,000 per three days: `users.token_balance_milli` becomes BIGINT, existing wallets raised to the new allowance once (refill dates kept); downgrade caps at 100 |
 | `0028_message_tokens_charged` | `messages.tokens_charged`: the figure an answer was charged and shown (random, 200 to 2,000 by default); the real usage stays in `tokens_used`; older answers keep NULL |
+| `0029_generated_documents` | `generated_documents`: each assistant-created file with its user, chat and message, and the state of its PDF preview (LibreOffice conversion on a background worker); additive, the file store is unchanged |
 
 - **Downgrades.** Revisions `0016` down to `0002` downgrade one step at a time (verified on a scratch database; `0016` drops only the registration switch and lockout state, not user rows). `0001_baseline` refuses to downgrade by design: restore from a backup instead.
 - **Startup.** With `AUTO_MIGRATE=True` (default) the backend migrates at startup. With `False` it refuses to start on an outdated schema; run `python -m alembic -c backend/alembic.ini upgrade head` instead. Migrations take an advisory lock, so only one worker migrates at a time.

@@ -5,7 +5,8 @@ it, and redistributing it to regular users through answers. Nothing happens unle
 the specific permission is granted; unauthorized or unconfigured sources stay disabled. Only connectors that really
 exist can be enabled: there is no SAP API or feed connector, because no public one is assumed (SAP Notes and
 SAP for Me need an S-user under SAP's terms). Supported: administrator uploads, explicitly listed documents on
-allowlisted SAP domains fetched through the SSRF-safe client, and official notification emails."""
+allowlisted SAP domains fetched through the SSRF-safe client, automatic discovery from one official page and search
+keywords (discovery/), and official notification emails."""
 from __future__ import annotations
 
 import re
@@ -25,24 +26,29 @@ from backend.app.security.url_policy import hostname_allowed
 
 ADMIN_UPLOAD = "admin_upload"
 HTTP_DOCUMENT = "http_document"
+AUTO_DISCOVERY = "auto_discovery"
 EMAIL_SUBSCRIPTION = "email_subscription"
 OFFICIAL_API = "official_api"
 LICENSED_FEED = "licensed_feed"
 NOT_CONFIGURED = "not_configured"
-MECHANISMS = (ADMIN_UPLOAD, HTTP_DOCUMENT, EMAIL_SUBSCRIPTION, OFFICIAL_API, LICENSED_FEED, NOT_CONFIGURED)
+MECHANISMS = (ADMIN_UPLOAD, HTTP_DOCUMENT, AUTO_DISCOVERY, EMAIL_SUBSCRIPTION, OFFICIAL_API, LICENSED_FEED,
+              NOT_CONFIGURED)
 # Mechanisms with a working connector. The others can be registered (to document an agreement) but not enabled.
-IMPLEMENTED = (ADMIN_UPLOAD, HTTP_DOCUMENT, EMAIL_SUBSCRIPTION)
+IMPLEMENTED = (ADMIN_UPLOAD, HTTP_DOCUMENT, AUTO_DISCOVERY, EMAIL_SUBSCRIPTION)
 # Mechanisms the scheduler polls; uploads and emails arrive on their own.
-POLLED = (HTTP_DOCUMENT,)
+POLLED = (HTTP_DOCUMENT, AUTO_DISCOVERY)
 
 AUTHORIZED = "authorized"
 # Documents of a source without redistribution permission are visible to administrators only.
 INTERNAL_GROUP = "ki-internal"
 MAX_URLS = 50
+MAX_KEYWORDS = 30
+MAX_KEYWORD_LENGTH = 80
+USER_AGENT = "RevClyra-KnowledgeMonitor/1.0"
 _KEY = re.compile(r"^[a-z0-9][a-z0-9_\-]{1,62}$")
 
-_SEED_NOTE = ("Registered for coverage tracking only. Not authorized and no access configured. Enter the official "
-              "location and the permissions your organisation holds before enabling.")
+SEED_NOTE = ("Registered for coverage tracking only. Not authorized and no access configured. Enter the official "
+             "location and the permissions your organisation holds before enabling.")
 SEED_SOURCES = (
     ("sap-brim", "SAP BRIM (overall)", "SAP BRIM"),
     ("sap-s4hana", "SAP S/4HANA", "SAP S/4HANA"),
@@ -76,7 +82,7 @@ def seed_registry(db: Session) -> int:
         if key in existing:
             continue
         db.add(KnowledgeSource(key=key, name=name, product_category=product, access_mechanism=NOT_CONFIGURED,
-                               authorization_status="unauthorized", usage_notes=_SEED_NOTE, enabled=False,
+                               authorization_status="unauthorized", usage_notes=SEED_NOTE, enabled=False,
                                sync_interval_hours=settings.KI_DEFAULT_SYNC_HOURS, allowed_groups=["all"], config={},
                                fetch_state={}))
         added += 1
@@ -105,6 +111,16 @@ def processing_blockers(source: KnowledgeSource) -> List[str]:
     return problems
 
 
+def readiness(source: Optional[KnowledgeSource]) -> Dict[str, Any]:
+    """Whether an update of this source can be approved. `missing` stops the approval; `warnings` do not: without
+    redistribution permission the document is published for administrators only."""
+    if source is None:
+        return {"ready": False, "missing": ["SOURCE_NOT_FOUND"], "warnings": []}
+    missing = processing_blockers(source)
+    return {"ready": not missing, "missing": missing,
+            "warnings": [] if source.may_redistribute else ["NO_REDISTRIBUTE_PERMISSION"]}
+
+
 def document_groups(source: KnowledgeSource) -> List[str]:
     if not may(source, "redistribute"):
         return [INTERNAL_GROUP]
@@ -114,6 +130,16 @@ def document_groups(source: KnowledgeSource) -> List[str]:
 
 def configured_urls(source: KnowledgeSource) -> List[str]:
     return [str(u).strip() for u in (source.config or {}).get("urls", []) if str(u).strip()][:MAX_URLS]
+
+
+def keywords(source: KnowledgeSource) -> List[str]:
+    """Search keywords of an auto_discovery source, without blanks and repeats (case-insensitive, first wins)."""
+    unique: Dict[str, str] = {}
+    for raw in (source.config or {}).get("keywords", []):
+        word = " ".join(str(raw).split())
+        if word:
+            unique.setdefault(word.lower(), word)
+    return list(unique.values())
 
 
 def sender_addresses(source: KnowledgeSource) -> List[str]:
@@ -142,6 +168,13 @@ def validate_source(source: KnowledgeSource) -> None:
             parts = urlsplit(url)
             if parts.scheme != "https" or not parts.hostname or not hostname_allowed(parts.hostname, allowed):
                 raise SourceError("URL_NOT_ON_APPROVED_SAP_DOMAIN")
+    if source.access_mechanism == AUTO_DISCOVERY:
+        if source.official_location and not hostname_allowed(urlsplit(source.official_location).hostname or "",
+                                                             policy_for("sap").allowed_domains):
+            raise SourceError("URL_NOT_ON_APPROVED_SAP_DOMAIN")
+        words = keywords(source)
+        if len(words) > MAX_KEYWORDS or any(len(w) > MAX_KEYWORD_LENGTH for w in words):
+            raise SourceError("INVALID_KEYWORDS")
     if source.access_mechanism == EMAIL_SUBSCRIPTION:
         for address in sender_addresses(source):
             if not re.match(r"^[^@\s]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$", address):
@@ -153,7 +186,9 @@ def validate_source(source: KnowledgeSource) -> None:
             raise SourceError("ENABLE_REQUIRES_AUTHORIZED_DISCOVERY")
         if source.access_mechanism == HTTP_DOCUMENT and not configured_urls(source):
             raise SourceError("NO_URLS_CONFIGURED")
-        if source.access_mechanism in (HTTP_DOCUMENT, EMAIL_SUBSCRIPTION) and not may(source, "collect"):
+        if source.access_mechanism == AUTO_DISCOVERY and not source.official_location and not keywords(source):
+            raise SourceError("NO_PAGE_OR_KEYWORDS_CONFIGURED")
+        if source.access_mechanism in (*POLLED, EMAIL_SUBSCRIPTION) and not may(source, "collect"):
             # Detecting a change of a listed document or email means reading it: that is collection.
             raise SourceError("POLLING_REQUIRES_COLLECT_PERMISSION")
         if source.access_mechanism == EMAIL_SUBSCRIPTION and not sender_addresses(source):
@@ -177,6 +212,8 @@ class PollResult:
     items: List[FetchedItem]
     unchanged: int = 0
     failures: List[str] = field(default_factory=list)
+    # Set by discovery: whether the whole source failed. None = derived from the configured URLs.
+    unavailable: Optional[bool] = None
 
 
 _HTML_TYPES = {"text/html", "application/xhtml+xml"}
@@ -188,7 +225,7 @@ def fetch_http_document(source: KnowledgeSource, url: str, *, conditional: bool 
                         client=None) -> Optional[FetchedItem]:
     """GETs one listed document. None = unchanged (HTTP 304). Raises SafeHttpError when unreachable."""
     state = dict((source.fetch_state or {}).get(url) or {})
-    headers = {"User-Agent": "RevClyra-KnowledgeMonitor/1.0", "Accept": ", ".join(sorted(_HTML_TYPES | set(_TYPE_SUFFIX)))}
+    headers = {"User-Agent": USER_AGENT, "Accept": ", ".join(sorted(_HTML_TYPES | set(_TYPE_SUFFIX)))}
     if conditional and state.get("etag"):
         headers["If-None-Match"] = state["etag"]
     if conditional and state.get("last_modified"):

@@ -20,11 +20,15 @@ from backend.app.security.ratelimit import client_ip, rate_limiter, warn_if_not_
 from backend.app.security.body_size import BodyTooLarge, RequestBodySizeLimitMiddleware
 from backend.app.database import init_db, SessionLocal, DatabaseConnectionError, describe_target
 from backend.app.services.retrieval_service import retrieval_service
-from backend.app.services.readiness import embedding_settings_errors, readiness_report, start_model_preload
+from backend.app.services.readiness import (
+    cancel_deferred_startup, embedding_settings_errors, preload_settled, readiness_report, start_after_startup_work,
+    start_model_preload,
+)
 from backend.app.services.capacity import BUSY_DETAIL, answer_bulkhead, sizing_warning
 from backend.app.api.auth import router as auth_router
 from backend.app.api.mfa import router as mfa_router
 from backend.app.api.chats import router as chats_router
+from backend.app.api.generated_files import documents_router as generated_documents_router
 from backend.app.api.generated_files import router as generated_files_router
 from backend.app.api.projects import router as projects_router
 from backend.app.api.memories import router as memories_router
@@ -39,13 +43,47 @@ from backend.app.api.organisations import router as organisations_router
 from backend.app.api.admin_organisations import router as admin_organisations_router
 from backend.app.api.document_discovery import router as document_discovery_router
 from backend.app.api.knowledge_intel import router as knowledge_intel_router
+from backend.app.api.github_ingestion import router as github_ingestion_router
 from backend.app.api.notifications import router as notifications_router
+from backend.app.api.llm_monitoring import router as llm_monitoring_router
+from backend.app.api.llm_resources import admin_router as llm_resources_admin_router, user_router as llm_queue_router
+from backend.app.api.token_optimizer import admin_router as token_optimizer_admin_router
 
 from backend.app.logging_config import setup_logging
+from backend.app.observability.request_context import RequestContextMiddleware
+from backend.app.api.metrics import router as metrics_router
 from backend.app.ingestion.worker import ensure_embedded_worker, stop_embedded_worker
 
 setup_logging()
 logger = logging.getLogger("server")
+
+def _start_ingestion_worker() -> None:
+    try:
+        ensure_embedded_worker()
+    except Exception as exc:
+        logger.error("[INGESTION] Embedded ingestion worker not started (%s)", type(exc).__name__)
+
+
+def _start_github_crawler() -> None:
+    try:
+        from backend.app.services.github_ingest import runner as github_runner
+        github_runner.ensure_running()
+    except Exception as exc:
+        logger.error("[GITHUB] Crawler threads not started (%s)", type(exc).__name__)
+
+
+def _start_knowledge_monitor() -> None:
+    try:
+        from backend.app.services.knowledge_intel.monitor import ensure_monitor
+        ensure_monitor()
+    except Exception as exc:
+        logger.error("[KNOWLEDGE] Knowledge monitor not started (%s)", type(exc).__name__)
+
+
+def _startup_work_done() -> bool:
+    """The model preload and the retrieval index warm-up (successful or not) have finished."""
+    return preload_settled() and not retrieval_service.warm_up_running()
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -76,36 +114,67 @@ async def lifespan(app: FastAPI):
     except DatabaseConnectionError as exc:
         logger.critical("[DATABASE ERROR] DATABASE UNAVAILABLE - backend not started. %s", exc)
         raise
-    if settings.EMBEDDING_PRELOAD:
-        # Background load + warm of the required models; /health/ready stays not-ready until it finishes.
-        start_model_preload()
     if settings.RETRIEVAL_CACHE_WARMUP:
         retrieval_service.schedule_warm_up(delay=0.0)
+    if settings.EMBEDDING_PRELOAD:
+        # Background load + warm of the required models, after the index warm-up scheduled above (they slow each
+        # other down when run together); /health/ready stays not-ready until it finishes.
+        start_model_preload()
+    # What user requests need (models, retrieval index) is prepared first; the background services below start
+    # when that is done (or after STARTUP_BACKGROUND_MAX_DELAY_SECONDS), so they do not compete with it.
+    background_services = []
     if settings.INGESTION_WORKER_MODE == "embedded":
         # Resumes any queued or interrupted ingestion from its checkpoints (the queue is in the database).
-        try:
-            ensure_embedded_worker()
-        except Exception as exc:
-            logger.error("[INGESTION] Embedded ingestion worker not started (%s)", type(exc).__name__)
+        background_services.append(("[INGESTION] Embedded ingestion worker", _start_ingestion_worker))
+        # GitHub crawler threads: idle unless an admin started a job (which survives restarts and resumes here).
+        background_services.append(("[GITHUB] Crawler threads", _start_github_crawler))
     if settings.KI_ENABLED:
         # Knowledge Intelligence scheduler: every process starts one; the database lease lets only one work.
-        try:
-            from backend.app.services.knowledge_intel.monitor import ensure_monitor
-            ensure_monitor()
-        except Exception as exc:
-            logger.error("[KNOWLEDGE] Knowledge monitor not started (%s)", type(exc).__name__)
+        background_services.append(("[KNOWLEDGE] Knowledge monitor", _start_knowledge_monitor))
+    start_after_startup_work(background_services, _startup_work_done, settings.STARTUP_BACKGROUND_MAX_DELAY_SECONDS)
+    try:
+        # Unbilled LLM provider checks (list models / key info); a shared lease lets one worker run them.
+        from backend.app.services.llm_health import start_monitor
+        start_monitor()
+    except Exception as exc:
+        logger.error("[HEALTH] LLM provider monitor not started (%s)", type(exc).__name__)
+    # Batched writer of the LLM usage history (llm_usage_events / llm_resource_events).
+    from backend.app.services.llm_resources.accounting import accounting as llm_accounting
+    llm_accounting.start()
+    # Takes over waiting answers of workers that stopped (llm_resources/queue.py), at startup and periodically.
+    from backend.app.services.llm_resources.queue import request_queue as llm_request_queue
+    llm_request_queue.start()
+    # Token optimizer tokenizers load in the background (counts are heuristic, and say so, until they are ready).
+    from backend.app.services.token_optimizer.tokenizer import tokenizers as optimizer_tokenizers
+    optimizer_tokenizers.warm()
+    # PDF previews of generated Word documents; re-queues conversions a previous process left unfinished.
+    try:
+        from backend.app.services.document_preview_worker import preview_worker
+        preview_worker.start()
+    except Exception as exc:
+        logger.error("[PREVIEW] Document preview worker not started (%s)", type(exc).__name__)
     logger.info("[SERVER] SAP BRIM AI backend ready to accept requests.")
     yield
+    cancel_deferred_startup()
+    from backend.app.services.llm_health import stop_monitor as stop_llm_health_monitor
+    await asyncio.to_thread(stop_llm_health_monitor, 5.0)
+    from backend.app.services.github_ingest import runner as github_runner
+    await asyncio.to_thread(github_runner.stop, 10.0)
     if settings.KI_ENABLED:
         from backend.app.services.knowledge_intel.monitor import stop_monitor
         await asyncio.to_thread(stop_monitor, 10.0)
     logger.info("[SERVER] Shutting down SAP BRIM AI backend.")
     # Running ingestion tasks stop at their next page segment and return to the queue with their checkpoint.
     await asyncio.to_thread(stop_embedded_worker, 10.0)
+    from backend.app.services.document_preview_worker import preview_worker
+    await asyncio.to_thread(preview_worker.stop, 5.0)
     # Let answers that are still generating finish and be saved before the process exits.
     still_running = await asyncio.to_thread(answer_bulkhead.drain, settings.SHUTDOWN_DRAIN_SECONDS)
     if still_running:
         logger.warning("[SERVER] %d answer(s) were still running when the drain period ended.", still_running)
+    # After the drain, so the usage of the answers that just finished is saved too.
+    await asyncio.to_thread(llm_accounting.stop, 5.0)
+    await asyncio.to_thread(llm_request_queue.stop, 2.0)
     # Queued embedding requests fail fast instead of hanging; scheduler workers stop.
     from backend.app.services.embedding_service import shutdown_embedding_runtimes
     await asyncio.to_thread(shutdown_embedding_runtimes, 5.0)
@@ -133,6 +202,13 @@ def _rate_limit_identity(request: Request) -> str:
         except jwt.PyJWTError:
             pass
     return f"ip:{client_ip(request)}"
+
+
+def _logged_identity(identity: str) -> str:
+    """A rate-limit identity as a log line shows it: a signed-in user by the first 8 characters of the id, as the
+    chat log names users (no user identifiers in logs); a client address unchanged."""
+    kind, _, value = identity.partition(":")
+    return f"user:{value[:8]}..." if kind == "user" else identity
 
 
 def _rate_limit_scope(request: Request):
@@ -166,7 +242,8 @@ async def request_security_controls(request: Request, call_next):
     if scope:
         allowed = await asyncio.to_thread(rate_limiter.allow, scope, _rate_limit_identity(request), limit, 60)
     if not allowed:
-        logger.warning("[SECURITY] Rate limit exceeded on scope='%s' for client=%s", scope, _rate_limit_identity(request))
+        logger.warning("[SECURITY] Rate limit exceeded on scope='%s' for client=%s", scope,
+                       _logged_identity(_rate_limit_identity(request)))
         return JSONResponse(status_code=429, content={"detail": "Too many requests. Try again shortly."})
     response = await call_next(request)
     if request.url.path.startswith("/api/admin") and response.status_code == status.HTTP_401_UNAUTHORIZED:
@@ -185,9 +262,10 @@ DOCS_PATHS = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 async def browser_security_headers(request: Request, call_next):
     # Behind a TLS-terminating proxy the scheme comes from X-Forwarded-Proto, believed only from
     # TRUSTED_PROXIES (ProxyHeadersMiddleware, outermost). /health stays reachable over plain HTTP for
-    # container and load-balancer probes; it reveals nothing (F-41, F-42).
+    # container and load-balancer probes; it reveals nothing (F-41, F-42). /metrics is scraped the same way on the
+    # private network (Caddy never proxies it) and answers only with METRICS_TOKEN.
     if (settings.ENVIRONMENT.lower() == "production" and request.url.scheme != "https"
-            and request.url.path not in ("/health", "/health/ready")):
+            and request.url.path not in ("/health", "/health/ready", "/metrics")):
         return JSONResponse(status_code=400, content={"detail": "HTTPS is required."})
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -221,6 +299,9 @@ app.add_middleware(
     default_limit=settings.MAX_REQUEST_BODY_BYTES,
     upload_limit=settings.MAX_TOTAL_UPLOAD_BYTES + 1024 * 1024,
 )
+# Request id and HTTP metrics (Phase 3): outside everything but the proxy-header middleware, so refusals from the
+# inner middlewares (413, 429, HTTPS required) also carry X-Request-ID.
+app.add_middleware(RequestContextMiddleware)
 if _trusted_proxies:
     app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=_trusted_proxies)
 
@@ -257,9 +338,11 @@ async def connection_pool_exhausted_handler(request: Request, exc: Exception):
 # the log line; one failing request never affects another.
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    request_id = uuid.uuid4().hex[:12]
+    # The id RequestContextMiddleware gave this request (the same one its metrics recorded); a fresh one only when
+    # the handler runs without that middleware.
+    request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex[:12]
     logger.error(f"[API ERROR] [{request_id}] Unhandled exception on {request.method} {request.url.path}: {exc}",
-                 exc_info=True)
+                 exc_info=True, extra={"request_id": request_id})
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={"detail": "An internal server error occurred. Please contact the administrator.",
@@ -272,6 +355,7 @@ app.include_router(auth_router, prefix=settings.API_V1_STR)
 app.include_router(mfa_router, prefix=settings.API_V1_STR)
 app.include_router(chats_router, prefix=settings.API_V1_STR)
 app.include_router(generated_files_router, prefix=settings.API_V1_STR)
+app.include_router(generated_documents_router, prefix=settings.API_V1_STR)
 app.include_router(projects_router, prefix=settings.API_V1_STR)
 app.include_router(memories_router, prefix=settings.API_V1_STR)
 app.include_router(messages_router, prefix=settings.API_V1_STR)
@@ -285,7 +369,14 @@ app.include_router(organisations_router, prefix=settings.API_V1_STR)
 app.include_router(admin_organisations_router, prefix=settings.API_V1_STR)
 app.include_router(document_discovery_router, prefix=settings.API_V1_STR)
 app.include_router(knowledge_intel_router, prefix=settings.API_V1_STR)
+app.include_router(github_ingestion_router, prefix=settings.API_V1_STR)
 app.include_router(notifications_router, prefix=settings.API_V1_STR)
+app.include_router(llm_monitoring_router, prefix=settings.API_V1_STR)
+app.include_router(llm_resources_admin_router, prefix=settings.API_V1_STR)
+app.include_router(llm_queue_router, prefix=settings.API_V1_STR)
+app.include_router(token_optimizer_admin_router, prefix=settings.API_V1_STR)
+# GET /metrics for Prometheus: outside /api, token-protected, off without METRICS_TOKEN (api/metrics.py).
+app.include_router(metrics_router)
 
 @app.get("/", tags=["Info"])
 def root():

@@ -54,6 +54,8 @@ export interface Citation {
   section?: string;
   score: number;
   snippet: string;
+  /** Original URL of crawled GitHub or web knowledge (admins only). */
+  source_url?: string | null;
 }
 
 export interface WebSource {
@@ -426,3 +428,26 @@ export interface IndividualUsersResponse {
 
 /** Loading state of data a page fetches; tests pass a settled state in directly. */
 export type LoadState<T> = { status: 'loading' } | { status: 'ready'; data: T } | { status: 'error'; message: string };
+
+/** Preview state of a generated document (backend services/generated_documents.public_document). */
+export type DocumentPreviewStatus = 'not_applicable' | 'pending' | 'processing' | 'ready' | 'failed';
+
+/** A document the assistant created in a conversation; no storage paths are ever sent. */
+export interface GeneratedDocument {
+  id: string;
+  chat_id: string | null;
+  message_id: string | null;
+  filename: string;
+  format: string;
+  size_bytes: number | null;
+  /** False once the original has expired or was removed. */
+  available: boolean;
+  created_at: string | null;
+  preview: {
+    status: DocumentPreviewStatus;
+    page_count: number | null;
+    /** A message safe to show the user, only when the preview failed. */
+    error: string | null;
+    can_retry: boolean;
+  };
+}

@@ -175,6 +175,10 @@ def test_concurrent_cold_chat_and_ingestion_share_one_profile_encoder(monkeypatc
         return Encoder()
 
     monkeypatch.setattr(service_module, "load_sentence_transformer", construct)
+    # About sharing one load and one encoder: the interactive callers wait for the load here instead of
+    # degrading (the cold load imports torch, which can outlast the default interactive wait).
+    from backend.app.config import settings
+    monkeypatch.setattr(settings, "EMBEDDING_LOAD_WAIT_SECONDS", 60)
 
     def request(i):
         gate.wait(timeout=5)
@@ -291,3 +295,295 @@ def test_startup_repeated_and_concurrent_answer_requests_reuse_profile(fx, monke
     assert calls.count(PROFILES["bge_m3"].model) == 1
     assert calls.count(settings.EMBEDDING_MODEL) == 1
     assert len(calls) == 2
+
+
+
+# ---- cold start: a model that is still loading never holds a caller ------------------------------------------------
+
+class _SlowLoad:
+    """A model load that blocks until released (a cold start can take minutes), counting its calls."""
+
+    def __init__(self, model=None):
+        self.release = threading.Event()
+        self.started = threading.Event()
+        self.calls = 0
+        self.model = model if model is not None else object()
+
+    def __call__(self):
+        self.calls += 1
+        self.started.set()
+        assert self.release.wait(10)
+        return self.model
+
+
+class _FakeEncoder:
+    def __init__(self, dim):
+        self.dim = dim
+
+    def encode(self, texts, **_kw):
+        return np.ones((len(texts), self.dim), dtype=np.float32)
+
+
+def test_load_runs_once_in_the_background_and_waiters_give_up_after_their_wait():
+    key, load = ("cold",), _SlowLoad()
+    try:
+        for _ in range(2):
+            started = time.perf_counter()
+            with pytest.raises(loader.ModelStillLoading) as raised:
+                loader.load_once(key, load, wait_timeout=0.1)
+            assert time.perf_counter() - started < 2
+        from backend.app.services.embedding_scheduler import EmbeddingUnavailable
+        assert isinstance(raised.value, EmbeddingUnavailable)  # callers' existing degraded paths apply
+        # The model's inference lock is free while it loads: nothing queues behind a load.
+        assert loader.model_runtime(key).lock.acquire(timeout=0.1)
+        loader.model_runtime(key).lock.release()
+    finally:
+        load.release.set()
+    assert loader.load_once(key, load, wait_timeout=5) is load.model
+    assert loader.load_once(key, load, wait_timeout=0) is load.model
+    assert load.calls == 1
+
+
+def test_load_failure_reaches_the_waiting_caller_and_stays_retryable():
+    def broken():
+        raise ValueError("snapshot missing")
+
+    with pytest.raises(ValueError, match="snapshot missing"):
+        loader.load_once(("retry",), broken, wait_timeout=5)
+    model = object()
+    assert loader.load_once(("retry",), lambda: model, wait_timeout=5) is model
+
+
+@pytest.fixture
+def cold_service(monkeypatch):
+    """The base model is loading (the startup preload) and does not finish until released."""
+    from backend.app.config import settings
+    monkeypatch.setattr(settings, "EMBEDDING_LOAD_WAIT_SECONDS", 0.2)
+    service = EmbeddingService()
+    load = _SlowLoad(("st", _FakeEncoder(service.embedding_dim)))
+    monkeypatch.setattr(service, "_load_model", load)
+    preload = threading.Thread(target=service.warm_up, daemon=True)
+    preload.start()
+    assert load.started.wait(5)
+    yield service, load, preload
+    load.release.set()
+    preload.join(5)
+
+
+def test_interactive_embedding_does_not_wait_for_the_startup_preload(cold_service, monkeypatch):
+    from backend.app.services import conversation_memory_service as memory_module
+
+    service, load, preload = cold_service
+    monkeypatch.setattr(memory_module, "embedding_service", service)
+    started = time.perf_counter()
+    with pytest.raises(loader.ModelStillLoading):
+        service.embed_text("What is convergent charging?")
+    # The chat endpoint's call: the message is saved without an embedding instead of waiting.
+    assert memory_module.conversation_memory_service.embed_message_content("What is convergent charging?") is None
+    assert time.perf_counter() - started < 3
+    assert load.calls == 1  # the preload's load is shared, never started twice
+
+    load.release.set()
+    preload.join(5)
+    assert len(service.embed_text("What is convergent charging?")) == service.embedding_dim
+
+
+def test_bulk_embedding_and_the_preload_wait_for_a_slow_load(cold_service, monkeypatch):
+    from backend.app.config import settings
+    service, load, preload = cold_service
+    monkeypatch.setattr(settings, "EMBEDDING_BULK_TIMEOUT_SECONDS", 10)
+    threading.Timer(0.6, load.release.set).start()  # longer than the interactive wait
+    assert len(service.embed_batch(["chunk one", "chunk two"])) == 2
+    preload.join(5)
+    assert service.warm_up()["base"] == "ready"
+
+
+def test_chat_retrieval_is_lexical_only_while_the_model_loads():
+    from backend.app.services.retrieval_service import RetrievalService
+
+    retrieval = RetrievalService()
+
+    def still_loading(*_a):
+        raise loader.ModelStillLoading("loading")
+
+    retrieval._get_query_vectors = still_loading
+    assert retrieval._query_vectors_or_fallback("minilm", ["billing"]) == (None, 0)
+
+    def broken(*_a):
+        raise RuntimeError("model files missing")
+
+    retrieval._get_query_vectors = broken
+    with pytest.raises(RuntimeError):  # a genuine failure still fails loudly outside a fallback scope
+        retrieval._query_vectors_or_fallback("minilm", ["billing"])
+
+
+def test_cross_encoder_keeps_the_order_until_its_model_has_loaded(monkeypatch):
+    from backend.app.config import settings
+    from backend.app.services.rag_stages import cross_encoder
+
+    class Model:
+        def predict(self, pairs):
+            return [float(i) for i in range(len(pairs))]
+
+    load = _SlowLoad(Model())
+    monkeypatch.setattr(settings, "EMBEDDING_LOAD_WAIT_SECONDS", 0.1)
+    monkeypatch.setattr(cross_encoder, "_model", None)
+    monkeypatch.setattr(cross_encoder, "_loading", None)
+    monkeypatch.setattr(cross_encoder, "_load_failed", False)
+    monkeypatch.setattr(cross_encoder, "_load", load)
+    ranked = [{"chunk_text": "a"}, {"chunk_text": "b"}]
+    try:
+        started = time.perf_counter()
+        assert cross_encoder.reorder("q", ranked) is None  # current order kept, not a failure
+        assert time.perf_counter() - started < 2 and cross_encoder._load_failed is False
+    finally:
+        load.release.set()
+    for _ in range(50):
+        if cross_encoder._model is not None:
+            break
+        time.sleep(0.05)
+    assert [c["chunk_text"] for c in cross_encoder.reorder("q", ranked)] == ["b", "a"]
+    assert load.calls == 1
+
+
+def test_chat_request_returns_while_the_startup_preload_is_still_loading(fx, monkeypatch, cold_service):
+    """Regression: the chat endpoint embedded the question while the startup preload was importing the model
+    (minutes on a cold start) and waited for it, so no response was sent and the browser reported "The server
+    stopped responding". It now answers at once and saves the question without an embedding."""
+    from fastapi.responses import StreamingResponse
+    from fastapi.testclient import TestClient
+    from backend.app.api import messages
+    from backend.app.database import SessionLocal
+    from backend.app.main import app
+    from backend.app.models import Message
+    from backend.app.services import conversation_memory_service as memory_module
+    from backend.tests.org_helpers import headers_for
+
+    service, load, _preload = cold_service
+    monkeypatch.setattr(memory_module, "embedding_service", service)
+    monkeypatch.setattr(messages, "handle_streaming_response", lambda *a, **k: StreamingResponse(
+        iter(['data: {"type":"done"}\n\n']), media_type="text/event-stream"))
+    headers = headers_for(fx.user().id)
+    with TestClient(app) as client:
+        chat_id = client.post("/api/chats", json={}, headers=headers).json()["id"]
+        started = time.perf_counter()
+        response = client.post(f"/api/chats/{chat_id}/messages/stream", headers=headers,
+                               json={"content": "What is convergent charging in SAP BRIM?", "mode": "scholar"})
+        elapsed = time.perf_counter() - started
+    assert response.status_code == 200 and elapsed < 5
+    assert not load.release.is_set()  # answered while the model was still loading
+    with SessionLocal() as db:
+        saved = db.query(Message).filter(Message.chat_id == chat_id, Message.role == "user").one()
+        assert saved.embedding is None
+
+
+# ---- startup order --------------------------------------------------------------------------------------------------
+
+def test_background_services_start_after_startup_work_in_order():
+    from backend.app.services import readiness
+
+    done, started = threading.Event(), []
+    readiness.start_after_startup_work(
+        [("worker", lambda: started.append("worker")), ("monitor", lambda: started.append("monitor"))],
+        done.is_set, max_delay=10)
+    time.sleep(0.8)
+    assert started == []  # still waiting for the preload / index warm-up
+    done.set()
+    for _ in range(40):
+        if len(started) == 2:
+            break
+        time.sleep(0.05)
+    assert started == ["worker", "monitor"]
+
+
+def test_background_services_start_after_the_max_delay_and_not_after_shutdown():
+    from backend.app.services import readiness
+
+    started = []
+    readiness.start_after_startup_work([("worker", lambda: started.append("worker"))], lambda: False, max_delay=0.3)
+    for _ in range(40):
+        if started:
+            break
+        time.sleep(0.05)
+    assert started == ["worker"]  # a stuck preload never keeps background work from starting
+
+    late = []
+    readiness.start_after_startup_work([("worker", lambda: late.append("worker"))], lambda: False, max_delay=5)
+    readiness.cancel_deferred_startup()
+    time.sleep(0.8)
+    assert late == []
+
+
+def test_a_service_that_fails_to_start_does_not_stop_the_next(caplog):
+    from backend.app.services import readiness
+
+    started = []
+
+    def broken():
+        raise RuntimeError("no database")
+
+    readiness.start_after_startup_work([("worker", broken), ("monitor", lambda: started.append("monitor"))],
+                                       lambda: True, max_delay=5)
+    for _ in range(40):
+        if started:
+            break
+        time.sleep(0.05)
+    assert started == ["monitor"]
+
+
+def test_model_preload_starts_after_the_index_warm_up(monkeypatch):
+    """Measured on the dev host: run together, the model import took 231 s and the index warm-up 214 s instead of
+    33 s and 94 s, and questions waited for the index past the browser's 120 s limit."""
+    from backend.app.config import settings
+    from backend.app.services import readiness
+    from backend.app.services.retrieval_service import retrieval_service
+
+    warming = threading.Event()
+    warming.set()
+    order = []
+    monkeypatch.setattr(settings, "RETRIEVAL_CACHE_WARMUP", True)
+    monkeypatch.setattr(settings, "STARTUP_BACKGROUND_MAX_DELAY_SECONDS", 10)
+    monkeypatch.setattr(retrieval_service, "warm_up_running", warming.is_set)
+    monkeypatch.setattr(service_module.embedding_service, "warm_up", lambda: order.append("models") or {"base": "ready"})
+    monkeypatch.setattr(readiness, "_preload_state", {"started": False, "finished": False, "outcome": {}})
+
+    readiness.start_model_preload()
+    time.sleep(0.8)
+    assert order == [] and not readiness.preload_settled()
+    order.append("index")
+    warming.clear()
+    for _ in range(40):
+        if readiness.preload_settled():
+            break
+        time.sleep(0.05)
+    assert order == ["index", "models"] and readiness.preload_settled()
+
+
+def test_model_preload_does_not_wait_past_the_max_delay(monkeypatch):
+    from backend.app.config import settings
+    from backend.app.services import readiness
+    from backend.app.services.retrieval_service import retrieval_service
+
+    monkeypatch.setattr(settings, "RETRIEVAL_CACHE_WARMUP", True)
+    monkeypatch.setattr(settings, "STARTUP_BACKGROUND_MAX_DELAY_SECONDS", 0.3)
+    monkeypatch.setattr(retrieval_service, "warm_up_running", lambda: True)  # a warm-up that never ends
+    started = time.perf_counter()
+    readiness._wait_for_index_warm_up()
+    assert time.perf_counter() - started < 2
+
+
+def test_warm_up_running_follows_the_scheduled_warm_up(monkeypatch):
+    from backend.app.services.retrieval_service import RetrievalService
+
+    retrieval = RetrievalService()
+    release = threading.Event()
+    monkeypatch.setattr(retrieval, "warm_cache", lambda: release.wait(5))
+    assert retrieval.warm_up_running() is False
+    retrieval.schedule_warm_up(delay=0.0)
+    assert retrieval.warm_up_running() is True
+    release.set()
+    for _ in range(40):
+        if not retrieval.warm_up_running():
+            break
+        time.sleep(0.05)
+    assert retrieval.warm_up_running() is False

@@ -28,4 +28,13 @@ describe('LandingPage', () => {
     expect(label).not.toContain('section-index');
     expect(label).not.toMatch(/>\s*01\s*</);
   });
+  it('keeps a space between the hero text and "Direct LLM"', () => {
+    const hero = render().match(/<p class="hero-description">([\s\S]*?)<\/p>/)?.[1] ?? '';
+
+    expect(hero.replace(/<[^>]+>/g, '')).toContain('when you switch to Direct LLM,');
+  });
+  it('never runs a word straight into bold text', () => {
+    // A JSX line break between text and <strong> is dropped, gluing the words together.
+    expect(render()).not.toMatch(/[A-Za-z0-9]<strong>[A-Za-z0-9]/);
+  });
 });

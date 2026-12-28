@@ -11,6 +11,7 @@ class CitationResponse(BaseModel):
     score: float
     snippet: str
     ref: Optional[str] = None  # inline evidence marker (e.g. "E2") this citation backs
+    source_url: Optional[str] = None  # original URL of crawled GitHub/web knowledge (admins only)
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -13,9 +13,10 @@ const { SettingsPage } = await import('./SettingsPage');
 const bootstrap = readFileSync(new URL('../../public/theme-init.js', import.meta.url), 'utf8');
 const theme = readFileSync(new URL('../index.css', import.meta.url), 'utf8');
 
+const block = (selector: string) => theme.match(new RegExp(`^${selector}\\{([^}]+)\\}`, 'm'))![1];
 const palette = (selector: string) => Object.fromEntries(
-  [...theme.match(new RegExp(`^${selector}\\{([^}]+)\\}`, 'm'))![1].matchAll(/--([\w-]+):\s*(#[\da-f]{6})\b/gi)]
-    .map(([, name, value]) => [name, value.toUpperCase()]),
+  [...block(selector).matchAll(/--(color-[\w-]+):\s*(#[\da-f]{6})\b/gi)]
+    .map(([, name, value]) => [name.replace(/^color-/, ''), value.toUpperCase()]),
 );
 
 function contrast(first: string, second: string) {
@@ -31,38 +32,85 @@ function contrast(first: string, second: string) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('RevClyra Signature palette', () => {
+describe('RevClyra official palette', () => {
   const light = palette(':root');
   const dark = palette('\\.dark');
 
-  it('sets the approved semantic colours at the application root', () => {
+  it('defines the official tokens at the application root', () => {
     expect(light).toMatchObject({
-      'brand-teal': '#073B3D', orange: '#FF6439', mint: '#A1CCB8',
-      paper: '#FFFFFF', surface: '#FFFFFF', input: '#FFFFFF', sidebar: '#EFF5F1',
-      raised: '#E5EEE9', selected: '#DCEBE3', ink: '#183536', muted: '#647875',
-      line: '#DCE7E3', 'user-message': '#E7F0ED',
+      primary: '#E8630A', 'primary-hover': '#CF5400', accent: '#E8630A',
+      background: '#FAF7F2', surface: '#FFFDF9', 'surface-alt': '#F2E9E0', 'surface-strong': '#F7E7D9',
+      text: '#171614', 'text-secondary': '#62564E', border: '#E5D9CF', 'border-strong': '#D7C7B8',
+      success: '#1D7D4D', error: '#B63A2D', action: '#BC4B00', 'action-hover': '#A84000', 'on-action': '#FFFFFF',
+      'success-soft': '#E6F1E8', 'error-soft': '#F9E9E5', warning: '#855517', 'warning-soft': '#F9EED8',
     });
-    expect(dark).toMatchObject({
-      paper: '#102123', surface: '#183638', sidebar: '#0B3032', raised: '#214244',
-      selected: '#285153', ink: '#EAF4EF', muted: '#A5BCB7', line: '#2D4C4D',
-    });
+    const root = block(':root');
+    expect(root).toContain('--color-accent-soft:rgba(232,99,10,0.12)');
+    expect(root).toContain('--color-overlay:rgba(23,22,20,0.55)');
+    expect(root).toContain('--radius-card:16px');
+    expect(root).toContain('--shadow-soft:none');
+    expect(root).toMatch(/--font-sans:'Satoshi','Inter',/);
   });
 
-  it.each([light, dark])('keeps readable text on the canvas, cards and interaction fills', (colors) => {
-    for (const background of ['paper', 'surface']) {
-      expect(contrast(colors.ink, colors[background])).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(colors.muted, colors[background])).toBeGreaterThanOrEqual(4.5);
+  it('has no competing colour system: component aliases only point at official tokens', () => {
+    const aliases = [...block(':root').matchAll(/--(?!color-|font-|radius-|shadow-)([\w-]+):([^;]+)/g)];
+    expect(aliases.length).toBeGreaterThan(20);
+    for (const [, name, value] of aliases) {
+      expect(value, name).not.toMatch(/#[\da-f]{3,8}\b|rgba?\(/i);
     }
-    for (const background of ['sidebar', 'raised', 'selected']) {
-      expect(contrast(colors['muted-on-tint'], colors[background])).toBeGreaterThanOrEqual(4.5);
-      expect(contrast(colors['orange-text'], colors[background])).toBeGreaterThanOrEqual(4.5);
+    expect(block('\\.dark')).not.toMatch(/--(?!color-)[\w-]+:/);
+  });
+
+  it('styles the body from the tokens', () => {
+    expect(theme).toContain('body{margin:0;min-width:320px;background:var(--color-background);color:var(--color-text);font:400 16px/1.5 var(--font-sans)}');
+  });
+
+  it.each([['light', light], ['dark', dark]])('keeps body and secondary text readable on every surface (%s)', (_, colors) => {
+    for (const surface of ['background', 'surface', 'surface-alt', 'surface-strong']) {
+      expect(contrast(colors.text, colors[surface])).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(colors['text-secondary'], colors[surface])).toBeGreaterThanOrEqual(4.5);
+      // Accent text on tints (badges, chips, sidebar) uses the darker action token.
+      expect(contrast(colors['action-hover'], colors[surface])).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(contrast(colors.action, colors.background)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(colors.action, colors.surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(colors.error, colors['error-soft'])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(colors.warning, colors['warning-soft'])).toBeGreaterThanOrEqual(4.5);
+    // The official success pair is 4.43:1 in light mode (just under AA for small text).
+    expect(contrast(colors.success, colors['success-soft'])).toBeGreaterThanOrEqual(4.4);
+  });
+
+  it('colours the RevClyra wordmark with the logo navy, readable in both themes', () => {
+    expect(light.wordmark).toBe('#282A7A');
+    expect(theme).toMatch(/\n\.product-brand-wordmark\{color:var\(--color-wordmark\);/);
+    for (const colors of [light, dark]) {
+      for (const surface of [colors.background, colors.surface, colors['surface-alt']]) {
+        expect(contrast(colors.wordmark, surface)).toBeGreaterThanOrEqual(4.5);
+      }
     }
   });
 
-  it('uses a dark foreground on the orange Send button and contrasting primary actions', () => {
-    expect(contrast(light.orange, light['on-orange'])).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(light['brand-teal'], light['on-primary'])).toBeGreaterThanOrEqual(4.5);
-    expect(contrast(light.mint, light['brand-teal'])).toBeGreaterThanOrEqual(4.5);
+  it('styles the shared buttons from the tokens: orange primary, surface-alt secondary', () => {
+    const rule = (selector: string) => theme.match(new RegExp(`(?:^|\\n)${selector.replace('.', '\\.')}\\{([^}]*)\\}`))?.[1] ?? '';
+    expect(rule('.button-brand')).toBe('background:var(--primary);color:var(--on-primary)');
+    expect(rule('.button-dark')).toBe('background:var(--color-surface-alt);color:var(--color-text);border-color:var(--color-border)');
+    expect(rule('.button-dark:hover')).toContain('background:var(--color-surface-strong)');
+    expect(rule('.button-dark:hover')).toContain('border-color:var(--color-border-strong)');
+  });
+
+  it('marks the main action of the project form as the primary button', async () => {
+    const { ProjectModal } = await import('../components/projects/ProjectModal');
+    const html = renderToStaticMarkup(<ProjectModal onClose={() => {}} onSave={() => {}} />);
+    expect(html).toMatch(/<button class="button button-brand button-small" type="submit"/);
+    expect(html).toMatch(/<button class="button button-outline button-small" type="button"/);
+  });
+
+  it('keeps the orange primary visible as a control and its white label at least large-text contrast', () => {
+    for (const colors of [light, dark]) {
+      expect(contrast(colors.primary, colors.background)).toBeGreaterThanOrEqual(3);
+      expect(contrast(colors['on-action'], colors.primary)).toBeGreaterThanOrEqual(3);
+    }
+    expect(contrast(light['on-action'], light.action)).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -123,7 +171,7 @@ describe('theme before React renders', () => {
   it('starts the HTML shell in light mode before the bootstrap script runs', () => {
     const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
     expect(html).toContain('<html lang="en">');
-    expect(html).toContain('name="theme-color" content="#ffffff"');
+    expect(html).toContain('name="theme-color" content="#FAF7F2"');
   });
 });
 

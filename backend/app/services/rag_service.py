@@ -11,7 +11,6 @@ from backend.app.config import settings
 from backend.app.services.retrieval_thresholds import retrieval_threshold
 from backend.app.services.company_info import COMPANY_ANSWER, is_company_question
 from backend.app.services.identity_service import analyzed_identity, classify_identity, identity_payload
-from backend.app.core.product_identity import PRODUCT
 from backend.app.services import languages
 from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, sap_classifier
 from backend.app.services.retrieval_service import retrieval_service
@@ -30,6 +29,7 @@ from backend.app.services.followup_service import followup_service
 from backend.app.services.llm_service import (
     GenerationResult,
     UNAVAILABLE_RESPONSE,
+    current_deadline,
     llm_service,
     filter_generated_links,
 )
@@ -39,10 +39,14 @@ from backend.app.services.sap_identifier_validator import sap_identifier_validat
 from backend.app.services.evidence_markers import (
     assign_evidence_ids,
     valid_ids,
-    remove_invalid_markers,
     strip_markers,
 )
 from backend.app.services.answer_guard import apply_guard
+from backend.app.services.answer_publication import (
+    UNRESOLVED_ANSWER, calculation_failures, clean_client_answer, contradictory_statements,
+    deployment_scope_gap, deployment_scope_response, finish_direct_answer, remove_unsupported_citations, unsupported_deployment_claims,
+    unsupported_exact_names,
+)
 from backend.app.services import confidence_scoring
 from backend.app.services.conversation_memory_service import (
     RECENT_CONTEXT_LIMIT,
@@ -53,7 +57,7 @@ from backend.app.services.query_router import is_free_decision, query_router, Qu
 from backend.app.services.intent_analyzer import intent_analyzer
 from backend.app.services.intelligent_query_router import intelligent_query_router
 from backend.app.services import document_generator
-from backend.app.services.rag_stages import adaptive_router, deadline, identifier_lookup
+from backend.app.services.rag_stages import adaptive_router, business_intent, deadline, identifier_lookup
 from backend.app.services.rag_stages.claim_policy import (
     PolicyOutcome,
     answered_parts,
@@ -64,6 +68,7 @@ from backend.app.services.rag_stages.claim_policy import (
 from backend.app.services.rag_stages.corrective_retrieval import (
     MAX_CORRECTIVE_QUERIES,
     corrective_queries,
+    merge_passages,
     run_corrective_round,
 )
 from backend.app.services.rag_stages.evidence_quality import assess_evidence
@@ -77,6 +82,7 @@ from backend.app.services.rag_stages.thin_evidence import (
     is_thin,
     usable_passages,
 )
+from backend.app.observability.metrics import observe_answer_stages
 from backend.app.services.rag_stages.trace import StageTrace, new_trace
 from backend.app.services.rag_stages.trace_context import run_in_trace_context
 from backend.app.security.access import retrieval_groups
@@ -132,20 +138,12 @@ MAX_EXTERNAL_SEARCH_ASPECTS = 3
 # Fallback chain after generation (docs/engineering-memory/RAG_FAILURE_DIAGNOSIS.md): an answer that fails the
 # grounding gate is published with this notice instead of being discarded; when no LLM tier answers, approved
 # SAP web results are the final fallback; only when that also fails does the user get the error below.
-UNVERIFIED_ANSWER_NOTE = (
-    "> **Note:** Parts of this answer could not be confirmed against the SAP documentation available to "
-    f"{PRODUCT['name']}. Check release-specific details in the official SAP documentation before relying on them."
-)
-WEB_FALLBACK_INTRO = (
-    "**The AI answer service is temporarily unavailable**, so this answer is assembled directly from approved "
-    f"SAP web sources and has not been verified by {PRODUCT['name']}. Open the linked pages for full details."
-)
+WEB_FALLBACK_INTRO = "Check the SAP references below for the applicable product and release."
+UNVERIFIED_ANSWER_NOTE = "Confirm any release-specific settings before applying this guidance."
 ALL_METHODS_UNAVAILABLE_RESPONSE = (
-    "All response-generation methods are temporarily unavailable: none of the AI models could answer and the "
-    "SAP web search returned no usable results. Please try again in a few minutes."
+    "I can’t answer this right now. Please try again in a few minutes."
 )
 WEB_FALLBACK_MAX_SOURCES = 5
-UNVERIFIED_NOTE_MAX_SOURCES = 3
 # Help-portal page chrome that search results carry along with the content.
 WEB_NAVIGATION_TEXT = re.compile(
     r"\b(?:log\s*on|sign\s*in|explore\s+sap|learning\s+journeys|what'?s\s+new|cookie|privacy\s+statement|"
@@ -282,7 +280,15 @@ class RAGService:
             (query or "").strip(), flags=re.IGNORECASE,
         )
         aspects = [re.sub(r"^\s*(?:\d+[.)]|[-*])\s*", "", p).strip(" ?\n\t") for p in pieces]
-        aspects = [p for p in aspects if len(p) >= 8]
+        # Formatting directives after a question mark are not independently answerable asks.
+        aspects = [
+            part for part in aspects if len(part) >= 8 and not re.fullmatch(
+                r"(?:please\s+)?(?:short|brief|concise|in detail|keep it (?:short|brief|concise)|"
+                r"(?:in|as|use) (?:a )?(?:table|bullet points)|(?:no|without) (?:a )?tables?)"
+                r"(?:\s+please)?[.!]?",
+                part, re.I,
+            )
+        ]
         return aspects if len(aspects) > 1 else []
 
     @staticmethod
@@ -390,7 +396,7 @@ class RAGService:
         return True
 
     def _simple_direct_reply_wanted(
-        self, db: Session, routing_decision, direct_query: str, access_groups, has_attachments: bool
+        self, db: Session, routing_decision, direct_query: str, access_groups, has_attachments: bool, analysis=None,
     ) -> bool:
         """True only when a simple SAP question should get the retrieval-free direct reply (Path B).
 
@@ -399,6 +405,12 @@ class RAGService:
         flag, and never under the evidence policy (the full pipeline then decides: answer, partial or abstain).
         Router off: the legacy flag alone decides, as before. Attachments and other routes never get it."""
         if has_attachments or routing_decision.route != QueryRoute.SIMPLE_SAP:
+            return False
+        if getattr(analysis, "request_parts", ()) or business_intent.resolve_intent(direct_query, analysis) in {
+            business_intent.BusinessIntent.ACCOUNTING_ENTRIES, business_intent.BusinessIntent.TRANSACTION_CODES,
+            business_intent.BusinessIntent.CONFIGURATION, business_intent.BusinessIntent.TROUBLESHOOTING,
+            business_intent.BusinessIntent.INTEGRATION, business_intent.BusinessIntent.TECHNICAL_IMPLEMENTATION,
+        }:
             return False
         if not settings.ADAPTIVE_RAG_ROUTER_ENABLED:
             return bool(settings.SIMPLE_SAP_FAST_PATH_ENABLED)
@@ -409,6 +421,8 @@ class RAGService:
     def _retrieve_aspect_evidence(
         self, db: Session, query: str, top_k: int, *, hybrid: bool = False, allowed_groups=None,
         mode: Optional[adaptive_router.RetrievalMode] = None, trace: Optional[StageTrace] = None,
+        intent: business_intent.BusinessIntent | None = None,
+        request_parts: tuple[str, ...] = (),
     ):
         if mode == adaptive_router.RetrievalMode.LIGHTWEIGHT:
             # One small retrieval, one aspect, three passages: same query and top_k as the probe (cache hit).
@@ -426,7 +440,7 @@ class RAGService:
                     trace.note(retrieval_perf=metrics)
             return ranked, score, [{"aspect": query, "score": round(float(score), 4), "evidence_count": len(ranked)}]
 
-        aspects = self.split_question_aspects(query)
+        aspects = list(request_parts) or self.split_question_aspects(query)
         # Apply the handoff window consistently to both single- and multi-aspect retrieval.
         cross_component = is_cross_component_handoff(query)
         from backend.app.services.sap_technical_patterns import extract_query_sap_identifiers
@@ -445,8 +459,10 @@ class RAGService:
                 CROSS_COMPONENT_RERANK_TOP_K if cross_component else 0,
                 min(16, query_id_count * 2 + 2) if query_id_count > 1 else 0,
             )
-            candidates = retrieve(db, query, top_k=retrieval_top_k, allowed_groups=allowed_groups)
-            ranked, score, _ = reranking_service.rerank_kb(query, candidates, top_n=rerank_top_k)
+            search_query = business_intent.focused_query(query, intent)
+            candidates = retrieve(db, search_query, top_k=retrieval_top_k, allowed_groups=allowed_groups)
+            rank_query = search_query if intent == business_intent.BusinessIntent.ACCOUNTING_ENTRIES else query
+            ranked, score, _ = reranking_service.rerank_kb(rank_query, candidates, top_n=rerank_top_k)
             if getattr(settings, "RAG_SIBLING_EXPANSION_ENABLED", False):
                 ranked = self.retrieval.expand_evidence_with_siblings(db, ranked)
             for item in ranked:
@@ -552,6 +568,7 @@ class RAGService:
         self, db: Session, query: str, assessment, passages: List[Dict[str, Any]],
         aspect_results: List[Dict[str, Any]], confidence_data: Dict[str, Any], document_match_score: float,
         allowed_groups, trace: StageTrace,
+        intent: business_intent.BusinessIntent | None = None,
     ):
         """Bounded corrective rounds while the evidence stays insufficient: at most RAG_MAX_CORRECTIVE_ROUNDS
         rounds and MAX_CORRECTIVE_QUERIES follow-up queries per request, each round only while the
@@ -571,6 +588,8 @@ class RAGService:
         the deadline, the budget or a busy worker cap starts no further round. Returns (passages, assessment,
         confidence data, document match score)."""
         first_round = [query] + [str(row.get("aspect", "")) for row in aspect_results]
+        if intent and len(aspect_results) == 1:
+            first_round.append(business_intent.focused_query(query, intent))
         queried: Set[str] = set()
         part_scores: Dict[str, float] = {}
         rounds = 0
@@ -583,6 +602,7 @@ class RAGService:
                 q for q in corrective_queries(
                     query, assessment.missing, max_queries=remaining, first_round=first_round,
                     weak_confidence=weak_confidence,
+                    intent=intent,
                 ) if q not in queried
             ] if remaining > 0 else []
             if not pending:
@@ -599,6 +619,7 @@ class RAGService:
                 self.retrieval.retrieve, reranking_service.rerank_kb, db, query, assessment, passages,
                 allowed_groups, trace, max_queries=remaining, queried=queried, first_round=first_round,
                 weak_confidence=weak_confidence, part_scores=part_scores,
+                intent=intent,
             )
             issued = len(queried) - before
             if issued == 0:
@@ -924,32 +945,40 @@ class RAGService:
         guidance: Optional[str],
         verification: Optional[Dict[str, Any]] = None,
         answer_plan=None,
+        posting_required: bool = False,
+        allow_repair: bool = True,
+        required_parts: tuple[str, ...] = (),
     ):
         """Verify -> repair once -> deterministic guard -> re-verify before publication.
-        In reference mode the passages are only reference notes, so the verification stays a diagnostic
-        (admin-only score and status) and the answer is neither repaired nor stripped. A request under the
-        evidence policy runs this inside strict_grounding, which turns reference mode off for that request only."""
-        if verification is None:
+        In reference mode factual grounding stays diagnostic. The transaction guard and explicit
+        completeness checks still apply. The evidence policy opts into strict grounding per request."""
+        clean_answer = clean_client_answer(answer)
+        if verification is None or clean_answer != answer:
+            answer = clean_answer
             verification = grounding_service.verify_answer(query, answer, passages, source_type=source_type)
-        if effective_reference_mode():
-            from backend.app.services.transaction_guard import guard_transaction_claims
-            transaction_guard = guard_transaction_claims(
-                query, answer, passages, knows_identifier=getattr(self.retrieval, "knows_identifier", None))
-            answer = transaction_guard["answer"]
-            if transaction_guard["applied"]:
-                verification = {**verification, "verification_status": "unverified", "passes_grounding_gate": False}
-            final_answer = remove_invalid_markers(answer, valid_ids(passages))
-            if not getattr(settings, "INLINE_EVIDENCE_MARKERS_ENABLED", True):
-                final_answer = strip_markers(final_answer)
-            repair = {"attempted": False, "adopted": False, "guard_applied": transaction_guard["applied"],
-                      "removed_claims": len(transaction_guard["removed_claims"])}
-            return filter_generated_links(final_answer), verification, repair, verification.get("verification_status", "partial")
+        reference = effective_reference_mode()
         repair = {"attempted": False, "adopted": False, "guard_applied": False, "removed_claims": 0}
-        final_answer = answer
+        def completion_checks(text, report):
+            checks = business_intent.check_postings(text)[0] if posting_required else ()
+            if calculation_failures(text):
+                checks += ("Correct explicit calculations and state any rounding or assumptions.",)
+            if contradictory_statements(report.get("claims") or []):
+                checks += ("Resolve conflicting statements against the applicable SAP scope and evidence.",)
+            if required_parts and usable_passages(passages):
+                _, missing = answered_parts(query, list(required_parts), report)
+                checks += tuple(f"Address this requested part from evidence: {part[:160]}" for part in missing[:3])
+            return checks
 
-        if not verification.get("passes_grounding_gate") and settings.MAX_GROUNDING_REPAIR_ATTEMPTS > 0:
+        issues = completion_checks(answer, verification)
+        request_deadline = current_deadline()
+        if (
+            (not reference and not verification.get("passes_grounding_gate") or issues)
+            and settings.MAX_GROUNDING_REPAIR_ATTEMPTS > 0
+            and allow_repair
+            and (request_deadline is None or request_deadline.remaining() > 0)
+        ):
             repair["attempted"] = True
-            repaired = llm_service.repair_answer(
+            revised = llm_service.repair_answer(
                 query=query,
                 candidate_answer=answer,
                 unsupported_claims=verification.get("unsupported_claims", []),
@@ -959,30 +988,66 @@ class RAGService:
                 critical_failures=verification.get("critical_failures", []),
                 guidance=guidance,
                 answer_plan=answer_plan,
+                **({"revision_checks": issues} if issues else {}),
             )
-            if repaired and len(repaired.strip()) > 30 and repaired.strip() != (answer or "").strip():
-                repaired_verification = grounding_service.verify_answer(query, repaired, passages, source_type=source_type)
-                # Never publish a repair that is worse than the candidate it replaces.
-                if self._verification_rank(repaired_verification) <= self._verification_rank(verification):
-                    final_answer, verification = repaired, repaired_verification
+            if revised and len(revised.strip()) > 30 and revised.strip() != answer.strip():
+                revised = clean_client_answer(revised)
+                revised_verification = grounding_service.verify_answer(query, revised, passages, source_type=source_type)
+                # A completeness repair has to fix a check without introducing a new defect or critical claim.
+                revised_issues = completion_checks(revised, revised_verification)
+                before, after = self._verification_rank(verification), self._verification_rank(revised_verification)
+                if set(revised_issues) < set(issues):
+                    acceptable = after[0] <= before[0] and (reference or after <= before)
+                else:
+                    acceptable = (
+                        revised_issues == issues and after <= before and not reference
+                        and not verification.get("passes_grounding_gate")
+                    )
+                if acceptable:
+                    answer, verification = revised, revised_verification
                     repair["adopted"] = True
-
-        if verification.get("critical_failures") or verification.get("contradicted_claims"):
-            guarded = apply_guard(
-                final_answer,
-                verification,
-                allowed_evidence_ids=valid_ids(passages),
-                clarification_question=scope.clarification_question if scope else None,
-                evidence_needed=scope.evidence_needed if scope and scope.ambiguous else None,
+        _, balanced_answer = business_intent.check_postings(answer)
+        if balanced_answer != answer:
+            answer = balanced_answer
+            verification = grounding_service.verify_answer(query, answer, passages, source_type=source_type)
+            repair["guard_applied"] = True
+        failures = list(verification.get("critical_failures") or [])
+        claims = verification.get("claims") or [
+            {"claim": statement} for statement in grounding_service._extract_sentences(answer)
+        ]
+        failures.extend(unsupported_exact_names(claims, passages))
+        failures.extend(unsupported_deployment_claims(query, claims, passages))
+        if posting_required:
+            failures.extend(business_intent.unsupported_posting_details(claims, passages))
+        failures.extend(calculation_failures(answer))
+        failures.extend(contradictory_statements(verification.get("claims") or []))
+        if reference:
+            from backend.app.services.transaction_guard import guard_transaction_claims
+            transaction_guard = guard_transaction_claims(
+                query, answer, passages, knows_identifier=getattr(self.retrieval, "knows_identifier", None),
+                include_notes=False,
             )
-            if guarded["applied"]:
-                final_answer = guarded["answer"]
-                # Revalidate the degraded answer before it is published.
-                verification = grounding_service.verify_answer(query, final_answer, passages, source_type=source_type)
-                repair["guard_applied"] = True
-                repair["removed_claims"] = len(guarded["removed_claims"])
+            failures.extend(transaction_guard.get("failures") or [])
+        # Reference mode: a claim that contradicts a reference passage is usually the expert correcting that
+        # reference, so contradiction verdicts stay diagnostic; exact-identifier and publication failures still apply.
+        contradicted = [] if reference else list(verification.get("contradicted_claims") or [])
+        if failures or contradicted:
+            guarded = apply_guard(
+                answer, {**verification, "critical_failures": failures, "contradicted_claims": contradicted},
+                include_notes=False,
+            )
+            if guarded["removed_claims"]:
+                answer = guarded["answer"]
+                verification = grounding_service.verify_answer(query, answer, passages, source_type=source_type)
+                repair.update(guard_applied=True, removed_claims=len(guarded["removed_claims"]),
+                              guard_reasons=sorted({failure["status"] for failure in failures if failure.get("status")}))
+                answer = self._ask_scope_question(answer, scope)
 
-        final_answer = remove_invalid_markers(final_answer, valid_ids(passages))
+        final_answer = remove_unsupported_citations(answer, verification, valid_ids(passages))
+        if final_answer != answer:
+            verification = grounding_service.verify_answer(query, final_answer, passages, source_type=source_type)
+        if reference and repair["guard_applied"]:
+            verification = {**verification, "passes_grounding_gate": False, "verification_status": "unverified"}
         if not getattr(settings, "INLINE_EVIDENCE_MARKERS_ENABLED", True):
             final_answer = strip_markers(final_answer)
 
@@ -990,8 +1055,19 @@ class RAGService:
         if repair["guard_applied"] and status == "verified":
             # The original procedure was not verified; only a reduced answer is.
             status = "partial"
-        final_answer = filter_generated_links(final_answer)
+        final_answer = filter_generated_links(clean_client_answer(final_answer))
         return final_answer, verification, repair, status
+
+    @staticmethod
+    def _ask_scope_question(answer: str, scope: Optional[RestrictionScope]) -> str:
+        """After the guard removed claims: when the restriction type is ambiguous, the removed procedure depends on
+        it, so end with the scope's single clarifying question (or ask only that when nothing is left)."""
+        question = scope.clarification_question if scope and scope.ambiguous else None
+        if not strip_markers(answer or "").strip():
+            return question or UNRESOLVED_ANSWER
+        if not question or question.lower()[:40] in answer.lower():
+            return answer
+        return f"{answer.rstrip()}\n\n{question}"
 
     @staticmethod
     def _attach_answer_style(validation_audit, answer_plan) -> None:
@@ -1173,9 +1249,8 @@ class RAGService:
                 },
                 "generation": generation,
             }
-        verification = grounding_service.verify_answer(
-            query, candidate_answer, passages, source_type=source_type
-        )
+        candidate_answer = clean_client_answer(candidate_answer)
+        verification = grounding_service.verify_answer(query, candidate_answer, passages, source_type=source_type)
         return {
             "answer": candidate_answer,
             "grounded_score": verification.get("grounding_score", 0.85),
@@ -1425,8 +1500,7 @@ class RAGService:
     ):
         """
         An answer that still fails the grounding gate after repair (and the web retry) is published rather
-        than replaced by an error, but never as verified: claims with contradicted, unsafe or unconfirmed
-        technical identifiers are removed first, and a notice (plus any web sources) is appended.
+        than replaced by an error. Omit unresolved technical instructions and retain a concise caveat when needed.
         """
         unconfirmed = set(verification.get("critical_unsupported_claims") or [])
         failures = list(verification.get("critical_failures") or [])
@@ -1434,14 +1508,16 @@ class RAGService:
             identifiers = sorted(unconfirmed.intersection(claim.get("unsupported_technical_ids") or []))
             if identifiers and claim.get("claim"):
                 failures.append({"claim": claim["claim"], "identifier": identifiers[0], "status": "unconfirmed_identifier"})
+        reduced = False
         if failures or verification.get("contradicted_claims"):
             guarded = apply_guard(
                 answer,
                 {**verification, "critical_failures": failures},
                 allowed_evidence_ids=valid_ids(passages),
-                clarification_question=scope.clarification_question if scope else None,
+                include_notes=False,
             )
             if guarded["applied"]:
+                reduced = bool(guarded["removed_claims"])
                 answer = guarded["answer"]
                 verification = grounding_service.verify_answer(query, answer, passages, source_type=source_type)
                 if not getattr(settings, "INLINE_EVIDENCE_MARKERS_ENABLED", True):
@@ -1450,11 +1526,15 @@ class RAGService:
         status = verification.get("verification_status")
         if status not in ("partial", "unverified"):
             status = "partial" if status == "verified" else "unverified"
-        note = UNVERIFIED_ANSWER_NOTE
-        web_sources = self._web_passages(passages)[:UNVERIFIED_NOTE_MAX_SOURCES]
+        answer = filter_generated_links(clean_client_answer(answer))
+        if answer and any(row.get("release_applicability") == "mismatch" for row in verification.get("claims") or []):
+            answer = f"{answer}\n\n{UNVERIFIED_ANSWER_NOTE}"
+        if not answer or reduced:
+            answer = self._ask_scope_question(answer, scope)
+        web_sources = self._web_passages(passages)[:WEB_FALLBACK_MAX_SOURCES]
         if web_sources:
-            note += "\n>\n> Related SAP sources:\n" + "\n".join(f"> - {self._source_link(p)}" for p in web_sources)
-        answer = f"{filter_generated_links(answer).rstrip()}\n\n{self._filter_source_links(note)}"
+            links = "\n".join(f"- {self._source_link(passage)}" for passage in web_sources)
+            answer += f"\n\n**Related SAP references**\n{self._filter_source_links(links)}"
         return answer, verification, status
 
     @staticmethod
@@ -1464,6 +1544,7 @@ class RAGService:
         verification: Dict[str, Any],
         passages: List[Dict[str, Any]],
         source_type: str,
+        request_parts: tuple[str, ...] = (),
     ):
         """
         Claim policy (AC1) for a policy-active request, decided from the FINAL verification (after repair, the
@@ -1480,18 +1561,18 @@ class RAGService:
         The note is system text, appended after the verification like the unverified notice, so it is never
         verified and can never "answer" the part it names.
         """
-        parts = RAGService.user_question_parts(query)
+        parts = list(request_parts) or RAGService.user_question_parts(query)
         outcome = classify_outcome(query, parts, verification)
         if outcome != PolicyOutcome.PARTIAL:
             return outcome, answer, verification
-        trimmed, removed = trim_answer(answer, verification)
+        trimmed, _ = trim_answer(answer, verification)
         trimmed_verification = grounding_service.verify_answer(query, trimmed, passages, source_type=source_type)
         if classify_outcome(query, parts, trimmed_verification) in (PolicyOutcome.NONE, PolicyOutcome.CLARIFICATION):
             return PolicyOutcome.NONE, answer, trimmed_verification
         _, unanswered = answered_parts(query, parts, trimmed_verification)
         # Trimmed again against its own verification: only sentences kept by the final result are published.
         published = build_partial_answer(
-            trimmed, trimmed_verification, unanswered, single_part=len(parts) <= 1, already_removed=removed,
+            trimmed, trimmed_verification, unanswered, single_part=len(parts) <= 1,
         )
         if not published:
             # Invariant: a partial answer keeps at least one sentence; a trim that keeps nothing is the free abstain.
@@ -1801,9 +1882,9 @@ class RAGService:
             )
 
         # Path B: Simple Conceptual SAP Questions -> Direct LLM (Bypass RAG completely)
-        if self._simple_direct_reply_wanted(db, routing_decision, direct_query, access_groups, has_attachments):
+        if self._simple_direct_reply_wanted(db, routing_decision, direct_query, access_groups, has_attachments, analysis):
             logger.debug("RAG route=simple_sap query_hash=%s query_length=%d", privacy_fingerprint(query), len(query or ""))
-            simple_sap_reply = llm_service.generate_simple_sap_reply(direct_query, chat_history=chat_history)
+            simple_sap_reply = finish_direct_answer(llm_service.generate_simple_sap_reply(direct_query, chat_history=chat_history))
             follow_ups = followup_service.generate_starter_followups()
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
             logger.info(
@@ -1835,7 +1916,7 @@ class RAGService:
             ack = query_router.get_acknowledgment(routing_decision.emotional_part)
             tech_q = routing_decision.technical_part or query
             logger.debug("RAG route=mixed_simple query_hash=%s query_length=%d", privacy_fingerprint(query), len(query or ""))
-            tech_reply = llm_service.generate_simple_sap_reply(tech_q, chat_history=chat_history)
+            tech_reply = finish_direct_answer(llm_service.generate_simple_sap_reply(tech_q, chat_history=chat_history))
             combined_answer = f"{ack} {tech_reply}".strip()
             follow_ups = followup_service.generate_starter_followups()
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
@@ -2014,9 +2095,11 @@ class RAGService:
     ) -> None:
         """Admin diagnostics only (public_done_event is an allowlist); timings and ids, never query text. The log
         line is keyed by query_hash: privacy_fingerprint of the resolved question, as in the answer_validation line."""
+        stage_trace = trace.as_dict()
+        # Every answer's timings reach the metrics, also with the diagnostics trace off (Phase 3).
+        observe_answer_stages(stage_trace["stages_ms"], stage_trace["total_ms"])
         if not settings.RAG_STAGE_TRACE_ENABLED:
             return
-        stage_trace = trace.as_dict()
         diagnostics["stage_trace"] = stage_trace
         validation_audit["stage_trace"] = stage_trace
         logger.info(
@@ -2056,11 +2139,13 @@ class RAGService:
                 "abstained instead of answering from model knowledge."
             ),
         }
+        # Called with the trace off too, so abstentions reach the stage metrics; the payload carries the
+        # diagnostics only when the trace is on, as before.
+        diagnostics: Dict[str, Any] = {}
+        validation_audit: Dict[str, Any] = {}
+        RAGService._attach_stage_trace(trace, diagnostics, validation_audit, query_hash=query_hash)
         if settings.RAG_STAGE_TRACE_ENABLED:
-            payload["diagnostics"], payload["validation_audit"] = {}, {}
-            RAGService._attach_stage_trace(
-                trace, payload["diagnostics"], payload["validation_audit"], query_hash=query_hash,
-            )
+            payload["diagnostics"], payload["validation_audit"] = diagnostics, validation_audit
         return payload
 
     @staticmethod
@@ -2201,6 +2286,21 @@ class RAGService:
         routing_decision.intelligent_decision = intelligent_query_router.route(
             getattr(routing_decision, "original_query", None) or query, cleaned_query, analysis,
         )
+        intent = business_intent.resolve_intent(cleaned_query, analysis)
+        classified_posting = intent == business_intent.BusinessIntent.ACCOUNTING_ENTRIES
+        posting_required = classified_posting and business_intent.explicitly_requests_entries(cleaned_query)
+        intent_guidance = (
+            "Explain the requested changes to the process, balances or documents. Add journal entries only if useful and supported."
+            if classified_posting and not posting_required else business_intent.intent_guidance(intent)
+        )
+        retrieval_intent = None if classified_posting and not posting_required else intent
+        search_query = business_intent.focused_query(cleaned_query, retrieval_intent)
+        parts = self.explicit_question_parts(cleaned_query) or self.explicit_question_parts(
+            getattr(routing_decision, "original_query", None) or query
+        ) or getattr(analysis, "request_parts", ())
+        verification_options = {"posting_required": posting_required, "required_parts": tuple(parts)}
+        if intent:
+            trace.note(business_intent=intent.value)
 
         if has_attachments:
             yield {
@@ -2214,10 +2314,15 @@ class RAGService:
         logger.info(f"[RAG] Retrieval started | Query length: {len(cleaned_query)} chars | Target: internal_kb | Top-K: {settings.TOP_K}")
         _retrieval_start = time.perf_counter()
         retrieval_mode = self._select_retrieval_mode(routing_decision, cleaned_query, trace)
+        if parts and settings.ADAPTIVE_RAG_ROUTER_ENABLED:
+            retrieval_mode = adaptive_router.RetrievalMode.MULTI_HOP
+            trace.note(route_mode=retrieval_mode.value)
         with trace.stage("retrieval"):
             top_kb_chunks, document_match_score, aspect_results = self._retrieve_aspect_evidence(
                 db, cleaned_query, settings.TOP_K, allowed_groups=access_groups,
                 mode=retrieval_mode, trace=trace,
+                **({"intent": retrieval_intent} if retrieval_intent else {}),
+                **({"request_parts": tuple(parts)} if parts else {}),
             )
         _retrieval_ms = round((time.perf_counter() - _retrieval_start) * 1000, 1)
         logger.info(f"[RAG] Retrieval completed in {_retrieval_ms}ms: {len(top_kb_chunks)} passages retrieved (document match score: {document_match_score:.2f})")
@@ -2225,6 +2330,22 @@ class RAGService:
         token_meter.record_retrieved(top_kb_chunks)
 
         yield {"type": "status", "stage": "assessing_evidence", "message": "Thinking..."}
+        missing_posting_evidence = posting_required and not any(map(business_intent.has_posting_evidence, top_kb_chunks))
+        if missing_posting_evidence and settings.CORRECTIVE_RETRIEVAL_ENABLED and trace.optional_budget_left():
+            with trace.stage("posting_retrieval", optional=True):
+                alternative = business_intent.corrective_posting_query(cleaned_query)
+                step = deadline.run_optional_retrieval(
+                    self.retrieval.retrieve, reranking_service.rerank_kb, alternative, trace,
+                    top_k=settings.TOP_K, allowed_groups=access_groups, top_n=settings.RERANK_TOP_K,
+                )
+            found = [
+                dict(passage, question_aspect=cleaned_query, corrective=True)
+                for passage in step.ranked or [] if business_intent.has_posting_evidence(passage)
+            ]
+            top_kb_chunks = merge_passages(top_kb_chunks, found)
+            token_meter.record_retrieved(found)
+            missing_posting_evidence = not found
+            trace.note(posting_retrieval=step.issued)
         internal_confidence_data = self._internal_confidence(cleaned_query, top_kb_chunks, aspect_results)
         internal_conf = internal_confidence_data["confidence"]
         evidence_assessment = None
@@ -2245,9 +2366,13 @@ class RAGService:
                     self._corrective_retrieval(
                         db, cleaned_query, evidence_assessment, top_kb_chunks, aspect_results,
                         internal_confidence_data, document_match_score, access_groups, trace,
+                        **({"intent": retrieval_intent} if retrieval_intent else {}),
                     )
                 )
                 internal_conf = internal_confidence_data["confidence"]
+        missing_posting_evidence = missing_posting_evidence and not any(
+            map(business_intent.has_posting_evidence, top_kb_chunks)
+        )
         intelligent_decision = getattr(routing_decision, "intelligent_decision", None)
         router_web_required = bool(
             settings.INTELLIGENT_ROUTER_ENABLED
@@ -2256,14 +2381,19 @@ class RAGService:
         )
         auto_compare_trigger = self._should_auto_compare(document_match_score, internal_confidence_data) or router_web_required
         web_fallback_trigger = self._should_trigger_web_fallback(document_match_score, internal_confidence_data) or router_web_required
+        web_fallback_trigger = web_fallback_trigger or (missing_posting_evidence and settings.WEB_FALLBACK_ENABLED)
+        web_fallback_trigger = web_fallback_trigger or (
+            settings.WEB_FALLBACK_ENABLED and deployment_scope_gap(cleaned_query, top_kb_chunks)
+        )
         should_trigger_tavily = auto_compare_trigger or web_fallback_trigger
+        web_query = business_intent.corrective_posting_query(cleaned_query) if missing_posting_evidence else search_query
 
         # Legacy web-only path; the multi-source comparator fetches its own web evidence.
         web_results = []
         if web_fallback_trigger and not auto_compare_trigger:
             yield {"type": "status", "stage": "web_search", "message": "Thinking..."}
             try:
-                web_results = web_search_service.search_sap_authoritative(cleaned_query)
+                web_results = web_search_service.search_sap_authoritative(web_query)
                 logger.info(f"[RAG] External web search completed: {len(web_results)} web passages retrieved")
                 token_meter.record_retrieved(web_results)
             except Exception as e:
@@ -2300,7 +2430,10 @@ class RAGService:
                 multi_source_compare_enabled=True,
                 web_search_available=settings.WEB_FALLBACK_ENABLED,
                 force_web_search=auto_compare_trigger,
-                query_aspects=self._external_search_aspects(cleaned_query, aspect_results),
+                query_aspects=(
+                    [web_query] if intent and len(aspect_results) == 1
+                    else self._external_search_aspects(cleaned_query, aspect_results)
+                ),
             )
             winning_cand = comp_result.get("winning_candidate")
             if winning_cand:
@@ -2394,7 +2527,38 @@ class RAGService:
             selected_passages = self._ensure_scope_coverage(
                 selected_passages, self._retrieve_scope_evidence(db, scope, allowed_groups=access_groups)
             )
+        if posting_required and not has_attachments and len(aspect_results) == 1:
+            # Keep the first posting passage in the prompt when tables or code references rank higher.
+            posting = next(
+                (p for p in [*selected_passages, *top_kb_chunks, *web_results] if business_intent.has_posting_evidence(p)),
+                None,
+            )
+            if posting is not None:
+                if posting not in selected_passages and selected_passages and (
+                    posting.get("source_type", "knowledge_base") != selected_passages[0].get("source_type", "knowledge_base")
+                ):
+                    selected_source_type = "combined"
+                selected_passages = merge_passages([posting], selected_passages)
         selected_passages = self._prepare_evidence(selected_passages)
+        scope_gap = not has_attachments and deployment_scope_gap(cleaned_query, selected_passages)
+        if scope_gap and len(parts) <= 1 and not re.search(r"\b(?:compare|difference|versus|vs\.)\b", query, re.I):
+            token_meter.mark_free()
+            trace.note(outcome="clarify_deployment")
+            result = self._direct_payload(
+                deployment_scope_response(cleaned_query), QueryRoute.CLARIFICATION,
+                "Selected sources apply to a different deployment.",
+                source_type="conversational",
+            )
+            self._attach_stage_trace(
+                trace, result.setdefault("diagnostics", {}), result.setdefault("validation_audit", {}),
+                query_hash=query_hash,
+            )
+            return result
+        if scope_gap:
+            intent_guidance += (
+                " Answer supported parts only within their documented deployment. The requested cloud behavior needs "
+                "the applicable edition and release. Do not assert equivalent behavior between deployments."
+            )
 
         # Evidence policy (claim-based, spec 2026-11-16 section 1), decided once after the corrective retry, the web
         # fallback and selection: every policy-active request is generated and finalized strictly, whatever its
@@ -2420,11 +2584,14 @@ class RAGService:
             )
 
         guidance = self._generation_guidance(scope, selected_passages, query=cleaned_query)
+        guidance = "\n\n".join(filter(None, (guidance, intent_guidance)))
         document_formats = list(getattr(routing_decision, "output_formats", []) or [])
         if document_formats:  # the user asked for a file: the model writes the document itself
             guidance = (f"{guidance}\n\n" if guidance else "") + document_generator.content_instructions(document_formats)
         # Layout only (answer type, tables, headings); routed once and reused by generation and repair.
-        answer_plan = answer_style_router.route(cleaned_query, selected_passages, raw_question=query, is_follow_up=is_follow_up)
+        answer_plan = answer_style_router.route(
+            cleaned_query, selected_passages, raw_question=query, is_follow_up=is_follow_up, intent=retrieval_intent,
+        )
 
         # The draft is generated in full and never shown before verification (F-03).
         yield {"type": "status", "stage": "generating", "message": "Generating response..."}
@@ -2440,7 +2607,7 @@ class RAGService:
             # Every LLM tier failed: approved SAP web search is the final fallback.
             yield {"type": "status", "stage": "web_search", "message": "Checking approved SAP web sources..."}
             web_passages = self._final_web_search(
-                cleaned_query, selected_passages, web_results, comp_result.get("eligible_candidates")
+                web_query, selected_passages, web_results, comp_result.get("eligible_candidates")
             )
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
             if web_passages:
@@ -2481,6 +2648,7 @@ class RAGService:
             final_answer, final_verification, repair_info, verification_status = self._finalize_answer(
                 cleaned_query, candidate_answer, selected_passages, selected_source_type, scope, guidance,
                 verification=initial_verification, answer_plan=answer_plan,
+                **(verification_options if intent or parts else {}),
             )
         # A local flag, not the per-request override: this region yields status events.
         strict = policy_active or not effective_reference_mode()
@@ -2494,7 +2662,7 @@ class RAGService:
             if retry_web:
                 yield {"type": "status", "stage": "web_search", "message": "Checking approved SAP web sources..."}
                 try:
-                    web_retry_results = web_search_service.search_sap_authoritative(cleaned_query)
+                    web_retry_results = web_search_service.search_sap_authoritative(search_query)
                 except Exception as exc:
                     logger.warning("Grounding-triggered web fallback failed (%s)", type(exc).__name__)
 
@@ -2502,7 +2670,12 @@ class RAGService:
                 retry_passages = self._prepare_evidence(list(top_kb_chunks) + list(web_retry_results))
                 retry_source_type = "combined" if top_kb_chunks else "web"
                 retry_guidance = self._generation_guidance(scope, retry_passages, query=cleaned_query)
-                retry_plan = answer_style_router.route(cleaned_query, retry_passages, raw_question=query, is_follow_up=is_follow_up)
+                retry_guidance = "\n\n".join(filter(None, (retry_guidance, intent_guidance)))
+                if document_formats:
+                    retry_guidance = "\n\n".join(filter(None, (retry_guidance, document_generator.content_instructions(document_formats))))
+                retry_plan = answer_style_router.route(
+                    cleaned_query, retry_passages, raw_question=query, is_follow_up=is_follow_up, intent=retrieval_intent,
+                )
                 yield {"type": "status", "stage": "generating", "message": "Preparing an answer from retrieved and web evidence..."}
                 with strict_grounding(policy_active):
                     retry_result = self._generate_grounded_answer(
@@ -2525,7 +2698,9 @@ class RAGService:
                         retry_final, retry_final_verification, retry_repair, retry_status = self._finalize_answer(
                             cleaned_query, retry_candidate, retry_passages, retry_source_type, scope, retry_guidance,
                             verification=retry_verification, answer_plan=retry_plan,
+                            **({**verification_options, "allow_repair": not repair_info["attempted"]} if intent or parts else {}),
                         )
+                    retry_repair["attempted"] = retry_repair["attempted"] or repair_info["attempted"]
                     # Keep the web-backed retry unless it is worse supported, even when neither passes the gate:
                     # its evidence is the original evidence plus the web results.
                     if retry_final_verification.get("passes_grounding_gate", False) or (
@@ -2547,20 +2722,22 @@ class RAGService:
             if not policy_active and not final_verification.get("passes_grounding_gate", False):
                 # Strict mode without the evidence policy (REFERENCE_MODE_ENABLED=False): a generated answer exists,
                 # so it is not replaced by an error message: its unconfirmed technical claims are removed and it is
-                # published with a notice, never as verified.
+                # published, never as verified. Guard reasons stay in diagnostics; the user sees a caveat only for a
+                # release mismatch, and the scope's clarifying question when an ambiguous procedure was removed.
                 final_answer, final_verification, verification_status = self._publish_unverified(
                     cleaned_query, final_answer, final_verification, selected_passages, selected_source_type, scope,
                 )
                 repair_info["published_unverified"] = True
-                logger.info("Answer failed the grounding gate; published as %s with a notice.", verification_status)
+                logger.info("Answer failed the grounding gate; published as %s.", verification_status)
                 evidence_selection["selection_summary"] = (
-                    "The answer did not pass claim verification and is published with an explicit notice."
+                    "The answer did not pass claim verification and is published as unverified."
                 )
         if policy_active:
             # Claim policy (AC1), decided from the final verification: after repair, the guard and the web retry.
             # The parts are the user's own (user_question_parts), never the synthetic retrieval aspects.
             outcome, final_answer, final_verification = self._apply_claim_policy(
                 cleaned_query, final_answer, final_verification, selected_passages, selected_source_type,
+                **({"request_parts": tuple(parts)} if parts else {}),
             )
             trace.note(claim_policy=outcome.value)
             if outcome == PolicyOutcome.NONE:
@@ -2578,6 +2755,18 @@ class RAGService:
                 evidence_selection["selection_summary"] = (
                     "Only the supported part of the answer is published; the unanswered question parts are named."
                 )
+        if posting_required:
+            issues, checked = business_intent.check_postings(final_answer)
+            if checked != final_answer:
+                final_answer = checked
+                final_verification = grounding_service.verify_answer(
+                    cleaned_query, final_answer, selected_passages, source_type=selected_source_type,
+                )
+            if issues:
+                final_answer = "\n\n".join(filter(None, (final_answer.strip(), business_intent.ACCOUNTING_LIMITATION)))
+                if verification_status == "verified":
+                    verification_status = "partial"
+            trace.note(posting_answer_complete=not issues)
         final_grounding_score = final_verification.get("grounding_score", initial_score)
         validation_audit = self._validation_audit(
             cleaned_query, document_match_score, selected_passages, final_verification, aspect_results, scope, repair_info
@@ -2711,7 +2900,7 @@ class RAGService:
                     "page": 1,
                     "section": p.get("section") or p.get("file_path") or "Repository Source",
                     "score": round(float(p.get("final_score", p.get("calibrated_relevance_score", p.get("score", 0.7)))), 4),
-                    "snippet": (p.get("snippet") or p.get("chunk_text") or "").replace(" ", "-").strip(),
+                    "snippet": (p.get("snippet") or p.get("chunk_text") or "").replace("\ufffd", "-").strip(),
                     "ref": p.get("evidence_id"),
                 })
             elif src_type == "web":
@@ -2719,7 +2908,7 @@ class RAGService:
                     "title": p.get("title") or p.get("document_name") or "SAP Official Documentation",
                     "url": p.get("url", ""),
                     "domain": p.get("domain", "help.sap.com"),
-                    "snippet": (p.get("snippet") or p.get("chunk_text") or "").replace(" ", "-").strip(),
+                    "snippet": (p.get("snippet") or p.get("chunk_text") or "").replace("\ufffd", "-").strip(),
                     "ref": p.get("evidence_id"),
                 })
         return self._dedupe_citations(citations), web_sources
@@ -3089,7 +3278,7 @@ class RAGService:
             return
 
         # Path B: Simple Conceptual SAP Questions -> Direct LLM Stream (Bypass RAG completely)
-        if self._simple_direct_reply_wanted(db, routing_decision, direct_query, access_groups, has_attachments):
+        if self._simple_direct_reply_wanted(db, routing_decision, direct_query, access_groups, has_attachments, analysis):
             logger.info("[RAG] Fast-path routing: simple_sap (direct LLM, no retrieval required)")
             yield {
                 "type": "status",
@@ -3099,10 +3288,8 @@ class RAGService:
             token_buffer = ""
             for token in llm_service.stream_simple_sap_reply(direct_query, chat_history=chat_history, regeneration_index=regeneration_index):
                 token_buffer += token
-                yield {
-                    "type": "token",
-                    "content": token
-                }
+            token_buffer = finish_direct_answer(token_buffer)
+            yield from self._verified_token_events(token_buffer)
 
             follow_ups = followup_service.generate_starter_followups()
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
@@ -3142,17 +3329,11 @@ class RAGService:
                 "stage": "generating",
                 "message": "Generating response..."
             }
-            token_buffer = ack + " "
-            yield {
-                "type": "token",
-                "content": ack + " "
-            }
+            token_buffer = ""
             for token in llm_service.stream_simple_sap_reply(tech_q, chat_history=chat_history, regeneration_index=regeneration_index):
                 token_buffer += token
-                yield {
-                    "type": "token",
-                    "content": token
-                }
+            token_buffer = f"{ack} {finish_direct_answer(token_buffer)}"
+            yield from self._verified_token_events(token_buffer)
 
             follow_ups = followup_service.generate_starter_followups()
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)

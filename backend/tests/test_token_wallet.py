@@ -2,7 +2,7 @@
 consumed, 0 blocks new questions."""
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 
@@ -123,18 +123,18 @@ def test_the_wallet_refills_to_the_allowance_every_three_days():
             token_wallet.refill_if_due(db, row)  # first touch starts the 3-day window, balance untouched
             first_window = row.token_refill_at
             assert first_window is not None
-            assert timedelta(days=2, hours=23) < first_window - datetime.utcnow() <= timedelta(days=3)
+            assert timedelta(days=2, hours=23) < first_window - datetime.now(timezone.utc).replace(tzinfo=None) <= timedelta(days=3)
 
             token_wallet.charge(db, user.id, 400_000 * token_wallet.MILLI)  # many answers' worth
             db.refresh(row)
             token_wallet.refill_if_due(db, row)  # window still open: nothing changes
             assert row.token_balance_milli == ALLOWANCE_MILLI - 400_000_000 and row.token_refill_at == first_window
 
-            row.token_refill_at = datetime.utcnow() - timedelta(minutes=1)  # three days pass
+            row.token_refill_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)  # three days pass
             db.commit()
             token_wallet.refill_if_due(db, row)
             assert row.token_balance_milli == ALLOWANCE_MILLI  # back to 1,000,000, not 1,600,000: no pile-up
-            assert row.token_refill_at > datetime.utcnow() + timedelta(days=2)
+            assert row.token_refill_at > datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=2)
     finally:
         fx.cleanup()
 
@@ -145,7 +145,7 @@ def test_an_empty_wallet_is_blocked_until_the_refill_date_then_answers_again():
         user = fx.user()
         with SessionLocal() as db:
             db.query(User).filter(User.id == user.id).update(
-                {"token_balance_milli": 0, "token_refill_at": datetime.utcnow() + timedelta(days=1)})
+                {"token_balance_milli": 0, "token_refill_at": datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=1)})
             db.commit()
         chat = client.post("/api/chats", headers=headers_for(user.id), json={"title": "t"}).json()
         url = f"/api/chats/{chat['id']}/messages/stream"
@@ -153,7 +153,7 @@ def test_an_empty_wallet_is_blocked_until_the_refill_date_then_answers_again():
         assert client.post(url, headers=headers_for(user.id), json=body).status_code == 402
 
         with SessionLocal() as db:
-            db.query(User).filter(User.id == user.id).update({"token_refill_at": datetime.utcnow() - timedelta(minutes=1)})
+            db.query(User).filter(User.id == user.id).update({"token_refill_at": datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)})
             db.commit()
         me = client.get("/api/auth/me", headers=headers_for(user.id)).json()
         assert me["token_balance"] == 1_000_000.0 and me["token_refill_at"]

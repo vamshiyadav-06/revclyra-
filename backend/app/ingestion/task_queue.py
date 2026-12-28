@@ -32,6 +32,7 @@ GENERIC_FAILURE = "DOCUMENT_PROCESSING_FAILED"
 OCR_TYPES = {"png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif", "gif"}
 OFFICE_TYPES = {"docx", "pptx", "xlsx", "xlsm", "odt", "odp", "ods", "rtf", "zip"}
 WORKER_STALE_SECONDS = 60
+DEAD_WORKER_MIN_SECONDS = 30  # three missed heartbeats at least, whatever the setting says
 
 
 def _fresh(db: Session, model, key, lock: bool = False):
@@ -73,11 +74,18 @@ class LeaseLost(Exception):
     """This worker no longer holds the task (its lease expired and another worker took it, or it was released)."""
 
 
+def _public_jobs(query):
+    """Knowledge Intelligence jobs are private to it (kb_visibility.KI_JOB_CREATOR): the Ingestion workflow never
+    shows, extends, pauses, resumes or cancels them. Workers still run their tasks like any other."""
+    from backend.app.services.kb_visibility import KI_JOB_CREATOR
+    return query.filter(or_(IngestionJob.created_by.is_(None), IngestionJob.created_by != KI_JOB_CREATOR))
+
+
 def active_job(db: Session, lock: bool = False) -> Optional[IngestionJob]:
     """The newest running or paused job. lock=True takes the job row lock: enqueue, pause, resume, cancel and
     completion all lock it, so none of them can interleave (e.g. tasks added to a job that just completed)."""
     query = (
-        db.query(IngestionJob)
+        _public_jobs(db.query(IngestionJob))
         .filter(IngestionJob.status.in_(JOB_ACTIVE_STATES))
         .order_by(IngestionJob.created_at.desc())
     )
@@ -93,12 +101,18 @@ def _open_task_count(db: Session, job_id: str) -> int:
 
 
 def latest_job(db: Session) -> Optional[IngestionJob]:
-    return db.query(IngestionJob).order_by(IngestionJob.created_at.desc()).first()
+    return _public_jobs(db.query(IngestionJob)).order_by(IngestionJob.created_at.desc()).first()
 
 
-def select_target_documents(db: Session, document_ids: Optional[List[str]], force: bool) -> List[Document]:
+def select_target_documents(db: Session, document_ids: Optional[List[str]], force: bool,
+                            include_private: bool = False) -> List[Document]:
+    """Documents to queue. Only production documents (kb_visibility) unless include_private: the staging documents
+    of Knowledge Intelligence are queued by Knowledge Intelligence alone."""
+    from backend.app.services.kb_visibility import in_production
     if not getattr(settings, "INGESTION_PHASE3_INCREMENTAL_ENABLED", True):
         query = db.query(Document)
+        if not include_private:
+            query = query.filter(in_production())
         if document_ids:
             query = query.filter(Document.id.in_(list(document_ids)))
         elif not force:
@@ -109,6 +123,8 @@ def select_target_documents(db: Session, document_ids: Optional[List[str]], forc
     from backend.app.ingestion.paths import document_file_path
 
     query = db.query(Document).order_by(Document.created_at.asc())
+    if not include_private:
+        query = query.filter(in_production())
     if document_ids:
         docs = query.filter(Document.id.in_(list(document_ids))).all()
     elif force:
@@ -127,8 +143,11 @@ def select_target_documents(db: Session, document_ids: Optional[List[str]], forc
             disk_path = None
         needs, reason, disk_hash = evaluate_document_ingestion(db, doc, disk_path=disk_path, force=False)
         if needs:
+            # A completed document keeps the hash of the version its chunks hold until the replacement is
+            # stored (executor._promote records the new one), so a failed replacement is retried next time.
             if reason == "content_changed" and disk_hash is not None:
-                doc.file_hash = disk_hash
+                if (doc.status or "").lower() != "completed":
+                    doc.file_hash = disk_hash
                 if disk_path is not None and disk_path.is_file():
                     doc.file_size_bytes = disk_path.stat().st_size
             targets.append(doc)
@@ -141,6 +160,7 @@ def enqueue(
     force: bool = False,
     created_by: Optional[str] = None,
     dedicated: bool = False,
+    private: bool = False,
 ) -> Tuple[IngestionJob, int, str]:
     """Adds every target document without an open task to the active job (creating one when there is none).
 
@@ -148,7 +168,12 @@ def enqueue(
     A paused job is resumed, because pressing Process all means "go". Documents keep their chunks until a
     replacement is complete, so a completed document that is queued again stays answerable throughout.
     dedicated=True always creates a job of its own (the synchronous pipeline drains exactly that job).
+    private=True is Knowledge Intelligence: a dedicated job of its own (kb_visibility.KI_JOB_CREATOR) that may queue
+    its non-production staging documents.
     """
+    if private:
+        from backend.app.services.kb_visibility import KI_JOB_CREATOR
+        dedicated, created_by = True, KI_JOB_CREATOR
     job = None if dedicated else active_job(db, lock=True)
     outcome = "started"
     if job is None:
@@ -168,7 +193,7 @@ def enqueue(
         row[0] for row in db.query(IngestionTask.document_id).filter(IngestionTask.status.in_(TASK_OPEN_STATES))
     }
     added = 0
-    for document in select_target_documents(db, document_ids, force):
+    for document in select_target_documents(db, document_ids, force, include_private=private):
         if document.id in open_doc_ids:
             continue
         now = utcnow()
@@ -221,10 +246,12 @@ def pause_job(db: Session) -> Optional[IngestionJob]:
     ).with_for_update():
         task.stage = _paused_stage(task)
     db.commit()
+    _reap_orphans(db, utcnow())  # a stopped worker's task will never reach its checkpoint: return it now
     return job
 
 
 def resume_job(db: Session) -> Optional[IngestionJob]:
+    _reap_orphans(db, utcnow())  # first, so a stopped worker's task is queued again and resumed with the rest
     job = active_job(db, lock=True)
     if job is None or job.status != JOB_PAUSED:
         db.rollback()
@@ -260,6 +287,7 @@ def cancel_job(db: Session) -> Optional[IngestionJob]:
     for task in waiting:
         _cancel_task_rows(db, task)
     db.commit()
+    _reap_orphans(db, utcnow())  # a stopped worker's task would otherwise stay "running" until a worker claims
     return job
 
 
@@ -274,15 +302,42 @@ def finish_job_if_done(db: Session, job_id: str) -> None:
     db.commit()
 
 
+def _abandoned(now):
+    """SQL condition for a running task nobody is working on: its lease ran out, or its worker stopped sending
+    heartbeats. Only a worker with a heartbeat row counts as stopped; a missing row (an inline run, or a worker
+    gone for an hour, whose lease has long run out) leaves it to the lease. A worker that was only slow loses the
+    task and can no longer write (lock_owned), so a takeover never mixes two runs."""
+    expired = IngestionTask.lease_expires_at < now
+    seconds = int(getattr(settings, "INGESTION_DEAD_WORKER_SECONDS", 0) or 0)
+    if seconds <= 0:
+        return expired
+    silent_since = now - timedelta(seconds=max(DEAD_WORKER_MIN_SECONDS, seconds))
+    stopped = select(IngestionWorkerHeartbeat.id).where(IngestionWorkerHeartbeat.last_seen_at < silent_since)
+    return or_(expired, IngestionTask.lease_owner.in_(stopped))
+
+
+def _return_paused_to_queue(db: Session, task: IngestionTask) -> None:
+    """A paused job's running task goes back to the queue with its checkpoint, and its document gets back its status
+    before the run (it used to stay "processing" until the job was resumed)."""
+    task.status = TASK_QUEUED
+    task.lease_owner = None
+    task.lease_expires_at = None
+    task.stage = _paused_stage(task)
+    document = db.get(Document, task.document_id)
+    if document is not None:
+        document.status = "completed" if task.previous_status == "completed" else "pending"
+        document.stage = task.stage if document.status != "completed" else "Indexed (re-processing paused)"
+
+
 def _reap_orphans(db: Session, now) -> None:
     """Running tasks whose worker died while their job was cancelled or paused: claiming only looks at running
     jobs, so these would otherwise stay "running" forever and block their documents from being queued again."""
     orphans = (
         db.query(IngestionTask)
         .join(IngestionJob, IngestionJob.id == IngestionTask.job_id)
-        .filter(IngestionTask.status == TASK_RUNNING, IngestionTask.lease_expires_at < now,
-                IngestionJob.status != JOB_RUNNING)
+        .filter(IngestionTask.status == TASK_RUNNING, _abandoned(now), IngestionJob.status != JOB_RUNNING)
         .with_for_update(skip_locked=True, of=IngestionTask)
+        .populate_existing()
         .all()
     )
     if not orphans:
@@ -292,12 +347,13 @@ def _reap_orphans(db: Session, now) -> None:
     for task in orphans:
         job = _fresh(db, IngestionJob, task.job_id)
         if job is not None and job.status == JOB_PAUSED:
-            task.status = TASK_QUEUED
-            task.lease_owner = None
-            task.lease_expires_at = None
-            task.stage = _paused_stage(task)
+            # The lost run counts as an attempt (unlike a pause the worker obeyed), so a document that kills its
+            # worker every time still fails after max_attempts.
+            _return_paused_to_queue(db, task)
         else:
             _cancel_task_rows(db, task)
+        logger.warning("task=%s returned from a stopped worker (job %s)", task.id[:8],
+                       job.status if job is not None else "missing")
         job_ids.add(task.job_id)
     db.commit()
     for job_id in job_ids:
@@ -364,7 +420,7 @@ def claim_next_task(
         .filter(or_(
             IngestionTask.status == TASK_QUEUED,
             and_(IngestionTask.status == TASK_RETRY_WAIT, IngestionTask.next_attempt_at <= now),
-            and_(IngestionTask.status == TASK_RUNNING, IngestionTask.lease_expires_at < now),
+            and_(IngestionTask.status == TASK_RUNNING, _abandoned(now)),
         ))
     )
     if job_id is not None:
@@ -390,6 +446,9 @@ def claim_next_task(
             _after_final(task.document_id)
             finish_job_if_done(db, task.job_id)
             continue
+        if task.status == TASK_RUNNING:
+            logger.warning("task=%s taken over from a stopped worker (attempt %d of %d)", task.id[:8],
+                           (task.attempts or 0) + 1, task.max_attempts)
         document = db.get(Document, task.document_id)
         task.status = TASK_RUNNING
         task.lease_owner = worker_id

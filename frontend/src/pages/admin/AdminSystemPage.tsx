@@ -2,12 +2,16 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Check, Server, ShieldCheck } from 'lucide-react';
 import { apiGetSystemConfig } from '../../services/api';
-import type { EmbeddingModelStatus, RuntimeDiagnostics, SystemConfig } from '../../services/api';
+import type { EmbeddingModelStatus, OperationsSnapshot, RuntimeDiagnostics, SystemConfig } from '../../services/api';
 import { AdminCardHeader } from '../../components/admin/shell/AdminCardHeader';
+import { LlmProvidersPanel } from '../../components/admin/LlmProvidersPanel';
+import { OperationsCard } from './OperationsCard';
 
 interface AdminSystemPageProps {
   /** Preloaded configuration (tests); the page fetches it when omitted. */
   initial?: SystemConfig;
+  /** Preloaded operations snapshot (tests); the Operations card fetches it when omitted. */
+  initialOperations?: OperationsSnapshot;
 }
 
 interface ConfigRow {
@@ -147,11 +151,11 @@ export function RuntimePanel({ runtime }: { runtime: RuntimeDiagnostics }) {
 }
 
 /**
- * System configuration (moved from the former AdminDashboard "System & Security Policy" tab).
- * The configuration card shows live settings from the backend, never hard-coded copies. The locked
- * accounts list moved to its own page, Login lockouts.
+ * System configuration (moved from the former AdminDashboard "System & Security Policy" tab), below the
+ * Operations card (live health and alerts). The configuration card shows live settings from the backend, never
+ * hard-coded copies. The locked accounts list moved to its own page, Login lockouts.
  */
-export function AdminSystemPage({ initial }: AdminSystemPageProps = {}) {
+export function AdminSystemPage({ initial, initialOperations }: AdminSystemPageProps = {}) {
   const [systemConfig, setSystemConfig] = useState<SystemConfig | null>(initial ?? null);
   const [systemError, setSystemError] = useState<string | null>(null);
 
@@ -164,6 +168,7 @@ export function AdminSystemPage({ initial }: AdminSystemPageProps = {}) {
 
   return (
     <div className="adm-stack">
+      <OperationsCard initial={initialOperations} />
       <section className="adm-card" aria-labelledby="admin-system-title">
         <AdminCardHeader
           title="System configuration"
@@ -245,6 +250,7 @@ export function AdminSystemPage({ initial }: AdminSystemPageProps = {}) {
             <RuntimePanel runtime={systemConfig.runtime} />
           </div>
         )}
+        <LlmProvidersPanel />
       </section>
     </div>
   );

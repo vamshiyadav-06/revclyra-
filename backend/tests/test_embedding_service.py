@@ -11,7 +11,7 @@ from backend.app.services.embedding_profiles import canonical_model_id
 
 def test_embedding_failure_does_not_generate_hash_vectors(monkeypatch):
     service = EmbeddingService()
-    monkeypatch.setattr(service, "_get_model", lambda: (_ for _ in ()).throw(RuntimeError("model unavailable")))
+    monkeypatch.setattr(service, "_get_model", lambda **_: (_ for _ in ()).throw(RuntimeError("model unavailable")))
 
     with pytest.raises(RuntimeError, match="model unavailable"):
         service.embed_text("billing document")

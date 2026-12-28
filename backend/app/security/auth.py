@@ -9,7 +9,7 @@ from typing import Optional
 import jwt
 import bcrypt
 from fastapi import Depends, HTTPException, Request, Response, status, Header
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from backend.app.config import settings
@@ -17,7 +17,12 @@ from backend.app.database import get_db
 from backend.app.models.refresh_token import RefreshToken
 from backend.app.models.user import User
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl=f"{settings.API_V1_STR}/auth/login", auto_error=False)
+bearer_scheme = HTTPBearer(auto_error=False)
+
+def oauth2_scheme(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+) -> Optional[str]:
+    return credentials.credentials if credentials else None
 
 def hash_password(password: str) -> str:
     if len(password.encode("utf-8")) > 72:

@@ -11,7 +11,7 @@ export const AdminProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ c
     return (
       <div className="min-h-screen bg-canvas flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-2 border-amber-500/20 border-t-amber-500 rounded-full animate-spin" />
+          <div className="w-10 h-10 border-2 border-warning/20 border-t-amber-500 rounded-full animate-spin" />
           <span className="text-xs font-mono text-secondary">Verifying administrator authorization...</span>
         </div>
       </div>
@@ -25,13 +25,13 @@ export const AdminProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ c
   if (!user.is_admin) {
     return (
       <div className="min-h-screen bg-canvas flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-panel border border-rose-500/30 rounded-2xl p-8 shadow-2xl text-center space-y-5">
-          <div className="w-16 h-16 mx-auto rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-center justify-center text-rose-700 dark:text-rose-500 shadow-lg shadow-rose-500/10">
+        <div className="max-w-md w-full bg-panel border border-error/30 rounded-2xl p-8 shadow-2xl text-center space-y-5">
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-error-soft border border-error/30 flex items-center justify-center text-error shadow-lg">
             <ShieldAlert size={34} />
           </div>
 
           <div className="space-y-2">
-            <span className="inline-block px-3 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20">
+            <span className="inline-block px-3 py-1 rounded-full text-[11px] font-mono font-semibold uppercase tracking-wider bg-error-soft text-error border border-error/20">
               403 Forbidden · Access Denied
             </span>
             <h1 className="text-xl font-bold text-ink tracking-tight">
@@ -42,8 +42,8 @@ export const AdminProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ c
             </p>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-amber-500/5 border border-amber-500/20 text-left text-xs text-amber-700/90 dark:text-amber-200/90 leading-relaxed">
-            <span className="font-semibold block text-amber-700 dark:text-amber-300 mb-1">Administrative Policy</span>
+          <div className="p-3.5 rounded-xl bg-warning-soft border border-warning/20 text-left text-xs text-warning leading-relaxed">
+            <span className="font-semibold block text-warning mb-1">Administrative Policy</span>
             The Admin Dashboard, internal knowledge base sources, and document pipelines are strictly reserved for enterprise administrators.
           </div>
 

@@ -206,11 +206,23 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                               Section: <strong className="text-ink dark:text-secondary font-semibold">{c.section}</strong>
                             </p>
                           )}
+                          {c.source_url && /^https:\/\//i.test(c.source_url) && (
+                            <a
+                              href={c.source_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] text-secondary mt-0.5 inline-flex items-center gap-1 hover:underline break-all"
+                              title={c.source_url}
+                            >
+                              <span>{c.source_url.replace(/^https:\/\//i, '')}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          )}
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-100/80 dark:bg-emerald-950/40 px-2 py-0.5 rounded-md border border-emerald-300 dark:border-emerald-800/40">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success bg-success-soft px-2 py-0.5 rounded-md border border-success/30">
                           <Hash className="w-3 h-3" />
                           Page {c.page}
                         </span>
@@ -238,8 +250,8 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                         >
                           {isCopied ? (
                             <>
-                              <Check className="w-3 h-3 text-emerald-500" />
-                              <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
+                              <Check className="w-3 h-3 text-success" />
+                              <span className="text-success">Copied</span>
                             </>
                           ) : (
                             <>
@@ -321,8 +333,8 @@ export const CitationModal: React.FC<CitationModalProps> = ({
                         >
                           {isCopied ? (
                             <>
-                              <Check className="w-3 h-3 text-emerald-500" />
-                              <span className="text-emerald-600 dark:text-emerald-400">Copied</span>
+                              <Check className="w-3 h-3 text-success" />
+                              <span className="text-success">Copied</span>
                             </>
                           ) : (
                             <>
@@ -365,7 +377,7 @@ export const CitationModal: React.FC<CitationModalProps> = ({
         {/* Footer */}
         <div className="px-5 sm:px-6 py-3 border-t border-divider bg-panel/90 dark:bg-panel flex items-center justify-between text-xs text-secondary shrink-0">
           <span className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            <span className="w-2 h-2 rounded-full bg-success animate-pulse" />
             <span>Hybrid Dense + Lexical + Rerank Provenance</span>
           </span>
           <button

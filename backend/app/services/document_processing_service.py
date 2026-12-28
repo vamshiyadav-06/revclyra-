@@ -24,6 +24,7 @@ from backend.app.models.chunk import DocumentChunk
 from backend.app.models.ingestion import IngestionTask, TASK_OPEN_STATES
 from backend.app.services.document_service import document_service
 from backend.app.services.corpus_service import corpus_service
+from backend.app.services.kb_visibility import in_production, is_ki_managed_path
 from backend.app.services.embedding_service import embedding_service  # noqa: F401  (tests patch it here)
 from backend.app.services.retrieval_service import retrieval_service
 from backend.app.ingestion import task_queue
@@ -255,10 +256,13 @@ class DocumentProcessingService:
                 logger.warning("Could not create DOCUMENTS_DIR (%s)", type(e).__name__)
                 return 0
 
-        rows = db.query(Document.id, Document.filename, Document.source_path, Document.file_hash, Document.status).all()
+        rows = db.query(Document.id, Document.filename, Document.source_path, Document.file_hash, Document.status,
+                        Document.kb_state).all()
         known_paths = {r.source_path or r.filename for r in rows}
         by_path = {(r.source_path or r.filename): r for r in rows}
         known_names = {r.filename for r in rows}
+        # Duplicates are judged against production documents only: Knowledge Intelligence staging is invisible here.
+        rows = [r for r in rows if (r.kb_state or "active") == "active"]
         by_hash: Optional[Dict[str, Any]] = None
         allowed = allowed_upload_extensions()
         synced_count = 0
@@ -267,6 +271,8 @@ class DocumentProcessingService:
             if not path.is_file() or path.suffix.lower() not in allowed:
                 continue
             relative = path.relative_to(source_dir).as_posix()
+            if is_ki_managed_path(relative):
+                continue  # Knowledge Intelligence registers and removes its own files; the scan never adopts them
             if relative in known_paths:
                 if getattr(settings, "INGESTION_PHASE3_INCREMENTAL_ENABLED", True):
                     existing_row = by_path.get(relative)
@@ -274,14 +280,14 @@ class DocumentProcessingService:
                         try:
                             disk_hash = document_service.compute_file_hash(path)
                             if disk_hash != existing_row.file_hash:
+                                # Only the stage changes. The document stays completed with the hash of the
+                                # version it holds: the queue then sees a changed file and re-processes it as a
+                                # replacement, which keeps the current chunks searchable and keeps them if the
+                                # new version fails (then the edit is found again next time). Setting it pending
+                                # with the new hash deleted the good chunks on a failed re-process
+                                # (2026-12-24 audit).
                                 db.query(Document).filter(Document.id == existing_row.id).update(
-                                    {
-                                        "file_hash": disk_hash,
-                                        "file_size_bytes": path.stat().st_size,
-                                        "status": "pending",
-                                        "stage": "Modified on disk (Pending re-processing)",
-                                        "error_message": None,
-                                    },
+                                    {"stage": "Modified on disk (re-processing pending; current version stays searchable)"},
                                     synchronize_session=False,
                                 )
                                 synced_count += 1
@@ -365,7 +371,8 @@ class DocumentProcessingService:
         if time.monotonic() - self._last_disk_sync >= DISK_SYNC_MIN_INTERVAL_SECONDS:
             self.sync_disk_documents_with_db(db, limit=LISTING_SYNC_LIMIT)
 
-        query = db.query(Document)
+        # Production knowledge only: Knowledge Intelligence staging and retired revisions are not documents here.
+        query = db.query(Document).filter(in_production())
 
         if status_filter and status_filter.lower() != "all":
             query = query.filter(Document.status == status_filter.lower())
@@ -431,9 +438,11 @@ class DocumentProcessingService:
 
         status_counts = {
             (status or "").lower(): count
-            for status, count in db.query(Document.status, func.count(Document.id)).group_by(Document.status).all()
+            for status, count in db.query(Document.status, func.count(Document.id)).filter(in_production())
+            .group_by(Document.status).all()
         }
-        total_chunks = db.query(func.count(DocumentChunk.id)).scalar() or 0
+        total_chunks = (db.query(func.count(DocumentChunk.id)).join(Document, Document.id == DocumentChunk.document_id)
+                        .filter(in_production()).scalar() or 0)
 
         counts = {
             "all": sum(status_counts.values()),
@@ -511,7 +520,12 @@ class DocumentProcessingService:
             sanitized_stem = "uploaded_doc"
         target_filename = f"{sanitized_stem}{suffix}"
 
-        same_content = db.query(Document).filter(Document.file_hash == file_hash).first()
+        # Same content among production documents; Knowledge Intelligence staging of other updates is private and
+        # never makes an upload a "duplicate". A Knowledge Intelligence registration also finds its own folder's copy.
+        same_scope = in_production()
+        if folder and is_ki_managed_path(folder):
+            same_scope = or_(same_scope, Document.source_path.startswith(f"{folder}/", autoescape=True))
+        same_content = db.query(Document).filter(Document.file_hash == file_hash, same_scope).first()
         if same_content is not None:
             if (same_content.status or "").lower() == "failed":
                 self._restore_missing_file(same_content, source)

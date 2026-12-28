@@ -123,7 +123,8 @@ class StreamCancellations:
 stream_cancellations = StreamCancellations()
 
 
-def detached(events: Iterator[str], stream_id: Optional[str] = None) -> Iterator[str]:
+def detached(events: Iterator[str], stream_id: Optional[str] = None,
+             deadline_seconds: Optional[float] = None) -> Iterator[str]:
     """Yields `events` while running them to completion in a background thread, whether or not anyone is
     still reading. Context variables (request context, generation context) are carried into the thread.
 
@@ -131,20 +132,38 @@ def detached(events: Iterator[str], stream_id: Optional[str] = None) -> Iterator
     releases it when the answer ends, so an answer that outlives the browser still counts as running. This
     function is deliberately not a generator: it must read the slot in the endpoint's own context, while the
     generator below only starts later, in the response's context."""
-    return _detached(events, stream_id, take_current_ticket())
+    from backend.app.services.llm_resources.manager import resource_manager
+    return _detached(events, stream_id, take_current_ticket(), resource_manager.current_scope(), deadline_seconds)
 
 
-def _detached(events: Iterator[str], stream_id: Optional[str], ticket) -> Iterator[str]:
+def _detached(events: Iterator[str], stream_id: Optional[str], ticket, resource_scope=None,
+              deadline_seconds: Optional[float] = None) -> Iterator[str]:
     channel = _StreamBuffer(int(settings.DETACHED_STREAM_MAX_BYTES))
     context = contextvars.copy_context()
 
+    def pump() -> None:
+        for event in events:
+            channel.put(event)
+            if stream_cancellations.is_cancelled(stream_id):
+                logger.info("Answer stream stopped by the user; generation cancelled")
+                break
+
     def produce() -> None:
+        if resource_scope is not None:
+            # The LLM resource scope (user, request id, call leases) was opened in the endpoint's context.
+            from backend.app.services.llm_resources.manager import _scope
+            _scope.set(resource_scope)
         try:
-            for event in events:
-                channel.put(event)
-                if stream_cancellations.is_cancelled(stream_id):
-                    logger.info("Answer stream stopped by the user; generation cancelled")
-                    break
+            if deadline_seconds is None:
+                pump()
+            else:
+                # The whole answer (retrieval, every provider attempt, continuation, repair) shares one budget.
+                # It is opened here because every step of the stream runs in this thread and context.
+                from backend.app.services.llm_service import request_deadline_scope
+                with request_deadline_scope(deadline_seconds) as deadline:
+                    pump()
+                    if deadline.remaining() <= 0:
+                        logger.warning("Answer stream reached its %.0f s request deadline", float(deadline.seconds))
         except Exception:  # the answer generators report their own errors; this only guards the thread
             logger.exception("Answer stream failed in the background")
         finally:

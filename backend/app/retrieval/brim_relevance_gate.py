@@ -181,7 +181,9 @@ class BRIMRelevanceGate:
         A failure is recorded and raised. It is never replaced with zero vectors, which made every anchor
         similarity 0 and silently dropped every repository chunk."""
         try:
-            vectors = embedding_service.embed_batch(VERIFIED_BRIM_ANCHORS)
+            # Built lazily during a request: never wait for a cold model longer than an interactive caller.
+            from backend.app.services.embedding_scheduler import INTERACTIVE
+            vectors = embedding_service.embed_batch(VERIFIED_BRIM_ANCHORS, priority=INTERACTIVE)
             arr = np.array(vectors, dtype=np.float32)
             if arr.shape != (len(VERIFIED_BRIM_ANCHORS), settings.EMBEDDING_DIM) or not np.isfinite(arr).all():
                 raise ValueError(f"anchor embeddings have shape {arr.shape}")

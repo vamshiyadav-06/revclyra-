@@ -1,9 +1,14 @@
 """Centralized logging configuration for SAP BRIM AI backend."""
 
+import json
 import os
 import sys
 import logging
-from backend.app.security.log_safety import PrivacyLogFilter
+from datetime import datetime, timezone
+
+from backend.app.config import settings
+from backend.app.observability.request_context import RequestIdLogFilter
+from backend.app.security.log_safety import PrivacyLogFilter, redact_log_text
 from backend.app.services.rag_stages.trace_context import TraceLogFilter
 
 VERBOSE_LOGGERS = (
@@ -50,10 +55,40 @@ class AppLogFormatter(logging.Formatter):
         return super().format(record)
 
 
-def setup_logging(log_level: str | None = None) -> None:
-    """Initialize and configure centralized application logging."""
+class JsonLogFormatter(logging.Formatter):
+    """One JSON object per line for log collectors (LOG_FORMAT=json): ts (UTC, milliseconds), level, logger,
+    message, request_id, trace_id, pid and, when there is one, the exception. The privacy filter runs before any
+    formatter, so message and exception text are already redacted; a traceback that reaches this formatter
+    unfiltered is redacted here."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        if record.exc_info and not record.exc_text:
+            record.exc_text = redact_log_text(self.formatException(record.exc_info))
+        entry = {
+            "ts": datetime.fromtimestamp(record.created, tz=timezone.utc)
+            .isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+            "request_id": getattr(record, "request_id", None),
+            "trace_id": getattr(record, "trace_id", None),
+            "pid": record.process,
+        }
+        if record.exc_text:
+            entry["exception"] = record.exc_text
+        return json.dumps(entry, ensure_ascii=False, default=str)
+
+
+def _json_requested(log_format: str | None) -> bool:
+    return (log_format or getattr(settings, "LOG_FORMAT", "") or "text").strip().lower() == "json"
+
+
+def setup_logging(log_level: str | None = None, log_format: str | None = None) -> None:
+    """Initialize and configure centralized application logging. `log_format` (default: the LOG_FORMAT setting)
+    is "text" (the terminal format, unchanged) or "json" (one JSON object per line, for production)."""
     log_level_name = (log_level or os.getenv("LOG_LEVEL", "INFO")).upper().strip()
     resolved_level = getattr(logging, log_level_name, logging.INFO)
+    json_format = _json_requested(log_format)
 
     root_logger = logging.getLogger()
     root_logger.setLevel(resolved_level)
@@ -64,9 +99,10 @@ def setup_logging(log_level: str | None = None) -> None:
 
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setLevel(resolved_level)
-    console_handler.setFormatter(AppLogFormatter())
+    console_handler.setFormatter(JsonLogFormatter() if json_format else AppLogFormatter())
     _add_privacy_filter(console_handler)
     _add_trace_filter(console_handler)
+    _add_request_id_filter(console_handler)
     root_logger.addHandler(console_handler)
 
     # Silence noisy third-party and internal query loggers. Their records still pass the privacy filter:
@@ -89,6 +125,12 @@ def setup_logging(log_level: str | None = None) -> None:
         uvicorn_logger = logging.getLogger(name)
         _add_privacy_filter(uvicorn_logger)
         _filter_logger_handlers(uvicorn_logger)
+        if json_format:
+            # Production log collectors get one format: uvicorn's own lines become JSON too.
+            for handler in uvicorn_logger.handlers:
+                handler.setFormatter(JsonLogFormatter())
+                _add_trace_filter(handler)
+                _add_request_id_filter(handler)
 
     # Records of any logger left without a handler are printed by logging.lastResort.
     if logging.lastResort is not None:
@@ -104,6 +146,12 @@ def _add_trace_filter(target: logging.Filterer) -> None:
     """Tags records with the answer's trace id (rag_stages/trace_context.py); AppLogFormatter renders it. Once per handler."""
     if not any(isinstance(existing, TraceLogFilter) for existing in target.filters):
         target.addFilter(TraceLogFilter())
+
+
+def _add_request_id_filter(target: logging.Filterer) -> None:
+    """Tags records with the HTTP request id (observability/request_context.py). Once per handler."""
+    if not any(isinstance(existing, RequestIdLogFilter) for existing in target.filters):
+        target.addFilter(RequestIdLogFilter())
 
 
 def _filter_logger_handlers(logger: logging.Logger) -> None:

@@ -14,10 +14,10 @@ export const tokensLabel = (tokens: number): string =>
 const oneDecimal = (value: number) => value.toFixed(1).replace(/\.0$/, '');
 
 /** A token count in thousands or millions, never the raw number: "0.7k", "1.2k", "2k", "998.7k", "1M".
- *  A small non-zero count reads "<0.1k" rather than "0k". */
+ *  Zero is "0" (never "0k", which reads like "ok"); a small non-zero count reads "<0.1k". */
 export const compactTokens = (tokens: number): string => {
   const n = Math.max(0, Math.round(Number.isFinite(tokens) ? tokens : 0));
-  if (n === 0) return '0k';
+  if (n === 0) return '0';
   const thousands = Math.round(n / 100) / 10;
   if (thousands === 0) return '<0.1k';
   if (thousands < 1000) return `${oneDecimal(thousands)}k`;

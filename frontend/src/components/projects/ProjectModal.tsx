@@ -78,7 +78,7 @@ export function ProjectModal({ project, isSaving = false, error, onClose, onSave
             <button className="button button-outline button-small" type="button" onClick={onClose} disabled={isSaving}>
               Cancel
             </button>
-            <button className="button button-dark button-small" type="submit" disabled={isSaving}>
+            <button className="button button-brand button-small" type="submit" disabled={isSaving}>
               {isSaving ? 'Saving…' : project ? 'Save changes' : 'Create project'}
             </button>
           </div>

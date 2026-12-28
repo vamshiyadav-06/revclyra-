@@ -11,8 +11,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'attached_document') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-blue-500/15 text-blue-600 dark:text-blue-300 border border-blue-500/30">
-        <FileText className="w-3 h-3 text-blue-500 dark:text-blue-400" />
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-surface-alt text-ink border border-control/50">
+        <FileText className="w-3 h-3 text-secondary" />
         <span>Attached Document Analysis</span>
       </span>
     );
@@ -20,7 +20,7 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'rfp_generation') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/15 text-orange-700 dark:text-orange-300 border border-orange-500/30">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-accent-soft text-accent-text border border-primary/30">
         <FileText className="w-3 h-3" />
         <span>SAP BRIM RFP</span>
       </span>
@@ -29,8 +29,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'conversational') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-        <Sparkles className="w-3 h-3 text-emerald-400" />
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-success-soft text-success border border-success/30">
+        <Sparkles className="w-3 h-3 text-success" />
         <span>SAP BRIM Assistant</span>
       </span>
     );
@@ -38,8 +38,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'interrupted') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
-        <AlertCircle className="w-3 h-3 text-amber-400" />
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-warning-soft text-warning border border-warning/30">
+        <AlertCircle className="w-3 h-3 text-warning" />
         <span>Generation Paused</span>
       </span>
     );
@@ -47,8 +47,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'unavailable') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
-        <AlertCircle className="w-3 h-3 text-amber-400" />
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-warning-soft text-warning border border-warning/30">
+        <AlertCircle className="w-3 h-3 text-warning" />
         <span>Response unavailable</span>
       </span>
     );
@@ -56,7 +56,7 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'sprint_partial' || sourceType === 'sprint_insufficient') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-warning-soft text-warning border border-warning/30">
         <AlertCircle className="w-3 h-3" />
         <span>{sourceType === 'sprint_partial' ? 'Partial answer · SAP sources' : 'Insufficient SAP evidence'}</span>
       </span>
@@ -65,7 +65,7 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'sprint') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/15 text-accent-text border border-orange-500/30">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-accent-soft text-accent-text border border-primary/30">
         <Zap className="w-3 h-3 text-accent-text" />
         <span>Direct LLM Answer</span>
       </span>
@@ -74,8 +74,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'llm_knowledge') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
-        <AlertCircle className="w-3 h-3 text-amber-400" />
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-warning-soft text-warning border border-warning/30">
+        <AlertCircle className="w-3 h-3 text-warning" />
         <span>AI Knowledge (no source found)</span>
       </span>
     );
@@ -83,7 +83,7 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'knowledge_base') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-orange-500/15 text-accent-text border border-orange-500/30">
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-accent-soft text-accent-text border border-primary/30">
         <Database className="w-3 h-3 text-accent-text" />
         <span>SAP Knowledge Base</span>
       </span>
@@ -92,8 +92,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'web') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-        <Globe className="w-3 h-3 text-cyan-400" />
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-panel text-ink border border-control/50">
+        <Globe className="w-3 h-3 text-secondary" />
         <span>SAP Documentation (help.sap.com)</span>
       </span>
     );
@@ -101,7 +101,7 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'github_repo') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-secondary/15 text-ink dark:text-secondary border border-divider/30">
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-surface-alt text-ink border border-divider">
         <GitBranch className="w-3 h-3" />
         <span>GitHub SAP Repository</span>
       </span>
@@ -110,8 +110,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'combined') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-purple-500/15 text-purple-300 border border-purple-500/30">
-        <Layers className="w-3 h-3 text-purple-400" />
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-surface-strong text-accent-text border border-primary/20">
+        <Layers className="w-3 h-3 text-accent-text" />
         <span>Multi-Source Grounded</span>
       </span>
     );
@@ -119,8 +119,8 @@ export const SourceTypeBadge: React.FC<SourceTypeBadgeProps> = ({ sourceType }) 
 
   if (sourceType === 'refusal') {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30">
-        <AlertCircle className="w-3 h-3 text-rose-400" />
+      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-error-soft text-error border border-error/30">
+        <AlertCircle className="w-3 h-3 text-error" />
         <span>SAP Scope Guardrail</span>
       </span>
     );

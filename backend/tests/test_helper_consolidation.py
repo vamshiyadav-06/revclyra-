@@ -1,7 +1,7 @@
 """Shared helpers that replaced duplicated implementations keep the behaviour of every former copy
 (audit API-09, API-16, AI-09, AI-10, AI-22, AI-36)."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -87,7 +87,7 @@ def test_login_lockout_timestamps_carry_a_utc_offset(fx):
     admin, locked = fx.user(is_admin=True), fx.user()
     with SessionLocal() as db:
         db.query(User).filter(User.id == locked.id).update({
-            "login_locked_at": datetime.utcnow(), "login_unlock_key_expires_at": datetime.utcnow() + timedelta(minutes=5),
+            "login_locked_at": datetime.now(timezone.utc).replace(tzinfo=None), "login_unlock_key_expires_at": datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5),
         })
         db.commit()
     rows = client.get("/api/admin/login-lockouts", headers=headers_for(admin.id)).json()["users"]
@@ -97,7 +97,7 @@ def test_login_lockout_timestamps_carry_a_utc_offset(fx):
 
 def test_admin_user_search_treats_like_wildcards_as_text(fx):
     admin = fx.user(is_admin=True)
-    marker = f"zq{datetime.utcnow().strftime('%H%M%S%f')}"
+    marker = f"zq{datetime.now(timezone.utc).replace(tzinfo=None).strftime('%H%M%S%f')}"
     literal = fx.user(email=f"{marker}_x@example.com")
     other = fx.user(email=f"{marker}ax@example.com")
     found = {u["id"] for u in client.get("/api/admin/users", params={"search": f"{marker}_"},

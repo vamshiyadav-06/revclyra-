@@ -374,7 +374,54 @@ These numbers are conservative defaults, not measured capacity. The provider quo
 
 Point an uptime monitor at `https://<domain>/health` and alert on anything but HTTP 200. The endpoint returns 503 when the database or the Redis rate-limit store is unreachable.
 
+#### Operations page, Prometheus and logs
+
+The admin **System** page has an **Operations** card that needs nothing extra: questions in progress and in the last 15 and 60 minutes, retrieval time (p50 and p95), failing LLM providers, the ingestion queue, degraded (keyword-only) and unanswered questions, CPU and memory, recent server errors with their request ids, the latest weekly answer-quality evaluation (see [Weekly answer-quality evaluation](#weekly-answer-quality-evaluation)), and warnings when a check below fires. It shows warnings only while someone has the page open; for alerts that reach you, add Prometheus.
+
+**Prometheus (optional).** The backend serves Prometheus text at `GET /metrics` when `METRICS_TOKEN` is set in `.env` (generate it with `openssl rand -hex 32`; empty turns `/metrics` off, and the backend refuses to start with a short value or one that reuses another secret). Only `Authorization: Bearer <METRICS_TOKEN>` gets an answer. Metric labels carry providers, models, stages, route templates and outcomes only, never users, chats, documents or question text.
+
+- Run Prometheus on the compose `internal` network so it reaches `backend:8000` directly. Never publish `/metrics` through Caddy: the site forwards only `/api/*` and `/health`, and should stay that way.
+- Mount `docker/monitoring/prometheus.yml` and `docker/monitoring/alerts.yml` in `/etc/prometheus/`, and a file holding only the token as `/etc/prometheus/metrics_token` (`chmod 600`).
+- `docker/monitoring/alerts.yml` has the same checks as the Operations card (same names, thresholds and minimum volumes over 15 minutes; the two evaluation checks read the latest weekly run instead), plus `RevClyraBackendDown` when Prometheus cannot scrape at all. Check the file with `promtool check rules docker/monitoring/alerts.yml` before loading it.
+- No Alertmanager is included: add an `alerting:` section and the delivery you use (e-mail, chat, paging) yourself.
+- The ingestion worker exports no metrics of its own; the backend reports the queue from the database (tasks by status, the oldest waiting task, live workers, chunks indexed per hour).
+
+**Logs.** In production (`docker-compose.prod.yml`) the backend and the ingestion worker write one JSON object per line (`LOG_FORMAT=json`): time, level, logger, message, `request_id` and `trace_id`. Read them with `docker compose logs backend | jq`. Every response carries an `X-Request-ID` header (a load balancer's own id of 8 to 64 letters, digits, `.`, `_` or `-` is kept), and a server error's response body names the same id, so a user's report can be matched to its log lines. The privacy filter still removes e-mail addresses, tokens and keys from every line, and question or document text is never logged.
+
 If Redis stops after the backend started, rate limits and the login lockout keep working **per process** (the single backend worker) instead of failing every request; the backend logs `Shared rate-limit storage failed ... using per-process limits` once a minute and switches back by itself when Redis returns. Redis restarts on its own (`restart: unless-stopped`); `/health` stays 503 until it is back, which is what the alert is for.
+
+### Weekly answer-quality evaluation
+
+Once a week the server measures how well RevClyra answers SAP BRIM questions. The run sends the questions in `backend/evaluation/datasets/sap_brim_eval_v3.jsonl` (about 120: answerable, T-code, trap and unsupported questions) through the normal answering pipeline as a regular user. An LLM judge then checks each answer statement against the passages it cites. An answer is never judged by the provider that wrote it: the judge is Gemini by default, and an answer that came from Gemini (the answering chain falls back to it when Groq is limited) goes to a Groq judge instead; without a Groq key it stays unscored and is counted as self-judged. A run with more than 10 % of its questions unscored, or with any question that fell back to keyword-only retrieval, is not compared with the accepted run. It reports:
+
+- search recall@10, official only for questions an SAP BRIM expert has validated (provisional until then);
+- the share of unsupported claims and the citation correctness;
+- required facts covered and forbidden claims made;
+- T-code errors: wrong codes kept, correct codes removed;
+- how many unsupported questions were refused or corrected;
+- regressions against the accepted run.
+
+The figures appear in the **Answer quality** panel of the Operations card and as `revclyra_eval_*` metrics on `/metrics`. Two checks warn: `RevClyraEvalRegression` (the latest run got worse than the accepted run) and `RevClyraEvalStale` (no run for more than 8 days, once a first run exists).
+
+The evaluation tools are not in the backend image, so the run mounts this folder's `backend/evaluation` read-only into a one-off backend container. Add the job to the crontab of the user that runs `deploy.sh` (`crontab -e`). It runs on Mondays at 02:00, server time:
+
+```cron
+0 2 * * 1 cd /opt/clyptus/app && docker compose -f docker-compose.prod.yml run --rm -v /opt/clyptus/app/backend/evaluation:/app/backend/evaluation:ro backend python backend/evaluation/brim_eval.py --label weekly-$(date +\%F) --pause 5 >> "$HOME/revclyra-evaluation.log" 2>&1
+```
+
+- **Duration:** about 25-40 minutes for 120 questions, with a 5-second pause between questions for the provider limits.
+- **Memory:** the one-off container loads the embedding model while it runs: about 2 GB on top of the running backend with BGE-M3. Keep that free on Monday nights.
+- **Tokens:** each question costs about what a user's question costs (the summary reports the mean), plus one judge call. The run uses the same provider keys and quotas as users; on a free tier (see [Capacity](#capacity)) raise `--pause`. The judge needs `GEMINI_API_KEY`, and `GROQ_API_KEY` for answers Gemini wrote; without the Gemini key, add `--judge groq`, or `--judge none` for an unscored run. Judge calls share the providers' daily quotas with users: when a quota runs out mid-run the rest of the questions go unscored and the run is not compared. A label is never reused: a second run on the same day, or a run after an interrupted one, needs a new `--label`. The judge receives the question, the answer and the passages the model used: evaluation questions and knowledge-base text, never user chats.
+- **Accepting a run:** the first run has nothing to compare with. Once its numbers look right, accept it as the baseline, and later runs report regressions against it:
+  `docker compose -f docker-compose.prod.yml run --rm -v /opt/clyptus/app/backend/evaluation:/app/backend/evaluation:ro backend python backend/evaluation/brim_eval.py --accept-label weekly-2027-01-04`
+- **Results** stay on the `evaluation_results` volume, in `/app/evaluation_results/brim_eval/<label>/`. `summary.json` holds the figures; `records.jsonl` holds the questions, answers and passages (admin-only). A label is never overwritten. `backup.sh` leaves them out: losing the volume loses only the history (run again and accept a new baseline).
+- **Expert review:** the questions start as drafts checked against the knowledge base, not answers an expert has confirmed. To review them:
+  1. On a development machine with the repository and its Python environment, run `python backend/evaluation/review/export_review.py --output review.xlsx`. It writes a spreadsheet for SAP BRIM experts: Approve, Fix or Reject each question, with the expert's name in the Reviewer column.
+  2. Check the returned file with `python backend/evaluation/review/import_review.py --input review.xlsx --dry-run`.
+  3. Run the same command without `--dry-run`, then commit and deploy the dataset.
+  4. On the server, check its quotes against the knowledge base: `docker compose -f docker-compose.prod.yml run --rm -v /opt/clyptus/app/backend/evaluation:/app/backend/evaluation:ro backend python backend/evaluation/brim_dataset.py --check-sources`.
+
+  A changed dataset is not compared with the accepted run until you accept a run made with it.
 
 ### Fallback API keys
 
@@ -429,13 +476,16 @@ None of this has been run against a database, a live provider or a Docker image,
 
 ### Dependencies
 
-`backend/requirements.txt` lists the direct dependencies; `backend/requirements.lock` pins every package (Linux, Python 3.12) with hashes and is what the backend image and CI install (`pip install --require-hashes --no-deps --only-binary :all: --extra-index-url https://download.pytorch.org/whl/cpu -r backend/requirements.lock`). It uses the CPU-only PyTorch build.
+`backend/requirements.txt` lists the direct dependencies; `backend/requirements.lock` pins every package (Linux, Python 3.12) with hashes and is what the backend image and CI install (`pip install --require-hashes --no-deps --only-binary :all: --find-links backend/vendor/wheels --extra-index-url https://download.pytorch.org/whl/cpu -r backend/requirements.lock`; `--find-links` supplies the vendored, security-patched Pillow build, see `backend/vendor/pillow/README.md`). It uses the CPU-only PyTorch build.
 
 CI additionally installs the hashed test packages in `backend/requirements-test.lock`. Local development uses `backend/requirements-dev.txt`. Keep the test lock aligned with the runtime pins when regenerating either lock.
 
-After changing `requirements.txt`, regenerate the lock for Linux with Python 3.12 so its `# via` comments and hashes are rebuilt, for example `pip-compile --generate-hashes --extra-index-url https://download.pytorch.org/whl/cpu -o backend/requirements.lock backend/requirements.txt` (pip-tools). Check the result before committing: `backend/tests/test_deployment_config.py` requires every name in `requirements.txt` to be pinned in the lock and no `nvidia-*` or known-vulnerable packages, and CI runs `pip check` on the installed lock.
+After changing `requirements.txt`, regenerate the lock **on Linux with Python 3.12** so its `# via` comments and hashes are rebuilt. From the repository root, in the backend's base image (`docker run --rm -v "$PWD:/w" -w /w python:3.12.16-slim-trixie`, after `pip install pip-tools==7.5.2`), run `pip-compile --allow-unsafe --strip-extras --generate-hashes --no-emit-find-links --no-emit-index-url --find-links backend/vendor/wheels --extra-index-url https://download.pytorch.org/whl/cpu -o backend/requirements.lock backend/requirements.txt`. Never regenerate it on Windows or macOS: the resolver then drops Linux-only packages (uvloop), adds Windows-only ones (colorama), and replaces `torch +cpu` with a different build. Without `--find-links backend/vendor/wheels` it also falls back to the vulnerable PyPI `pillow==13.0.0`. Without `--strip-extras` the lock gets `name[extra]==` lines that the audit converter rejects. On 2026-12-23 this command reproduced the previous lock's 125 versions and hash sets exactly, then raised only pypdf to 7.2.0 (CVE-2026-150312 / GHSA-vxwm-8m4v-3m2w, `requirements.txt` floor `pypdf>=7.2.0`). Since then the lock is in pip-compile layout. CI audits it with `scripts/security/audit_requirements.py --run-pip-audit`: strict pip-audit, ignoring only the Pillow advisory GHSA-rr9w-vmjp-9cg9, and only while the lock pins the reviewed patched wheel by its exact SHA-256 (ACCEPTED_RISKS.md DEP-PIL-01). Check the result before committing: `backend/tests/test_deployment_config.py` requires every name in `requirements.txt` to be pinned in the lock and no `nvidia-*` or known-vulnerable packages, and CI runs `pip check` on the installed lock.
 
 The 2026-12-07 security refresh used uv 0.11.8 to resolve all 123 packages for `--python-version 3.12 --python-platform x86_64-unknown-linux-gnu --torch-backend cpu --generate-hashes --only-binary :all:`. Existing releases were supplied as constraints, changing only filelock from 4.2.8 to 4.3.0. The resolver normalized the equivalent soupsieve version 4.0.0 to 4.0 and completed previously missing distribution hashes and dependency annotations. `requirements.txt` now enforces `filelock>=4.3.0`; the dependency-audit regression checks that floor in both source requirements and the audited lock. Never suppress the advisory scan to work around an outdated pin.
+
+The 2026-12-22 security refresh (CVE-2026-145808 / GHSA-p9cj-vqc4-6qf6) used the same uv command with every other existing release as a constraint: transformers 5.22.1 -> 5.25.1, plus its new required dependencies kernels 0.19.3 and tomlkit 0.15.3; no other version or hash changed. `requirements.txt` enforces `transformers>=5.25.0` and the dependency-audit regression checks that floor. Pillow 13.0.0 is affected by CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 (ImageMath integer divide/modulo) and no fixed release existed on PyPI at that date. The lock therefore pins `pillow==13.0.0+revclyra.1`: the official wheel with only `PIL._imagingmath` rebuilt from the official sdist plus the upstream fix commit, built reproducibly by `backend/vendor/pillow/build.sh` (details and verification in `backend/vendor/pillow/README.md`). The audit maps that build back to `13.0.0` on purpose, so it still lists this advisory: a version-based scanner cannot see a backported fix. Since 2026-12-23 that single advisory is an owner-approved, hash-gated exception (see the paragraph above); nothing else is ignored. The audit input keeps every lock hash, so pip-audit runs without `--no-deps` (and without its hashing warning) and fails on any unhashed pin.
+The 2026-12-23 refresh moved pypdf 6.21.4 -> 7.4.2 and transformers 5.22.1 -> 5.25.1 (which adds `kernels` and `tomlkit`), with floors `pypdf>=7.2.0` and `transformers>=5.25.0` in `requirements.txt` (the first fixed releases). `scripts/security/audit_requirements.py` keeps the lock hashes in the derived audit input, so pip-audit runs `--disable-pip --strict` without `--no-deps`. Pillow CVE-2026-137940 has no fixed release yet (13.1.0 is scheduled); CI ignores only that advisory, recorded in `ACCEPTED_RISKS.md`, until Pillow is upgraded.
 
 ## 10. Troubleshooting
 
@@ -470,6 +520,7 @@ The 2026-12-07 security refresh used uv 0.11.8 to resolve all 123 packages for `
 - [ ] `scripts/production/deploy.sh` passed (env check, preflight).
 - [ ] A daily database backup runs with `BACKUP_UPLOAD_CMD` set (copies off the server), and `scripts/production/restore-check.sh` has succeeded once.
 - [ ] An uptime monitor alerts on `/health`.
+- [ ] Someone checks the Operations card on the admin System page, or Prometheus scrapes `/metrics` with `METRICS_TOKEN` and delivers the `docker/monitoring/alerts.yml` alerts to a person (see "Monitoring and Redis").
 - [ ] `.env` is not inside a cloud-synced folder (OneDrive, Dropbox, iCloud) and no `.env*.bak` copies exist.
 - [ ] Ports 80 and 443 are open; nothing else is published (PostgreSQL and the backend are internal).
 - [ ] The smoke test in [section 8](#8-sign-in-and-check-the-deployment) passes.

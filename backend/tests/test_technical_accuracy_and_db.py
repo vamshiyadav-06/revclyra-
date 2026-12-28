@@ -6,6 +6,7 @@ from backend.app.services.grounding_service import (
     EXCLUDED_TECH_TOKENS,
     VERIFIED_STANDARD_SAP_OBJECTS,
 )
+from backend.app.config import settings
 from backend.app.services.embedding_service import embedding_service
 from backend.app.services.retrieval_service import retrieval_service
 
@@ -82,8 +83,10 @@ def test_passes_gate_calibration():
     assert verdict_fab is False, "Answer with hallucinated technical identifier must fail gate"
 
 
-def test_embedding_service_thread_safe_caching():
+def test_embedding_service_thread_safe_caching(monkeypatch):
     """Verify EmbeddingService query cache is thread-safe under concurrent access."""
+    # A cold model load can exceed the 2 s interactive wait; this test is about the cache, not the wait.
+    monkeypatch.setattr(settings, "EMBEDDING_LOAD_WAIT_SECONDS", 60)
     query = "SAP Convergent Invoicing BIT aggregation"
     results = []
 

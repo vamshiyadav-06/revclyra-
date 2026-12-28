@@ -51,3 +51,26 @@ def test_unretrieved_reviewed_evidence_has_zero_recall_and_mrr():
     assert result["recall_at_5"] == 0.0
     assert result["mrr"] == 0.0
     assert result["ndcg_at_10"] == 0.0
+
+
+def test_provisional_labels_give_provisional_metrics():
+    result = RetrievalEvaluator.evaluate(
+        "q", [_chunk("Noise.pdf", 4), _chunk("A.pdf", 1)], [],
+        expected_evidence=[{"document": "A.pdf", "page": 1}], labels_review_status="draft", provisional=True,
+    )
+    assert result["status"] == "PROVISIONAL"
+    assert (result["recall_at_5"], result["recall_at_10"], result["mrr"]) == (1.0, 1.0, 0.5)
+    assert result["label_basis"] == "agent-checked document/page labels, not independently reviewed"
+
+
+def test_without_the_flag_unreviewed_labels_still_give_no_metrics():
+    unreviewed = RetrievalEvaluator.evaluate(
+        "q", [_chunk("A.pdf", 1)], [], expected_evidence=[{"document": "A.pdf", "page": 1}],
+        labels_review_status="draft",
+    )
+    assert unreviewed["status"] == "NOT ESTABLISHED" and unreviewed["recall_at_10"] is None
+    reviewed = RetrievalEvaluator.evaluate(
+        "q", [_chunk("A.pdf", 1)], [], expected_evidence=[{"document": "A.pdf", "page": 1}],
+        labels_review_status="sme_validated", provisional=True,
+    )
+    assert reviewed["status"] == "MEASURED"   # reviewed labels stay official with the flag

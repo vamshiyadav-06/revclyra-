@@ -53,12 +53,15 @@ def _set_status(key: tuple, **fields) -> None:
         entry.update(fields)
 
 
-def _scheduler_config() -> SchedulerConfig:
+def _scheduler_config(profile: bool = False) -> SchedulerConfig:
+    """`profile`: the scheduler of an embedding profile model (BGE-M3), whose slices are smaller so a chat
+    question waits less for the bulk work in front of it (EMBEDDING_PROFILE_BULK_SLICE)."""
+    slice_setting = ("EMBEDDING_PROFILE_BULK_SLICE", 1) if profile else ("EMBEDDING_BULK_SLICE", 4)
     return SchedulerConfig(
         max_interactive_queue=max(1, int(getattr(settings, "EMBEDDING_MAX_QUEUED_QUERIES", 32))),
         max_bulk_queue=max(1, int(getattr(settings, "EMBEDDING_MAX_QUEUED_BULK", 8))),
         max_interactive_batch=max(1, int(getattr(settings, "EMBEDDING_QUERY_MAX_BATCH", 16))),
-        bulk_slice=max(1, int(getattr(settings, "EMBEDDING_BULK_SLICE", 4))),
+        bulk_slice=max(1, int(getattr(settings, *slice_setting))),
         interactive_timeout_s=float(getattr(settings, "EMBEDDING_QUERY_TIMEOUT_SECONDS", 15.0)),
         bulk_timeout_s=float(getattr(settings, "EMBEDDING_BULK_TIMEOUT_SECONDS", 900.0)),
     )
@@ -141,15 +144,26 @@ class EmbeddingService:
             _set_status(key, state="failed", error=reason, load_seconds=round(time.perf_counter() - started, 3))
             raise
 
-    def _get_model(self):
-        """Return (tag, model) for the base model. tag is "st" (PyTorch) or "onnx"."""
+    @staticmethod
+    def _load_wait(priority: str) -> float:
+        """How long a caller waits for a model that is still loading (cold start, startup preload). Interactive
+        work (chat, retrieval queries) waits briefly and then degrades; bulk work (ingestion) waits longer. No
+        caller waits without limit."""
+        if priority == INTERACTIVE:
+            return max(0.0, float(getattr(settings, "EMBEDDING_LOAD_WAIT_SECONDS", 2.0)))
+        return max(0.0, float(getattr(settings, "EMBEDDING_BULK_TIMEOUT_SECONDS", 900.0)))
+
+    def _get_model(self, wait_timeout: Optional[float] = None):
+        """Return (tag, model) for the base model. tag is "st" (PyTorch) or "onnx". Raises ModelStillLoading
+        after `wait_timeout` seconds (default: the bulk wait) while the model is still loading."""
         def factory():
             if int(settings.EMBEDDING_DIM) != _base_profile().dimensions:
                 raise ValueError(
                     f"EMBEDDING_DIM={settings.EMBEDDING_DIM} does not match {self.embedding_model} "
                     f"({_base_profile().dimensions} dimensions); the core vector columns would reject its output.")
             return self._load_model()
-        return load_once(self._model_key(), factory)
+        wait = self._load_wait(BULK) if wait_timeout is None else wait_timeout
+        return load_once(self._model_key(), factory, wait_timeout=wait)
 
     def _load_model(self):
         profile, runtime = _base_profile(), self.base_runtime()
@@ -160,7 +174,7 @@ class EmbeddingService:
             raise RuntimeError(f"Unable to load embedding model '{self.embedding_model}'.") from e
         return ("st" if runtime == RUNTIME_PYTORCH else "onnx", model)
 
-    def _get_profile_model(self, profile_key: str):
+    def _get_profile_model(self, profile_key: str, wait_timeout: Optional[float] = None):
         profile = get_profile(profile_key)
         runtime = self.dense_runtime()
         key = self._profile_key(profile, runtime)
@@ -174,7 +188,8 @@ class EmbeddingService:
                     f"Unable to load embedding profile '{profile.key}' ({profile.model}@{profile.revision}, {runtime})."
                 ) from exc
 
-        return profile, load_once(key, load)
+        wait = self._load_wait(BULK) if wait_timeout is None else wait_timeout
+        return profile, load_once(key, load, wait_timeout=wait)
 
     # ------------------------------------------------------------------ scheduling
     def _scheduler(self, key: tuple, model, encode) -> Optional[InferenceScheduler]:
@@ -187,7 +202,7 @@ class EmbeddingService:
             if current is not None:
                 current.shutdown(timeout=0.5)
             label = key[1].key if key[0] == "profile" else "base"
-            scheduler = InferenceScheduler(f"{label}:{key[-1]}", encode, _scheduler_config())
+            scheduler = InferenceScheduler(f"{label}:{key[-1]}", encode, _scheduler_config(profile=key[0] == "profile"))
             scheduler._model_ref = model
             _schedulers[key] = scheduler
             return scheduler
@@ -213,7 +228,7 @@ class EmbeddingService:
             self._query_cache.clear()
 
     def _encode_base(self, texts: List[str], priority: str) -> np.ndarray:
-        tag, model = self._get_model()
+        tag, model = self._get_model(wait_timeout=self._load_wait(priority))
         st_batch = max(1, int(getattr(settings, "EMBEDDING_INTERNAL_BATCH_SIZE", 16)))
 
         def encode(batch: List[str]):
@@ -237,7 +252,9 @@ class EmbeddingService:
         with self._cache_lock:
             if cache_key in self._query_cache:
                 return self._query_cache[cache_key]
-        self._get_model()  # load failures propagate unchanged (actionable message)
+        # A single text is interactive (chat): it never waits for a cold model longer than the interactive load
+        # wait; ModelStillLoading lets the caller degrade. Load failures propagate unchanged (actionable message).
+        self._get_model(wait_timeout=self._load_wait(INTERACTIVE))
         try:
             res = self._encode_base([cleaned], INTERACTIVE)[0].tolist()
         except EmbeddingUnavailable:
@@ -255,7 +272,7 @@ class EmbeddingService:
         if not texts:
             return []
         cleaned_texts = [t.strip() for t in texts]
-        self._get_model()
+        self._get_model(wait_timeout=self._load_wait(priority))
         try:
             return self._encode_base(cleaned_texts, priority).tolist()
         except EmbeddingUnavailable:
@@ -296,7 +313,8 @@ class EmbeddingService:
         """
         if not texts:
             return []
-        profile, model = self._get_profile_model(profile_key)
+        priority = priority or (INTERACTIVE if query else BULK)
+        profile, model = self._get_profile_model(profile_key, wait_timeout=self._load_wait(priority))
         prefix = profile.query_prefix if query else profile.document_prefix
         cleaned = [prefix + str(text).strip() for text in texts]
         key = self._profile_key(profile, self.dense_runtime())
@@ -309,7 +327,7 @@ class EmbeddingService:
             )
 
         try:
-            vectors = self._run(key, model, encode, cleaned, priority or (INTERACTIVE if query else BULK))
+            vectors = self._run(key, model, encode, cleaned, priority)
             if vectors.shape != (len(cleaned), profile.dimensions):
                 raise ValueError(
                     f"Profile {profile.key} expected {(len(cleaned), profile.dimensions)}, got {vectors.shape}."
@@ -342,9 +360,11 @@ class EmbeddingService:
         return required
 
     def warm_up(self) -> Dict[str, str]:
-        """Load and run each required model once (startup preload). Never raises; returns state per model."""
+        """Load and run each required model once (startup preload). Never raises; returns state per model.
+        It runs in the background, so it waits for each load with the bulk wait, not the interactive one."""
         outcome = {}
         try:
+            self._get_model(wait_timeout=self._load_wait(BULK))
             self._encode_base(["warm-up"], INTERACTIVE)
             outcome["base"] = "ready"
         except Exception as exc:
@@ -352,6 +372,7 @@ class EmbeddingService:
         dense = settings.RAG_DENSE_EMBEDDING_PROFILE
         if dense != "minilm":
             try:
+                self._get_profile_model(dense, wait_timeout=self._load_wait(BULK))
                 self.embed_profile_batch(dense, ["warm-up"], query=True)
                 outcome["dense"] = "ready"
             except Exception as exc:

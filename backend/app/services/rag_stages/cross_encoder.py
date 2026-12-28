@@ -7,6 +7,7 @@ or inference failure yields ``None`` so the caller keeps its current order.
 """
 import logging
 import threading
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 from typing import Any, Dict, List, Optional
 
 from backend.app.config import settings
@@ -18,6 +19,8 @@ _load_failed = False
 _warned = False
 _last_error: Optional[str] = None
 _lock = threading.Lock()
+_loading: Optional[Future] = None  # background load in progress
+_loading_lock = threading.Lock()
 
 
 def status() -> Dict[str, Any]:
@@ -46,6 +49,39 @@ def _load():
     return _model
 
 
+def _run_load(future: Future) -> None:
+    global _model, _loading
+    try:
+        model = _load()
+    except BaseException as exc:
+        with _loading_lock:
+            _loading = None
+        future.set_exception(exc)
+        return
+    with _loading_lock:
+        _model, _loading = model, None
+    future.set_result(model)
+
+
+def _model_within(wait: float):
+    """The loaded model, or None while it is still loading. The first call starts the load (import and local
+    files) on a background thread and waits for it at most `wait` seconds, so a request never waits for a cold
+    load; meanwhile the caller keeps its current order. A load failure is raised to the caller."""
+    global _loading
+    if _model is not None:
+        return _model
+    with _loading_lock:
+        future = _loading
+        if future is None:
+            future = _loading = Future()
+            threading.Thread(target=_run_load, args=(future,), name="cross-encoder-load", daemon=True).start()
+    try:
+        return future.result(timeout=max(0.0, wait))
+    except FutureTimeout:
+        logger.info("Cross-encoder still loading; keeping the existing order for this query.")
+        return None
+
+
 def _warn_once(exc: Exception) -> None:
     global _warned, _last_error
     _last_error = type(exc).__name__
@@ -69,7 +105,9 @@ def reorder(query: str, ranked: List[Dict[str, Any]]) -> Optional[List[Dict[str,
     if not ranked or _load_failed:
         return None
     try:
-        model = _load()
+        model = _model_within(float(getattr(settings, "EMBEDDING_LOAD_WAIT_SECONDS", 2.0)))
+        if model is None:
+            return None
         k = max(1, int(settings.CROSS_ENCODER_CANDIDATES))
         head, tail = ranked[:k], ranked[k:]
         scores = list(model.predict([(query, c.get("chunk_text") or "") for c in head]))

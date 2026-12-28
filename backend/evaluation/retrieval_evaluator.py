@@ -29,15 +29,20 @@ class RetrievalEvaluator:
         *,
         expected_evidence: Optional[List[Dict[str, Any]]] = None,
         labels_review_status: Optional[str] = None,
+        provisional: bool = False,
     ) -> Dict[str, Any]:
         """Return ranked metrics only when page labels are explicitly independently reviewed.
+
+        With ``provisional=True``, labels that are not independently reviewed (for example agent-checked pages
+        awaiting expert review) give the same metrics marked ``PROVISIONAL``; they are never ``MEASURED``.
 
         ``gold_chunk_ids`` is retained for compatibility but is deliberately never scored:
         chunk IDs created by the retriever under test are circular labels.
         """
         reviewed = labels_review_status in {"sme_validated", "independently_reviewed"}
+        use_labels = reviewed or provisional
         expected = {}
-        if reviewed:
+        if use_labels:
             for row in expected_evidence or []:
                 key = cls._key(row)
                 if key:
@@ -55,7 +60,7 @@ class RetrievalEvaluator:
                 ranked_keys.append(key)
                 seen.add(key)
 
-        if not reviewed or not expected or not any(grade > 0 for grade in expected.values()):
+        if not use_labels or not expected or not any(grade > 0 for grade in expected.values()):
             retrieval = {
                 "status": "NOT ESTABLISHED",
                 "recall_at_5": None,
@@ -63,8 +68,9 @@ class RetrievalEvaluator:
                 "mrr": None,
                 "ndcg_at_10": None,
                 "label_basis": (
-                    "no positive independently reviewed document/page labels"
-                    if reviewed else "independently reviewed document/page relevance labels unavailable"
+                    "no positive independently reviewed document/page labels" if reviewed
+                    else "no positive agent-checked document/page labels" if provisional
+                    else "independently reviewed document/page relevance labels unavailable"
                 ),
             }
         else:
@@ -79,12 +85,15 @@ class RetrievalEvaluator:
             ideal_grades = sorted(expected.values(), reverse=True)[:10]
             idcg = sum((2 ** grade - 1) / math.log2(rank + 1) for rank, grade in enumerate(ideal_grades, 1))
             retrieval = {
-                "status": "MEASURED",
+                "status": "MEASURED" if reviewed else "PROVISIONAL",
                 "recall_at_5": round(len(relevant & top5) / len(relevant), 4),
                 "recall_at_10": round(len(relevant & top10) / len(relevant), 4),
                 "mrr": round(1 / first_rank, 4) if first_rank else 0.0,
                 "ndcg_at_10": round(dcg / idcg, 4) if idcg else 0.0,
-                "label_basis": "independently reviewed document/page relevance labels",
+                "label_basis": (
+                    "independently reviewed document/page relevance labels" if reviewed
+                    else "agent-checked document/page labels, not independently reviewed"
+                ),
             }
 
         # Kept as a diagnostic only. It must not be presented as gold retrieval quality.

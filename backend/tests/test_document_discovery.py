@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from backend.app.schemas.document_discovery import DiscoveryLLMAnalysis
-from backend.app.schemas.document_discovery import DiscoveryAnswerBatch
+from backend.app.schemas.document_discovery import DiscoveryAnswerBatch, DiscoveryStart
 from backend.app.services import document_discovery as discovery
 from backend.app.api import document_discovery as discovery_api
 from backend.app.models.document_discovery import DocumentDiscoverySession
@@ -17,14 +17,174 @@ from backend.app.models.message import Message
 @pytest.mark.parametrize("text", [
     "Create an SAP BRIM RFP",
     "Please prepare a request for proposal for subscription billing",
+    "Create an RFP using the attached document",
+    "Prepare a proposal from this customer requirements document",
+    "Draft an implementation proposal",
+    "I need a professional SAP BRIM Request for Proposal for a telecom company implementing subscription and usage-based billing.",
+    "We want an RFP for convergent invoicing",
+    "I'd like a new SAP BRIM RFP",
+    "I am looking for an implementation proposal for SAP BRIM",
+    "Give me an RFP for a utility company",
 ])
 def test_rfp_creation_intent(text):
     assert discovery.is_rfp_request(text)
 
 
-@pytest.mark.parametrize("text", ["What is an RFP?", "How do I write a request for proposal?"])
+@pytest.mark.parametrize("text", [
+    "What is an RFP?",
+    "How do I write a request for proposal?",
+    "Summarize this document",
+    "Explain page 5",
+    "What is this document about?",
+    "Extract key points",
+    "Modify this RFP",
+    "Update the existing RFP",
+    "Revise this proposal",
+    "I need an explanation of an RFP",
+    "I need a checklist for an RFP",
+    "Do I need an RFP for SAP BRIM?",
+    "I need the attached RFP updated",
+])
 def test_general_rfp_questions_do_not_start_discovery(text):
     assert not discovery.is_rfp_request(text)
+
+
+def test_discovery_start_accepts_extracted_attachments():
+    body = DiscoveryStart(
+        chat_id="chat-1",
+        initial_request="Generate an SAP BRIM RFP",
+        attachments=[{
+            "name": "requirements.pdf",
+            "file_type": "pdf",
+            "page_count": 3,
+            "text": "The customer requires FI-CA and 99.9% availability.",
+        }],
+    )
+    assert body.attachments[0].name == "requirements.pdf"
+    assert "FI-CA" in body.attachments[0].text
+
+
+def test_discovery_start_rejects_attachment_text_over_total_limit():
+    with pytest.raises(ValidationError):
+        DiscoveryStart(
+            chat_id="chat-1",
+            initial_request="Generate an SAP BRIM RFP",
+            attachments=[
+                {"name": "one.txt", "text": "A" * 800000},
+                {"name": "two.txt", "text": "B" * 800000},
+            ],
+        )
+
+
+def test_start_analysis_merges_direct_attachment_with_chat_context(monkeypatch):
+    observed = {}
+
+    monkeypatch.setattr(discovery_api, "_context", lambda *_args: (
+        [{"role": "user", "content": "Generate an SAP BRIM RFP"}],
+        [{"name": "existing.txt", "text": "Existing requirements"}],
+    ))
+
+    def fake_analyze(_request, **kwargs):
+        observed.update(kwargs)
+        return {}, {"questions": [], "assumptions": [], "ambiguities": [], "conflicts": []}
+
+    monkeypatch.setattr(discovery, "analyze", fake_analyze)
+    row = SimpleNamespace(initial_request="Generate an SAP BRIM RFP", id="session-1", chat_id="chat-1")
+    direct = [SimpleNamespace(name="requirements.pdf", text="FI-CA and 99.9% availability")]
+
+    discovery_api._run_analysis(row, object(), {}, {}, {}, [], direct)
+
+    names = {item["name"] for item in observed["attachments"]}
+    assert names == {"existing.txt", "requirements.pdf"}
+    assert observed["history"][0]["content"] == "Generate an SAP BRIM RFP"
+
+
+def test_high_and_medium_attachment_confidence_auto_populate_and_preserve_evidence():
+    analysis = DiscoveryLLMAnalysis.model_validate({
+        "requirements": [
+            {"key": "organization_industry", "value": "Telecommunications", "source": "attachment",
+             "evidence": "The customer operates a telecommunications service.", "confidence": 0.95},
+            {"key": "brim_modules", "value": ["FI-CA", "SOM"], "source": "attachment",
+             "evidence": "The solution shall use FI-CA and SAP SOM.", "confidence": 0.70},
+        ],
+        "questions": [],
+    })
+    source = {
+        "attachment": "The customer operates a telecommunications service. The solution shall use FI-CA and SAP SOM.",
+    }
+    requirements, result = discovery.validate_analysis(
+        analysis, source_texts=source, current_requirements={}, asked=[], answer_keys=[],
+    )
+    assert requirements["organization_industry"]["source"] == "attachment"
+    assert requirements["organization_industry"]["evidence"] in source["attachment"]
+    assert requirements["brim_modules"]["confidence"] == 0.70
+    assert all(question["requirement_key"] not in {"organization_industry", "brim_modules"}
+               for question in result["questions"])
+
+
+def test_low_confidence_attachment_finding_requires_confirmation():
+    analysis = DiscoveryLLMAnalysis.model_validate({
+        "requirements": [{
+            "key": "organization_industry",
+            "value": "Telecommunications",
+            "source": "attachment",
+            "evidence": "The customer appears to operate a Telecommunications network.",
+            "confidence": 0.40,
+        }],
+        "questions": [],
+    })
+    source = {"attachment": "The customer appears to operate a Telecommunications network."}
+    requirements, result = discovery.validate_analysis(
+        analysis, source_texts=source, current_requirements={}, asked=[], answer_keys=[],
+    )
+    assert "organization_industry" not in requirements
+    assert result["ambiguities"][0]["requirement_key"] == "organization_industry"
+    assert result["ambiguities"][0]["evidence"] == "The customer appears to operate a Telecommunications network."
+
+
+def test_conflicting_attachment_values_remain_conflict_for_confirmation():
+    analysis = DiscoveryLLMAnalysis.model_validate({
+        "requirements": [{
+            "key": "deployment",
+            "value": "SAP S/4HANA Public Cloud",
+            "source": "attachment",
+            "evidence": "The target deployment is SAP S/4HANA Public Cloud.",
+            "confidence": 0.95,
+        }],
+        "conflicts": [{
+            "requirement_key": "deployment",
+            "description": "The document and prior requirements conflict",
+            "values": ["SAP S/4HANA Private Cloud", "SAP S/4HANA Public Cloud"],
+            "source": "attachment",
+            "evidence": "The target deployment is SAP S/4HANA Public Cloud.",
+        }],
+        "questions": [{
+            "id": "deployment-confirm",
+            "requirement_key": "deployment",
+            "category": "Hosting",
+            "title": "Confirm target deployment",
+            "text": "Which deployment model should the RFP use?",
+            "input_type": "single_select",
+            "options": ["SAP S/4HANA Private Cloud", "SAP S/4HANA Public Cloud"],
+            "required": True,
+            "allow_custom": True,
+            "resolves_conflict": True,
+        }],
+    })
+    source = {"attachment": "The target deployment is SAP S/4HANA Public Cloud."}
+    requirements, result = discovery.validate_analysis(
+        analysis,
+        source_texts=source,
+        current_requirements={"deployment": {"value": "SAP S/4HANA Private Cloud", "source": "attachment",
+                                             "confirmation": "explicit", "confidence": 0.95,
+                                             "evidence": "The current deployment is private cloud."}},
+        asked=[],
+        answer_keys=[],
+    )
+    assert result["conflicts"]
+    assert result["questions"][0]["requirement_key"] == "deployment"
+    assert result["questions"][0]["resolves_conflict"] is True
+    assert requirements["deployment"]["value"] != "SAP S/4HANA Public Cloud"
 
 
 def test_llm_schema_rejects_unexpected_fields_and_unknown_input_types():
@@ -416,3 +576,163 @@ def test_answer_batch_is_reanalysed_and_saved_as_one_consolidated_chat_message(m
     assert len(analysis_calls) == 1
     assert len([item for item in db.added if isinstance(item, Message)]) == 1
     assert repeated["answer_message_id"] == result["answer_message_id"]
+
+
+def test_an_all_of_the_above_option_becomes_a_multiple_choice_of_the_real_options():
+    """The answer "All of the above" was stored as the industry itself, so the RFP was titled "All of the above SAP
+    BRIM Request for Proposal". The customer now selects every option that applies."""
+    raw = {"questions": [{"id": "q.industry", "requirement_key": "organization_industry", "category": "Organization",
+        "title": "Industry", "text": "Which industries does your organization operate in?", "input_type": "single_select",
+        "options": ["Telecommunications", "Media and entertainment", "Utilities", "All of the above"],
+        "recommended_option": "All of the above", "resolves_conflict": False}]}
+    question = discovery.validate_analysis(DiscoveryLLMAnalysis.model_validate(raw), source_texts={},
+                                           current_requirements={}, asked=[], answer_keys=[])[1]["questions"][0]
+    assert question["input_type"] == "multi_select"
+    assert question["options"] == ["Telecommunications", "Media and entertainment", "Utilities"]
+    assert question["recommended_option"] is None
+    assert all(discovery.aggregate_option(text) for text in ("All of the above", "all of these", "Both of the above", "Any of them"))
+    assert not any(discovery.aggregate_option(text) for text in ("Telecommunications", "All channels", "Other"))
+
+
+def _large_brd():
+    parts = [f"## Section {number}\n\n" + "\n".join(f"- The vendor shall support capability {number}.{item} in every region."
+                                                     for item in range(300)) for number in range(1, 5)]
+    parts.append("## Appendix Z\n\nOperations cover Germany and Austria.")
+    return "# Customer BRD\n\n" + "\n\n".join(parts)
+
+
+def _confirmed_mandatory():
+    return {key: {"value": f"Approved {key}", "source": "questionnaire", "confirmation": "user_confirmed", "confidence": 1}
+            for key, (_label, required) in discovery.REQUIREMENT_CATALOG.items() if required}
+
+
+def test_attachment_windows_cover_the_whole_text_once_in_bounded_parts():
+    text = "[brd.docx] " + _large_brd()
+    windows = discovery.attachment_windows(text, 20000)
+    assert len(windows) > 3 and "".join(windows) == text
+    assert all(len(window) <= 20000 for window in windows)
+    unbroken = "x" * 50000  # no heading or paragraph break: still split, nothing lost
+    assert "".join(discovery.attachment_windows(unbroken, 20000)) == unbroken
+
+
+def test_every_part_of_a_large_document_is_analysed_once_and_optional_questions_are_not_asked(monkeypatch):
+    from backend.app.services.llm_service import llm_service
+    calls = {"parts": 0, "main": 0}
+
+    def fake(prompt, **_kwargs):
+        if prompt.startswith("Extract the customer facts in part"):
+            calls["parts"] += 1
+            facts = []
+            if "Operations cover Germany and Austria." in prompt.split("\nPart ", 1)[-1]:
+                facts = [{"key": "operating_countries", "value": "Germany and Austria", "source": "attachment",
+                          "evidence": "Operations cover Germany and Austria.", "confidence": 0.95}]
+            return json.dumps({"requirements": facts})
+        calls["main"] += 1
+        return json.dumps({"questions": [{"id": "support.hypercare", "requirement_key": "support_expectations",
+            "category": "Support", "title": "Hypercare", "text": "How long should hypercare last after go-live?",
+            "input_type": "single_select", "options": ["One month", "Three months", "Six months"], "required": False}]})
+
+    monkeypatch.setattr(llm_service, "generate_completion", fake)
+    attachments = [{"name": "brd.docx", "text": _large_brd(), "file_type": "docx"}]
+    windows = discovery.attachment_windows("\n".join(f"[{a['name']}] {a['text']}" for a in attachments))
+    assert len(windows) > 1
+    requirements, result = discovery.analyze("Create an RFP from the attached BRD", attachments=attachments,
+                                             requirements=_confirmed_mandatory(), values={})
+    assert calls == {"parts": len(windows) - 1, "main": 1}  # the first part goes with the questionnaire analysis
+    assert requirements["operating_countries"]["value"] == "Germany and Austria"  # found in the last part
+    assert result["questions"] == []  # the documents are the source; only missing mandatory information is asked
+    # The same documents in the next round are not analysed again.
+    discovery.analyze("Create an RFP from the attached BRD", attachments=attachments, requirements=requirements,
+                      values={}, metadata={"analysed_documents": result["analysed_documents"]})
+    assert calls["parts"] == len(windows) - 1
+
+
+def test_a_part_that_cannot_be_analysed_is_reported_and_never_dropped_silently(monkeypatch):
+    from backend.app.services.llm_service import llm_service
+    monkeypatch.setattr(llm_service, "generate_completion", lambda prompt, **_kwargs:
+                        "not json" if prompt.startswith("Extract the customer facts") else '{"questions": []}')
+    _, result = discovery.analyze("Create an RFP", attachments=[{"name": "brd.docx", "text": _large_brd()}],
+                                  requirements=_confirmed_mandatory(), values={})
+    assert any("could not be analysed automatically" in item and "customer requirements baseline" in item
+               for item in result["assumptions"])
+
+
+def test_sections_of_the_document_answer_mandatory_fields_so_they_are_not_asked(monkeypatch):
+    from backend.app.services.llm_service import llm_service
+    prompts = []
+    monkeypatch.setattr(llm_service, "generate_completion", lambda prompt, **_kwargs: prompts.append(prompt) or '{"questions": []}')
+    stated = {key: value for key, value in _confirmed_mandatory().items()
+              if key not in ("business_objectives", "deliverables", "security")}
+    brd = ("# BRD\n\n## Business Objectives\n\n- Reduce billing errors by 30%\n\n## Deliverables\n\n"
+           "- Solution design document\n\n## Security\n\nAll customer data must be stored in the EU.")
+    requirements, result = discovery.analyze("Create an RFP", attachments=[{"name": "brd.docx", "text": brd}],
+                                             requirements=stated, values={})
+    assert requirements["business_objectives"]["value"] in ("Reduce billing errors by 30%", ["Reduce billing errors by 30%"])
+    assert requirements["security"]["value"] == "All customer data must be stored in the EU."
+    assert requirements["deliverables"]["origin"] == "document_section"
+    assert result["questions"] == [] and "Reduce billing errors by 30%" in prompts[0]
+
+
+def test_a_requested_topic_gives_way_to_the_customers_stated_requirement():
+    topic = discovery._literal_facts({"initial_request": "Create an RFP and include security requirements",
+                                      "conversation_history": "", "attachment": "", "questionnaire": ""})
+    security = next(fact for fact in topic if fact["key"] == "security")
+    assert security.get("topic_only") and "customer-specific requirements not stated" in security["value"]
+    stated = {"value": "ISO 27001 certification", "source": "attachment", "confirmation": "explicit",
+              "evidence": "Vendor must hold ISO 27001 certification"}
+    assert discovery._combine("security", {"value": security["value"], "topic_only": True}, stated) == stated
+
+
+def test_several_document_statements_for_a_multi_value_field_are_kept_together():
+    first = {"value": "Single sign-on", "source": "attachment", "confirmation": "explicit", "evidence": "Access uses single sign-on"}
+    second = {"value": "Encryption at rest", "source": "attachment", "confirmation": "explicit", "evidence": "Data is encrypted at rest"}
+    merged = discovery._combine("security", first, second)
+    assert "Single sign-on" in str(merged["value"]) and "Encryption at rest" in str(merged["value"])
+    assert merged["supporting_evidence"] == ["Access uses single sign-on", "Data is encrypted at rest"]
+    # A different value from the questionnaire is still a conflict to resolve.
+    assert discovery._combine("organization_industry", {"value": "Utilities", "source": "questionnaire"},
+                              {"value": "Telecom", "source": "attachment"}) is None
+
+
+def test_start_analysis_passes_attachments_whole(monkeypatch):
+    observed = {}
+    monkeypatch.setattr(discovery_api, "_context", lambda *_args: ([], []))
+    monkeypatch.setattr(discovery, "analyze", lambda _request, **kwargs: observed.update(kwargs) or (
+        {}, {"questions": [], "assumptions": [], "ambiguities": [], "conflicts": []}))
+    text = "R" * 900_000
+    row = SimpleNamespace(initial_request="Generate an SAP BRIM RFP", id="session-1", chat_id="chat-1")
+    discovery_api._run_analysis(row, object(), {}, {}, {}, [], [SimpleNamespace(name="brd.pdf", text=text, file_type="pdf")])
+    assert observed["attachments"] == [{"name": "brd.pdf", "text": text, "file_type": "pdf"}]
+
+
+def test_compliance_text_never_becomes_the_industry_and_document_fields_take_precedence(monkeypatch):
+    from backend.app.services.llm_service import llm_service
+    from backend.tests.test_rfp_source import OVERVIEW
+    compliance = "In addition to ISO 27001 and GDPR, the solution must comply with PCI DSS."
+    # The model reads the key-value table under the wrong column, as it did before the fix.
+    reply = {"requirements": [
+        {"key": "organization_industry", "value": compliance, "source": "attachment", "evidence": compliance, "confidence": 0.95},
+        {"key": "deployment", "value": "Vendor response requested", "source": "attachment",
+         "evidence": "Vendor response requested", "confidence": 0.95}], "questions": []}
+    monkeypatch.setattr(llm_service, "generate_completion", lambda *_args, **_kwargs: json.dumps(reply))
+    stated = {key: value for key, value in _confirmed_mandatory().items()
+              if key not in ("organization_industry", "business_objectives", "deployment")}
+    requirements, _ = discovery.analyze("Create an RFP", attachments=[{"name": "overview.docx", "text": OVERVIEW}],
+                                        requirements=stated, values={})
+    industry = requirements["organization_industry"]
+    assert industry["value"] == "Telecommunications" and industry["organization_name"] == "Acme Telecom plc"
+    assert requirements["deployment"]["value"] == requirements["deployment"]["evidence"] == "Hybrid (on-premises + cloud)"
+    assert requirements["business_objectives"]["value"] == ["Reduce revenue leakage", "Automate subscription lifecycle"]
+    assert discovery.compliance_text(compliance) and not discovery.compliance_text("Telecommunications")
+    assert not discovery.compliance_text("Regulated utilities")  # an industry is not compliance text
+
+
+def test_a_questionnaire_answer_still_takes_precedence_over_the_document(monkeypatch):
+    from backend.app.services.llm_service import llm_service
+    from backend.tests.test_rfp_source import OVERVIEW
+    monkeypatch.setattr(llm_service, "generate_completion", lambda *_args, **_kwargs: '{"questions": []}')
+    answered = discovery.apply_answers(_confirmed_mandatory(), {"organization_industry": "Media"})
+    requirements, _ = discovery.analyze("Create an RFP", attachments=[{"name": "overview.docx", "text": OVERVIEW}],
+                                        requirements=answered, values={"organization_industry": "Media"})
+    assert requirements["organization_industry"]["value"] == "Media"
+    assert requirements["organization_industry"]["source"] == "questionnaire"

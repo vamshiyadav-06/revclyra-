@@ -13,10 +13,12 @@ from sqlalchemy.orm import Session, load_only
 
 logger = logging.getLogger(__name__)
 
+from backend.app.services.token_optimizer import analytics as token_analytics
 from backend.app.database import get_db, SessionLocal
 from backend.app.models.user import User
 from backend.app.models.message import Message
 from backend.app.models.citation import Citation
+from backend.app.services.github_ingest.status import source_links as github_source_links
 from backend.app.models.web_source import WebSource
 from backend.app.models.web_image import WebImage
 from backend.app.models.uploaded_attachment import UploadedAttachment
@@ -28,13 +30,18 @@ from backend.app.security.stream_tokens import STREAM_TOKEN_TTL_SECONDS, issue_s
 from backend.app.services.rag_service import rag_service
 from backend.app.services.identity_service import analyzed_identity, classify_identity, identity_payload, is_local_identity
 from backend.app.services.answer_privacy import public_answer, public_sse
+from backend.app.services.answer_publication import (
+    UNRESOLVED_ANSWER, deployment_scope_gap, deployment_scope_response, finish_direct_answer, remove_unsupported_citations,
+)
 from backend.app.services.product_intelligence import PRODUCT_SOURCE_TYPES
 from backend.app.services.llm_service import (
-    SPRINT_CASUAL_SYSTEM_PROMPT, UNAVAILABLE_RESPONSE, filter_generated_links, generation_context, llm_service, with_generation_context,
+    SPRINT_CASUAL_SYSTEM_PROMPT, UNAVAILABLE_RESPONSE, filter_generated_links, generation_context, llm_service,
+    request_deadline_scope, with_generation_context,
 )
 from backend.app.services.query_router import QueryRoute, is_simple_sap_decision, query_router
 from backend.app.services.intent_analyzer import intent_analyzer
-from backend.app.services import document_generator
+from backend.app.services import document_generator, generated_documents
+from backend.app.services import rfp_modification_service
 from backend.app.services.grounding_service import grounding_service
 from backend.app.services.sap_identifier_validator import extract_identifiers, sap_identifier_validator
 from backend.app.services.web_search_service import web_search_service
@@ -44,7 +51,14 @@ from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, sap_cl
 from backend.app.services.evidence_markers import strip_markers, StreamingMarkerStripper
 from backend.app.services.conversation_memory_service import MemoryIntent, conversation_memory_service
 from backend.app.services.public_payload import public_done_event
+from backend.app.services.retrieval_notice import label_degraded_result
+from backend.app.observability.metrics import record_answer, record_unhandled_error
+from backend.app.observability.request_context import current_request_id, current_route
+from backend.app.services.retrieval_service import (
+    RetrievalModeTracker, lexical_fallback_on_embedding_error, with_lexical_fallback,
+)
 from backend.app.services.rag_stages.thin_evidence import FREE_SOURCE_TYPES
+from backend.app.services.rag_stages.claim_policy import answered_parts, gap_note, kept_sentences
 from backend.app.api.chats import verify_chat_ownership
 from backend.app.services import audit_log, languages, token_meter, token_wallet, user_memory
 from backend.app.services.detached_stream import detached, stream_cancellations
@@ -54,10 +68,7 @@ from backend.app.config import settings
 
 # "[Attached: a.pdf (2 pages)]\n\n" header that prefixes prompts sent with files.
 ATTACHED_PREFIX = re.compile(r"^\[Attached:.*?\]\n\n", re.DOTALL)
-SPRINT_WEB_INSUFFICIENT_RESPONSE = (
-    "I found SAP web sources, but they did not support a complete verified answer. "
-    "Please check the linked sources for the applicable release."
-)
+SPRINT_WEB_INSUFFICIENT_RESPONSE = UNRESOLVED_ANSWER
 SPRINT_WEB_RESULT_TYPES = {"partial": "sprint_partial", "insufficient": "sprint_insufficient"}
 
 
@@ -76,9 +87,14 @@ def _url_fits(model, field: str, url) -> bool:
     return bool(url) and (not limit or len(str(url)) <= limit)
 
 
-def source_rows(message_id: Optional[str], citations, web_sources, images) -> list:
-    """Citation, web-source and web-image rows for an assistant message, sized to their columns."""
+def source_rows(message_id: Optional[str], citations, web_sources, images, db: Optional[Session] = None) -> list:
+    """Citation, web-source and web-image rows for an assistant message, sized to their columns.
+
+    With db, citations of crawled GitHub/web knowledge keep their original URL (the chunk id itself is not stored).
+    """
     rows = []
+    links = github_source_links(db, (c.get("chunk_id") for c in citations or [] if isinstance(c, dict))) \
+        if db is not None and citations else {}
     for c in citations or []:
         document = str(c.get("document", ""))
         rows.append(Citation(
@@ -91,6 +107,7 @@ def source_rows(message_id: Optional[str], citations, web_sources, images) -> li
             section=_fit(Citation, "section", c.get("section")),
             similarity_score=c.get("score"),
             citation_text=c.get("snippet"),
+            source_url=links.get(str(c.get("chunk_id") or "")),
         ))
     for w in web_sources or []:
         if not _url_fits(WebSource, "url", w.get("url")):
@@ -256,7 +273,8 @@ def get_messages(
                 "page": c.page_number,
                 "section": c.section,
                 "score": c.similarity_score,
-                "snippet": c.citation_text
+                "snippet": c.citation_text,
+                "source_url": c.source_url,
             }
             for c in msg.citations
         ] if is_admin else []
@@ -418,18 +436,19 @@ def _resend_regeneration(db: Session, chat_id: str, user_content: str, requested
 
 def _log_prompt(action: str, chat_id: str, user: User, mode: str, prompt_chars: int, regeneration_index: int,
                 previous_answer: Optional[Message] = None) -> None:
-    # The user id, not the email: the privacy log filter would redact an email anyway.
+    # The first 8 characters of the user id, like the chat id: enough to tell users apart and to find the account,
+    # without tying every question in shipped logs to one account (the request id links the lines of one request).
     if regeneration_index:
         logger.info(
-            "[REGENERATION #%d] %s | Chat: %s... | User: %s | Mode: %s | Previous answer: %s (%s)",
-            regeneration_index, action, chat_id[:8], user.id, mode,
+            "[REGENERATION #%d] %s | Chat: %s... | User: %s... | Mode: %s | Previous answer: %s (%s)",
+            regeneration_index, action, chat_id[:8], str(user.id)[:8], mode,
             getattr(previous_answer, "llm_provider", None) or "unknown",
             getattr(previous_answer, "llm_model", None) or "unknown",
         )
     else:
         logger.info(
-            "[CHAT] %s | Chat: %s... | User: %s | Mode: %s | Prompt length: %d chars",
-            action, chat_id[:8], user.id, mode, prompt_chars,
+            "[CHAT] %s | Chat: %s... | User: %s... | Mode: %s | Prompt length: %d chars",
+            action, chat_id[:8], str(user.id)[:8], mode, prompt_chars,
         )
 
 
@@ -573,36 +592,41 @@ def _sprint_critical_tcode(query: str, sentence: str, evidence: list) -> bool:
 def _verify_sprint_web_answer(query: str, answer: str, evidence: list) -> tuple[str, str, Optional[float]]:
     """Publish evidence-supported content only, and label a reduced answer as partial."""
     if not evidence:
-        return "I couldn't verify this from the approved SAP web sources available to me. Please check SAP Help for the applicable product and release.", "insufficient", None
+        return UNRESOLVED_ANSWER, "insufficient", None
+    if deployment_scope_gap(query, evidence):
+        return deployment_scope_response(query), "insufficient", None
     if not answer.strip() or strip_markers(answer).strip() == UNAVAILABLE_RESPONSE:
         return UNAVAILABLE_RESPONSE, "unavailable", None
+    answer = finish_direct_answer(answer)
     result = grounding_service.verify_answer(query, answer, evidence, source_type="web")
-    if result.get("passes_grounding_gate") and not any(
-        _sprint_critical_tcode(query, sentence, evidence) for sentence in re.split(r"(?<=[.!?])\s+", answer)
-    ):
-        return answer, "verified", result.get("grounding_score")
+    cleaned = remove_unsupported_citations(answer, result, {row["evidence_id"] for row in evidence if row.get("evidence_id")})
+    if cleaned != answer:
+        answer = cleaned
+        result = grounding_service.verify_answer(query, answer, evidence, source_type="web")
+    claims = result.get("claims") or []
+    critical = {row["claim"] for row in claims if _sprint_critical_tcode(query, row["claim"], evidence)}
+    parts = rag_service.explicit_question_parts(query)
+    _, missing = answered_parts(query, parts, result) if parts else ([], [])
+    if result.get("passes_grounding_gate") and not critical and not missing:
+        return filter_generated_links(answer), "verified", result.get("grounding_score")
 
-    # Rebuild the partial response from supported claims only. Headings and surrounding
-    # prose from the rejected draft can contain unchecked instructions or implications.
-    supported = []
-    blocked = {row["claim"] for row in result.get("claims", []) if row.get("status") != "supported"}
-    for row in result.get("claims", []):
-        claim = row["claim"]
-        if claim in blocked or row.get("unsupported_technical_ids") or _sprint_critical_tcode(query, claim, evidence):
-            continue
-        cited = row.get("cited_evidence_ids", [])
-        if row.get("citation_status") != "correct" and row.get("best_passage_overlap", 0) < 0.25:
-            continue
-        marker = f" [{', '.join(cited)}]" if cited else ""
-        supported.append(f"- {claim}{marker}")
-    if supported:
-        candidate = "\n".join(dict.fromkeys(supported))
+    # Reuse the same sentence/Markdown policy as Scholar. Web-verified Sprint still requires supported claims.
+    eligible = [
+        row if row["claim"] not in critical and row["status"] == "supported"
+        else {**row, "status": "unsupported"}
+        for row in claims
+    ]
+    candidate = kept_sentences(answer, {**result, "claims": eligible})
+    if candidate:
         checked = grounding_service.verify_answer(query, candidate, evidence, source_type="web")
         if checked.get("passes_grounding_gate") and checked.get("claims") and all(
             c.get("status") == "supported" for c in checked["claims"]
         ):
-            note = "> The SAP sources support these points. Other requested details could not be verified for the applicable release."
-            return f"{note}\n\n{filter_generated_links(candidate)}", "partial", checked.get("grounding_score")
+            _, missing = answered_parts(query, parts, checked)
+            note = gap_note(missing, single_part=not parts) if missing else (
+                "I can’t confirm the requested transaction code for this SAP release." if critical else ""
+            )
+            return "\n\n".join(filter(None, (filter_generated_links(candidate), note))), "partial", checked.get("grounding_score")
     return SPRINT_WEB_INSUFFICIENT_RESPONSE, "insufficient", result.get("grounding_score")
 
 
@@ -737,6 +761,8 @@ def _sprint_result(query: str, chat_history, attachments, memory: Optional[Dict[
     if web_required and answer != UNAVAILABLE_RESPONSE:
         answer, verification_status, grounding_score = _verify_sprint_web_answer(original_query, answer, web_evidence)
         answer = strip_markers(answer).strip()
+    elif answer != UNAVAILABLE_RESPONSE:
+        answer = finish_direct_answer(answer)
     if formats and verification_status not in {"insufficient", "unavailable"}:
         answer = _sprint_document(answer, formats, owner_id, query)
     return {
@@ -775,6 +801,7 @@ def send_message_stream(
 
 def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_user: User, db: Session):
     chat = verify_chat_ownership(chat_id, current_user.id, db)
+    token_analytics.set_conversation(chat.id)  # token optimizer: per-conversation analytics and summary cache
     _require_tokens(db, current_user)
 
     attachments_data = [att.model_dump() for att in (msg_in.attachments or [])]
@@ -820,8 +847,14 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
     else:
         request_attachments = latest_chat_attachments(db, chat_id, user_msg.id, attachments_data)
 
+
     # 2. Check SSE streaming flow
     if stream:
+        if rfp_modification_service.is_rfp_modification_request(msg_in.content.strip(), request_attachments):
+            return handle_rfp_modification_streaming_response(
+                chat_id, msg_in.content.strip(), current_user=current_user,
+                attachments=request_attachments, user_message_id=user_msg.id,
+            )
         if msg_in.mode == "sprint":
             return handle_sprint_streaming_response(
                 chat_id, msg_in.content.strip(), chat_history=chat_history,
@@ -843,8 +876,22 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
     _gen_start_time = time.perf_counter()
     # Metered like the streaming endpoints: the JSON answer is charged to the wallet by the same rule (API-02).
     meter = token_meter.TokenMeter()
-    with generation_context(regeneration_index, llm_info):
-        if msg_in.mode == "sprint":
+    # One deadline for the whole answer, as /api/rag/query and the streaming endpoints have (2026-12-24 audit).
+    with generation_context(regeneration_index, llm_info), request_deadline_scope():
+        if rfp_modification_service.is_rfp_modification_request(msg_in.content.strip(), request_attachments):
+            try:
+                rag_result = token_meter.metered_call(
+                    meter, rfp_modification_service.modify_existing_rfp,
+                    current_user.id, msg_in.content.strip(), request_attachments,
+                )
+            except Exception as exc:  # saved as the reply, like the streaming path, instead of a server error
+                logger.warning("RFP modification failed chat=%s type=%s", chat_id, type(exc).__name__)
+                meter = token_meter.TokenMeter()  # a failed change is not charged (as in the streaming path)
+                rag_result = {"answer": RFP_MODIFICATION_FAILED, "source_type": "rfp_generation",
+                              "grounding_score": None}
+            rag_result.update({"citations": [], "images": [], "follow_up_questions": []})
+            rag_result.setdefault("web_sources", [])
+        elif msg_in.mode == "sprint":
             rag_result = token_meter.metered_call(
                 meter, _sprint_result, msg_in.content.strip(), chat_history, request_attachments,
                 memory=sprint_memory, owner_id=current_user.id, user=current_user,
@@ -852,15 +899,19 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
             rag_result.update({"citations": [], "images": [], "follow_up_questions": []})
             rag_result.setdefault("web_sources", [])
         else:
-            rag_result = token_meter.metered_call(
-                meter, _invoke_rag_process,
-                db, msg_in.content.strip(),
-                chat_history=chat_history,
-                user=current_user,
-                attachments=request_attachments,
-                chat_id=chat_id,
-                regeneration_index=regeneration_index,
-            )
+            # When the embedding model fails, the answer is built from keyword search and says so (Phase 2).
+            with lexical_fallback_on_embedding_error() as retrieval_tracker:
+                rag_result = token_meter.metered_call(
+                    meter, _invoke_rag_process,
+                    db, msg_in.content.strip(),
+                    chat_history=chat_history,
+                    user=current_user,
+                    attachments=request_attachments,
+                    chat_id=chat_id,
+                    regeneration_index=regeneration_index,
+                )
+            label_degraded_result(rag_result, retrieval_tracker)
+    record_answer("chat", msg_in.mode, rag_result)  # once per answer, Sprint or Scholar (Phase 3 metrics)
     token_usage = _answer_token_usage(
         meter, rag_result.get("source_type"), msg_in.content.strip(), rag_result["answer"],
         _conversation_chars(db, chat_id, user_msg.id),
@@ -896,10 +947,12 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
         db.refresh(assistant_msg)
     if token_usage is not None:
         _charge_tokens(db, current_user, token_usage)
+    generated_documents.register_message(db, getattr(current_user, "id", None), assistant_msg)
 
     # 5. Persist citations, web sources and web images
     rows = source_rows(
-        assistant_msg.id, rag_result.get("citations", []), rag_result.get("web_sources", []), rag_result.get("images")
+        assistant_msg.id, rag_result.get("citations", []), rag_result.get("web_sources", []), rag_result.get("images"),
+        db=db,
     )
     if rows:
         db.add_all(rows)
@@ -947,7 +1000,8 @@ def _send_message(chat_id: str, msg_in: MessageCreate, stream: bool, current_use
                 "page": c.page_number,
                 "section": c.section,
                 "score": c.similarity_score,
-                "snippet": c.citation_text
+                "snippet": c.citation_text,
+                "source_url": c.source_url,
             }
             for c in assistant_msg.citations
         ] if is_admin else [],
@@ -987,6 +1041,7 @@ def edit_message_stream(
 ):
     """Replace a user prompt, drop every later message, and stream a fresh answer (SSE)."""
     chat = verify_chat_ownership(chat_id, current_user.id, db)
+    token_analytics.set_conversation(chat.id)
     _require_tokens(db, current_user)
     user_msg = (
         db.query(Message)
@@ -1201,6 +1256,66 @@ def save_partial_message(
     return {"status": "saved", "message_id": partial_msg.id}
 
 
+RFP_MODIFICATION_FAILED = "The RFP could not be modified. The existing document was not changed."
+
+
+def handle_rfp_modification_streaming_response(
+    chat_id: str,
+    query: str,
+    current_user: User,
+    attachments: Optional[List[Dict[str, Any]]] = None,
+    user_message_id: Optional[str] = None,
+):
+    stream_id = issue_stream_token(current_user.id, chat_id)
+
+    def event_stream():
+        yield f"data: {json.dumps({'type': 'stream', 'stream_id': stream_id})}\n\n"
+        if user_message_id:
+            yield f"data: {json.dumps({'type': 'user_message', 'message_id': user_message_id})}\n\n"
+        yield f"data: {json.dumps({'type': 'status', 'stage': 'modifying', 'message': 'Reviewing the uploaded RFP and applying the requested changes...'})}\n\n"
+        # Metered and charged like every other answer (the JSON endpoint uses the same rule).
+        meter = token_meter.TokenMeter()
+        try:
+            result = token_meter.metered_call(
+                meter, rfp_modification_service.modify_existing_rfp, current_user.id, query, attachments or [],
+            )
+            with SessionLocal() as save_db:
+                token_usage = _answer_token_usage(
+                    meter, result["source_type"], query, result["answer"],
+                    _conversation_chars(save_db, chat_id, user_message_id),
+                )
+                assistant = Message(
+                    chat_id=chat_id,
+                    role="assistant",
+                    content=result["answer"],
+                    source_type=result["source_type"],
+                    grounding_score=result["grounding_score"],
+                    tokens_used=token_usage["used"] if token_usage else None,
+                    tokens_baseline=token_usage["baseline"] if token_usage else None,
+                    tokens_charged=token_usage["cost"] if token_usage else None,
+                )
+                save_db.add(assistant)
+                save_db.commit()
+                save_db.refresh(assistant)
+                event = {'type': 'done', 'answer': result['answer'], 'message_id': assistant.id,
+                         'source_type': result['source_type'], 'grounding_score': None,
+                         'citations': [], 'files': result['files']}
+                if token_usage is not None:
+                    event["token_usage"] = token_usage
+                    balance = _charge_tokens(save_db, current_user, token_usage)
+                    if balance is not None:
+                        event["token_balance"] = balance
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        except Exception as exc:
+            logger.warning("RFP modification failed chat=%s type=%s", chat_id, type(exc).__name__)
+            yield f"data: {json.dumps({'type': 'error', 'message': RFP_MODIFICATION_FAILED})}\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache",
+        "X-Accel-Buffering": "no",
+    })
+
+
 def handle_streaming_response(
     chat_id: str,
     query: str,
@@ -1219,6 +1334,11 @@ def handle_streaming_response(
     Persists the completed assistant message in the database once generation concludes.
     `usage` events carry the running token estimate; the done event carries `token_usage`.
     """
+    if rfp_modification_service.is_rfp_modification_request(query, attachments or []):
+        return handle_rfp_modification_streaming_response(
+            chat_id, query, current_user=current_user, attachments=attachments,
+            user_message_id=user_message_id,
+        )
     regeneration = regeneration_index if is_regeneration else 0
     # Scholar chats too: "save it" / "remember that ..." is stored and confirmed without the RAG pipeline.
     if user_memory.parse_command(query) is not None:
@@ -1276,10 +1396,12 @@ def handle_streaming_response(
             language, _unsupported = languages.resolve_answer_language(preferred, "", query)
             translate_answer = not languages.is_english(language)
             rag_query = languages.question_to_english(query, languages.question_language_of(current_user))
-            rag_events = user_memory.scoped(with_generation_context(_invoke_rag_stream(
+            # When the embedding model fails, the answer is built from keyword search and says so (Phase 2).
+            retrieval_tracker = RetrievalModeTracker()
+            rag_events = user_memory.scoped(with_generation_context(with_lexical_fallback(_invoke_rag_stream(
                 save_db, rag_query, chat_history=hist, user=current_user, attachments=attachments, chat_id=chat_id,
                 regeneration_index=regeneration,
-            ), regeneration, llm_info), memory_text)
+            ), retrieval_tracker), regeneration, llm_info), memory_text)
             for event in token_meter.metered(rag_events, meter):
                 if _live_count(meter, charge_target) != reported_tokens:
                     reported_tokens = _live_count(meter, charge_target)
@@ -1305,6 +1427,8 @@ def handle_streaming_response(
                             continue
 
                 elif event_type == "done":
+                    label_degraded_result(event, retrieval_tracker)  # before translation, so the note is translated
+                    record_answer("chat_stream", "scholar", event)
                     if translate_answer:
                         original = event.get("answer") or accumulated_text
                         translated = languages.try_answer_to_language(original, language)
@@ -1378,10 +1502,11 @@ def handle_streaming_response(
                         save_db.commit()
                         save_db.refresh(assistant_msg)
 
-                    rows = source_rows(assistant_msg.id, citations, web_sources, images)
+                    rows = source_rows(assistant_msg.id, citations, web_sources, images, db=save_db)
                     if rows:
                         save_db.add_all(rows)
                         save_db.commit()
+                    generated_documents.register_message(save_db, getattr(current_user, "id", None), assistant_msg)
 
                     # Incrementally update conversation summary
                     try:
@@ -1410,6 +1535,12 @@ def handle_streaming_response(
                     if not current_user.is_admin:
                         # Allowlist: diagnostics, model names, scores and audits stay admin-only.
                         event = public_done_event(event)
+                    elif event.get("citations"):
+                        links = github_source_links(save_db, (c.get("chunk_id") for c in event["citations"]
+                                                         if isinstance(c, dict)))
+                        for c in event["citations"]:
+                            if isinstance(c, dict) and links.get(c.get("chunk_id")):
+                                c["source_url"] = links[c["chunk_id"]]
 
                 # SSE Event Formats:
                 # 1. Main JSON payload: data: {"type": ...}\n\n
@@ -1418,6 +1549,9 @@ def handle_streaming_response(
 
         except Exception as e:
             logger.error(f"Streaming generation error: {e}", exc_info=True)
+            # The stream has already answered 200: these records are what make the failure visible (Phase 3).
+            record_answer("chat_stream", "scholar", {"source_type": "error"})
+            record_unhandled_error(current_route(), e, current_request_id.get())
             err_event = {
                 "type": "error",
                 "message": "Generation interrupted. Please try again."
@@ -1432,7 +1566,8 @@ def handle_streaming_response(
             save_db.close()
 
     return StreamingResponse(
-        detached(event_stream() if current_user.is_admin else public_sse(event_stream()), stream_id),
+        detached(event_stream() if current_user.is_admin else public_sse(event_stream()), stream_id,
+                 deadline_seconds=settings.LLM_REQUEST_DEADLINE_SECONDS),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -1457,6 +1592,11 @@ def handle_sprint_streaming_response(
 ):
     """Direct LLM stream and persistence path. It intentionally never calls RAG or embedding services.
     `memory` comes from _sprint_memory: a final memory answer, or summary/recalled context for the LLM."""
+    if rfp_modification_service.is_rfp_modification_request(query, attachments or []):
+        return handle_rfp_modification_streaming_response(
+            chat_id, query, current_user=current_user, attachments=attachments,
+            user_message_id=user_message_id,
+        )
     memory = memory or {}
     regeneration = regeneration_index if is_regeneration else 0
     stream_id = issue_stream_token(current_user.id, chat_id)  # see handle_streaming_response
@@ -1555,9 +1695,11 @@ def handle_sprint_streaming_response(
                         regeneration_index=regeneration,
                     )
                 reported_tokens = 0
+                hold_sap_answer = route == "sprint"
                 if identity_prefix:
                     accumulated_text = identity_prefix + "\n\n"
-                    yield f"data: {json.dumps({'type': 'token', 'content': accumulated_text})}\n\n"
+                    if not hold_sap_answer:
+                        yield f"data: {json.dumps({'type': 'token', 'content': accumulated_text})}\n\n"
                 for chunk in token_meter.metered(
                         languages.scoped(
                             user_memory.scoped(with_generation_context(chunks, regeneration, llm_info), memory_text),
@@ -1566,7 +1708,7 @@ def handle_sprint_streaming_response(
                         reported_tokens = _live_count(meter, charge_target)
                         yield _usage_event(reported_tokens)
                     accumulated_text += chunk
-                    if doc_formats:
+                    if doc_formats or hold_sap_answer:
                         continue
                     visible = chunk if web_sprint else marker_stripper.feed(chunk) if marker_stripper is not None else chunk
                     if visible and not web_sprint:
@@ -1577,15 +1719,17 @@ def handle_sprint_streaming_response(
                     )
                 else:
                     verification_status = "insufficient" if web_search_failed else "unavailable" if strip_markers(accumulated_text).strip() == UNAVAILABLE_RESPONSE else "unverified"
+                    if hold_sap_answer and verification_status == "unverified":
+                        accumulated_text = finish_direct_answer(accumulated_text)
                 if doc_formats and verification_status not in {"insufficient", "unavailable"} and accumulated_text.strip():
                     accumulated_text = _sprint_document(accumulated_text, doc_formats, current_user.id, query)
-                    if not web_sprint:
+                    if not hold_sap_answer:
                         yield f"data: {json.dumps({'type': 'token', 'content': accumulated_text})}\n\n"
                 elif doc_formats:
-                    if not web_sprint:
+                    if not hold_sap_answer:
                         yield f"data: {json.dumps({'type': 'token', 'content': strip_markers(accumulated_text)})}\n\n"
                 answer = strip_markers(accumulated_text).strip()
-                if web_sprint:
+                if hold_sap_answer:
                     for start in range(0, len(answer), 48):
                         yield f"data: {json.dumps({'type': 'token', 'content': answer[start:start + 48]})}\n\n"
                 source_type = "insufficient_evidence" if web_search_failed else "unavailable" if verification_status == "unavailable" else (
@@ -1644,6 +1788,7 @@ def handle_sprint_streaming_response(
             save_db.add(assistant_msg)
             save_db.commit()
             save_db.refresh(assistant_msg, attribute_names=["id", "created_at"])
+            generated_documents.register_message(save_db, getattr(current_user, "id", None), assistant_msg)
 
             try:
                 if source_type not in PRODUCT_SOURCE_TYPES:
@@ -1680,11 +1825,16 @@ def handle_sprint_streaming_response(
                 balance = _charge_tokens(save_db, current_user, token_usage)
                 if balance is not None:
                     event["token_balance"] = balance
+            # Counted before the public allowlist, which blanks source_type (Phase 3 metrics).
+            record_answer("chat_stream", "sprint", event)
             if not current_user.is_admin:
                 event = public_done_event(event)
             yield f"data: {json.dumps(event)}\n\n"
         except Exception as exc:
             logger.error("Sprint streaming generation failed (%s)", type(exc).__name__, exc_info=True)
+            # The stream has already answered 200: these records are what make the failure visible (Phase 3).
+            record_answer("chat_stream", response_mode, {"source_type": "error"})
+            record_unhandled_error(current_route(), exc, current_request_id.get())
             yield f"data: {json.dumps({'type': 'error', 'message': 'Generation interrupted. Please try again.'})}\n\n"
         finally:
             if not done_payload and accumulated_text.strip():
@@ -1692,7 +1842,8 @@ def handle_sprint_streaming_response(
             save_db.close()
 
     return StreamingResponse(
-        detached(event_stream() if current_user.is_admin else public_sse(event_stream()), stream_id),
+        detached(event_stream() if current_user.is_admin else public_sse(event_stream()), stream_id,
+                 deadline_seconds=settings.LLM_REQUEST_DEADLINE_SECONDS),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
     )

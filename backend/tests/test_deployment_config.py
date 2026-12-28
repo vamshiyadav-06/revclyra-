@@ -242,6 +242,17 @@ def test_backend_image_migrates_then_serves_one_worker_as_an_unprivileged_user()
     assert "download.pytorch.org/whl/cpu" in dockerfile
 
 
+def test_backend_image_runs_under_an_init_that_reaps_orphaned_processes():
+    # LibreOffice (document previews) leaves orphaned helpers (gpgconf, gpg, soffice.bin after a timeout kill).
+    # With uvicorn as PID 1 nobody reaps them: about five zombies per conversion until the pids limit is reached.
+    dockerfile = BACKEND_DOCKERFILE.read_text(encoding="utf-8")
+    install = dockerfile[dockerfile.index("apt-get install"):dockerfile.index("rm -rf /var/lib/apt/lists/*")]
+    assert re.search(r"\btini\b", install)
+    # -e 143: a graceful SIGTERM stop (uvicorn re-raises the signal) still exits 0.
+    entrypoint = re.search(r'^ENTRYPOINT \["/usr/bin/tini", "-e", "143", "--"\]$', dockerfile, re.MULTILINE)
+    assert entrypoint and entrypoint.start() < dockerfile.rindex("\nCMD ")
+
+
 def test_backend_build_context_excludes_secrets_and_local_data():
     lines = [line.strip() for line in (ROOT_DIR / ".dockerignore").read_text(encoding="utf-8").splitlines()]
     rules = [line for line in lines if line and not line.startswith("#")]

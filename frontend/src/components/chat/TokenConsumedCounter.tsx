@@ -39,7 +39,7 @@ export function TokenConsumedCounter({ indent = false }: { indent?: boolean }) {
       <span>Generating response...</span>
       <span className="inline-flex items-center gap-1.5">
         <Zap className="size-3.5 shrink-0 text-accent-text" aria-hidden="true" />
-        <span ref={valueRef} className="tabular-nums font-semibold text-ink">0k</span>
+        <span ref={valueRef} className="tabular-nums font-semibold text-ink">0</span>
         <span>consumed</span>
       </span>
     </div>

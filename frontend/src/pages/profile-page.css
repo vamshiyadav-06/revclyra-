@@ -3,13 +3,12 @@
 }
 
 .workspace-page.profile-page {
-  --profile-accent-surface: #FFF0E8;
+  --profile-accent-surface: var(--orange-soft);
   width: min(960px, calc(100% - 64px));
   padding-block: 28px 40px;
   color: var(--ink);
 }
 
-.dark .workspace-page.profile-page { --profile-accent-surface: var(--orange-soft); }
 
 .adm-content > .workspace-page.profile-page { width: min(960px, 100%); padding-block: 0; }
 .profile-page .workspace-heading { display: block; margin-bottom: 18px; }

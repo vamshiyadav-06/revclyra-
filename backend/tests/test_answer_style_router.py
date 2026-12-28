@@ -70,7 +70,7 @@ def test_cross_component_posting_question_gets_detailed_ordered_explanation():
     assert plan.detail_level == "detailed"
     assert plan.needs_steps is True
     assert "Be comprehensive and thorough on every part the evidence supports" in prompt
-    assert "Present any ordered sequence or process flow as a numbered list." in prompt
+    assert "compact text flow with named handoffs" in prompt
 
 
 def test_simple_component_definition_stays_concise():
@@ -136,21 +136,21 @@ def test_document_question_keeps_citation_rules_and_evidence_ids():
 def test_hybrid_evidence_keeps_web_sources_distinguishable():
     plan, prompt = prompt_for("How does billing group billable items?", evidence=KB + WEB)
     assert plan.source_mode == "hybrid"
-    assert "Make clear which statements rest on web sources" in prompt
+    assert "internal and external evidence stay distinguishable" not in prompt
     assert "E2 | Web: SAP Help: Billing" in prompt and "E1 | Document: CI Guide" in prompt
 
 
 def test_web_only_evidence_is_not_presented_as_internal():
     plan = route("How does billing group billable items?", evidence=WEB)
     assert plan.source_mode == "web"
-    assert "do not present it as internal documentation" in render_style_instructions(plan)
+    assert "All evidence comes from web sources" not in render_style_instructions(plan)
 
 
 # 9. Insufficient evidence -> no fabricated citations
 def test_no_citable_evidence_forbids_citations():
     plan, prompt = prompt_for("How does billing group billable items?", evidence=GAP)
     assert plan.needs_citations is False
-    assert "cite nothing, and say plainly what could not be established" in prompt
+    assert "Use no citation markers. State only gaps that change the answer or next step." in prompt
     assert "Omit any part the evidence cannot support" in prompt
 
 

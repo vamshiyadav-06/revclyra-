@@ -29,7 +29,8 @@ def _passages(evidence: List[Dict[str, Any]]) -> str:
     for index, passage in enumerate((evidence or [])[:MAX_PASSAGES], 1):
         title = passage.get("document_name") or passage.get("title") or passage.get("url") or "source"
         text = " ".join(str(passage.get("chunk_text") or passage.get("snippet") or "").split())[:PASSAGE_CHARS]
-        blocks.append(f"[P{index}] {title}\n{text}")
+        ref = f" [{passage['evidence_id']}]" if passage.get("evidence_id") else ""
+        blocks.append(f"[P{index}]{ref} {title}\n{text}")
     return "\n\n".join(blocks) if blocks else "(no passages were given to the assistant)"
 
 
@@ -89,6 +90,12 @@ Return ONLY one JSON object with exactly these fields:
 - "verbatim_copy": boolean, true if most of the answer is copied passage text rather than an explanation.
 - "passage_relevance": array of {n_passages} booleans, one per passage P1..P{n_passages}, true if the passage
   is relevant to answering the question.
+- "business_usefulness": integer 1-5 for whether the answer enables the requested decision or next step.
+- "clarity": integer 1-5 for directness, natural language and readable structure at an appropriate depth.
+- "contradictions": array of pairs of conflicting claims, excluding explicitly different scopes and assumptions.
+- "unnecessary_disclaimer": boolean, true for retrieval or validation narration or a generic caution that adds no information.
+- "citation_correctness": boolean or null. True only when each attached marker supports its associated claim;
+  null when there are no markers or the matching passage could not be inspected.
 """
 
 
@@ -113,6 +120,10 @@ def parse_judge_output(raw: Optional[str], *, n_key_points: int, n_passages: int
         return None
     claims = data.get("fabricated_claims")
     continuity = data.get("continuity")
+    ratings = {}
+    for field in ("business_usefulness", "clarity"):
+        value = data.get(field)
+        ratings[field] = value if type(value) is int and 1 <= value <= 5 else None
     return {
         "correctness": correctness,
         "key_points": _bools(data.get("key_points"), n_key_points),
@@ -121,6 +132,10 @@ def parse_judge_output(raw: Optional[str], *, n_key_points: int, n_passages: int
         "continuity": None if continuity is None else bool(continuity),
         "verbatim_copy": bool(data.get("verbatim_copy")),
         "passage_relevance": _bools(data.get("passage_relevance"), min(n_passages, MAX_PASSAGES)),
+        **ratings,
+        "contradictions": data["contradictions"] if isinstance(data.get("contradictions"), list) else None,
+        "unnecessary_disclaimer": data["unnecessary_disclaimer"] if isinstance(data.get("unnecessary_disclaimer"), bool) else None,
+        "citation_correctness": data["citation_correctness"] if isinstance(data.get("citation_correctness"), bool) else None,
     }
 
 

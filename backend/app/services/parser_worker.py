@@ -17,7 +17,8 @@ def main():
         from backend.app.services import document_extractor as extractor
         operation = request["operation"]
         if operation == "document":
-            result = extractor.extract_document(request["filename"], (work / "input.dat").read_bytes())
+            result = extractor.extract_document(request["filename"], (work / "input.dat").read_bytes(),
+                                                structured=bool(request.get("structured")))
         elif operation == "pdf_count":
             result = extractor.pdf_page_count(work / "input.dat")
         elif operation == "pdf_pages":

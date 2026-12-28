@@ -244,7 +244,7 @@ def test_service_scheduler_preserves_vectors_and_can_be_disabled(monkeypatch):
 
     model = Model()
     service = EmbeddingService()
-    monkeypatch.setattr(service, "_get_profile_model", lambda key: (profile, model))
+    monkeypatch.setattr(service, "_get_profile_model", lambda key, **_: (profile, model))
     scheduled = service.embed_profile_batch("bge_m3", ["abc", "abcdef"], query=True)
     monkeypatch.setattr(settings, "EMBEDDING_SCHEDULER_ENABLED", False)
     direct = service.embed_profile_batch("bge_m3", ["abc", "abcdef"], query=True)
@@ -272,7 +272,7 @@ def test_models_ready_reads_state_without_loading(monkeypatch):
 
     service = module.EmbeddingService()
     monkeypatch.setattr(module, "_status", {})
-    monkeypatch.setattr(service, "_get_model", lambda: pytest.fail("readiness must not load a model"))
+    monkeypatch.setattr(service, "_get_model", lambda **_: pytest.fail("readiness must not load a model"))
     ready, states = service.models_ready()
     assert ready is False and states == {"base": "not_loaded"}
     module._status[service._model_key()] = {"state": "ready"}
@@ -501,3 +501,40 @@ def test_onnx_runtime_needs_a_configured_artifact_directory():
 
     with pytest.raises(loader.MissingModelFiles):
         load_encoder(get_profile("bge_m3"), "onnx_fp32", allow_remote=False, integrity_mode="standard", onnx_dir="")
+
+
+def test_profile_models_use_their_own_smaller_bulk_slice(monkeypatch):
+    # 2026-12-24 audit: BGE-M3 bulk work shared MiniLM's slice of 4 texts, so a chat question queued behind
+    # ingestion waited for four BGE-M3 encodings (query p95 8.4 s measured; 3.3 s with a slice of 1).
+    from backend.app.services.embedding_service import _scheduler_config
+
+    monkeypatch.setattr(settings, "EMBEDDING_BULK_SLICE", 4)
+    monkeypatch.setattr(settings, "EMBEDDING_PROFILE_BULK_SLICE", 1)
+    assert _scheduler_config().bulk_slice == 4
+    assert _scheduler_config(profile=True).bulk_slice == 1
+    monkeypatch.setattr(settings, "EMBEDDING_PROFILE_BULK_SLICE", 0)
+    assert _scheduler_config(profile=True).bulk_slice == 1  # never below one text
+
+
+def test_the_profile_scheduler_is_built_with_the_profile_slice(monkeypatch):
+    from backend.app.services import embedding_service as module
+
+    built = []
+
+    class FakeScheduler:
+        def __init__(self, name, encode, config):
+            built.append((name, config.bulk_slice))
+
+        def shutdown(self, timeout=0.5):
+            pass
+
+    monkeypatch.setattr(module, "InferenceScheduler", FakeScheduler)
+    monkeypatch.setattr(module, "_schedulers", {})
+    monkeypatch.setattr(settings, "EMBEDDING_SCHEDULER_ENABLED", True)
+    monkeypatch.setattr(settings, "EMBEDDING_BULK_SLICE", 4)
+    monkeypatch.setattr(settings, "EMBEDDING_PROFILE_BULK_SLICE", 1)
+    profile = get_profile("bge_m3")
+    service = module.EmbeddingService.__new__(module.EmbeddingService)
+    service._scheduler(("base", "torch"), object(), lambda texts: texts)
+    service._scheduler(("profile", profile, "torch"), object(), lambda texts: texts)
+    assert [slice_ for _, slice_ in built] == [4, 1]

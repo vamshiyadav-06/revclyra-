@@ -100,6 +100,10 @@ class IngestionPerfTracker:
     chunking_s: float = 0.0
     embedding_s: float = 0.0
     embedding_lock_wait_s: float = 0.0
+    # Search vectors of the active dense profile (e.g. BGE-M3), built just before the chunks go live. Kept apart
+    # from embedding_s (the staging pass) because on a CPU this step is usually most of a document's time.
+    profile_embedding_s: float = 0.0
+    profile_embedding_lock_wait_s: float = 0.0
     db_staging_s: float = 0.0
     db_insert_commit_s: float = 0.0
     resource_wait_s: float = 0.0
@@ -108,6 +112,8 @@ class IngestionPerfTracker:
     pages_processed: int = 0
     chunks_generated: int = 0
     embeddings_generated: int = 0
+    profile_embeddings_generated: int = 0
+    profile_embeddings_reused: int = 0  # saved earlier or copied from the replaced version
     cache_hits: int = 0
     cache_misses: int = 0
     cache_lookup_s: float = 0.0
@@ -202,6 +208,11 @@ class IngestionPerfTracker:
             if self.embeddings_enabled and self.embedding_s > 0
             else 0.0
         )
+        profile_embeddings_per_sec = (
+            round(self.profile_embeddings_generated / self.profile_embedding_s, 2)
+            if self.profile_embedding_s > 0
+            else 0.0
+        )
         worker_util_pct = (
             round((self.worker_active_slots / max(1, self.worker_concurrency)) * 100.0, 2)
             if self.worker_concurrency > 0
@@ -235,6 +246,11 @@ class IngestionPerfTracker:
             "chunking_s": round(self.chunking_s, 6),
             "embedding_s": round(self.embedding_s, 6),
             "embedding_lock_wait_s": round(self.embedding_lock_wait_s, 6),
+            "profile_embedding_s": round(self.profile_embedding_s, 6),
+            "profile_embedding_lock_wait_s": round(self.profile_embedding_lock_wait_s, 6),
+            "profile_embeddings_generated": self.profile_embeddings_generated,
+            "profile_embeddings_reused": self.profile_embeddings_reused,
+            "profile_embeddings_per_sec": profile_embeddings_per_sec,
             "db_staging_s": round(self.db_staging_s, 6),
             "db_insert_commit_s": round(self.db_insert_commit_s, 6),
             "queue_wait_s": round(self.queue_wait_s, 6),

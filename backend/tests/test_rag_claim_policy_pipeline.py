@@ -24,7 +24,6 @@ from backend.app.services.grounding_service import grounding_service
 from backend.app.services.llm_service import REFERENCE_SYSTEM_PROMPT, answer_system_prompt, llm_service
 from backend.app.services.query_router import QueryRoute
 from backend.app.services.rag_service import OPERATIONS_ASPECTS, UNVERIFIED_ANSWER_NOTE, RAGService, rag_service
-from backend.app.services.rag_stages import claim_policy
 from backend.app.services.rag_stages.claim_policy import PolicyOutcome, classify_outcome
 from backend.app.services.rag_stages.mode import effective_reference_mode
 from backend.app.services.rag_stages.thin_evidence import (
@@ -239,7 +238,8 @@ def test_partial_answer_is_billed_trimmed_and_names_the_unanswered_part(policy_o
     assert SUPPORTED_PART_SENTENCE in answer
     assert "menu path" not in answer and "Basic Functions" not in answer  # the unsupported sentence is gone
     assert UNANSWERED_PART in answer  # the gap note names the unanswered part
-    assert answer.rstrip().endswith("Check the official SAP documentation for them.")
+    assert answer.rstrip().endswith(UNANSWERED_PART)
+    assert "removed" not in answer
     # The trimmed answer was verified again, and the published payload carries that final verification.
     trimmed_answer, trimmed_verification = seen[-1]
     assert SUPPORTED_PART_SENTENCE in trimmed_answer and "menu path" not in trimmed_answer
@@ -312,7 +312,7 @@ def test_trimmed_answer_is_reverified_and_abstains_if_nothing_answers_after_trim
     nothing, so the decision taken from that final result is the free abstain."""
 
     def unsupported_after_trimming(answer, result):
-        if answer == PARTIAL_DRAFT:
+        if "menu path" in answer:
             return result
         claims = [dict(c, status="unsupported") for c in result.get("claims") or []]
         return dict(result, claims=claims, supported_claims=[], passes_grounding_gate=False)
@@ -324,7 +324,7 @@ def test_trimmed_answer_is_reverified_and_abstains_if_nothing_answers_after_trim
     assert classify_outcome(
         TWO_PART_QUESTION, rag_service.split_question_aspects(TWO_PART_QUESTION), seen[0][1]
     ) == PolicyOutcome.PARTIAL
-    trimmed_answers = [answer for answer, _result in seen if answer != PARTIAL_DRAFT]
+    trimmed_answers = [answer for answer, _result in seen if "menu path" not in answer]
     assert len(trimmed_answers) == 1
     assert SUPPORTED_PART_SENTENCE in trimmed_answers[0] and "menu path" not in trimmed_answers[0]
     _assert_free_abstain(result)
@@ -457,13 +457,11 @@ def test_design_partial_note_never_names_a_synthetic_aspect_or_the_whole_questio
     answer = result["answer"]
     assert "Credit scoring" not in answer and "business partner" not in answer  # the unsupported sentence is gone
     assert "The end-to-end design sets up the posting area" in answer
-    note = answer[answer.index("> **Note:**"):]
-    # The only part (the question) is answered, so the note says statements were removed, never "not covered".
-    assert note == claim_policy.PARTIAL_REMOVED_NOTE
+    assert "removed" not in answer and "I can’t confirm" not in answer
     for synthetic in _synthetic_aspects(DESIGN_QUESTION):
         assert synthetic not in answer
         assert synthetic.rstrip(" .;:,") not in answer
-    assert DESIGN_QUESTION.rstrip(" .") not in note
+    assert DESIGN_QUESTION.rstrip(" .") not in answer
 
 
 def test_genuine_clarifying_question_is_preserved(policy_on):

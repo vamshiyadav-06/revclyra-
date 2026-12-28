@@ -9,11 +9,12 @@ import json
 import re
 
 from backend.app.core.product_identity import enforce_product_identity
+from backend.app.services.answer_publication import clean_client_answer
 from backend.app.services.evidence_markers import strip_markers
 
 
 def public_answer(text: str, sources=(), *, keep_markers=False) -> str:
-    text = (text or "") if keep_markers else strip_markers(text or "")
+    text = (text or "") if keep_markers else strip_markers(clean_client_answer(text or ""))
     for source in sources or ():
         if source.get("source_type", "knowledge_base") in (
             "web",

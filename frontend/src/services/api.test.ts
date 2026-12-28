@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, apiCreateChat, apiGetChats, apiGetMe, apiStartDocumentDiscovery, apiStreamMessage, getStoredToken, setUnauthorizedHandler, streamSSE, type StreamCallbacks } from './api';
+import { ApiError, apiCheckRfpIntent, apiCreateChat, apiGetChats, apiGetMe, apiStartDocumentDiscovery, apiStreamMessage, getStoredToken, setUnauthorizedHandler, streamSSE, type StreamCallbacks } from './api';
 
 const sse = (...events: object[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
 const expiredSessionFetch = () => vi.fn()
@@ -49,6 +49,31 @@ afterEach(() => {
 });
 
 describe('starting the RFP questionnaire', () => {
+  it('includes extracted attachments in the discovery startup payload', async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}', { status: 201 }));
+    vi.stubGlobal('fetch', fetcher);
+
+    await apiStartDocumentDiscovery('chat-1', 'Generate an SAP BRIM RFP', [{
+      name: 'requirements.pdf',
+      file_type: 'pdf',
+      page_count: 3,
+      text: 'The customer requires FI-CA.',
+    }]);
+
+    const init = fetcher.mock.calls[0]?.[1] as RequestInit | undefined;
+    expect(init).toBeDefined();
+    expect(JSON.parse(String(init?.body))).toEqual({
+      chat_id: 'chat-1',
+      initial_request: 'Generate an SAP BRIM RFP',
+      attachments: [{
+        name: 'requirements.pdf',
+        file_type: 'pdf',
+        page_count: 3,
+        text: 'The customer requires FI-CA.',
+      }],
+    });
+  });
+
   it.each([
     [404, /unavailable on this server.*enabled/i],
     [503, /temporarily unavailable.*retry/i],
@@ -59,6 +84,29 @@ describe('starting the RFP questionnaire', () => {
       .rejects.toMatchObject({ status, message: expect.stringMatching(message) });
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0]?.[0]).toMatch(/\/api\/document-discovery$/);
+  });
+
+  it('asks the API intent classifier with the message text', async () => {
+    const fetcher = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{"start_rfp": true}', { status: 200 }));
+    vi.stubGlobal('fetch', fetcher);
+    await expect(apiCheckRfpIntent('I want to issue an RFP for an SAP BRIM project.')).resolves.toBe(true);
+    expect(fetcher.mock.calls[0]?.[0]).toMatch(/\/api\/document-discovery\/intent$/);
+    expect(JSON.parse(String(fetcher.mock.calls[0]?.[1]?.body))).toEqual({ text: 'I want to issue an RFP for an SAP BRIM project.' });
+  });
+
+  it.each([
+    ['a "no" answer', () => new Response('{"start_rfp": false}', { status: 200 })],
+    ['a server error', () => new Response('{}', { status: 500 })],
+    ['an unreadable answer', () => new Response('not json', { status: 200 })],
+    ['a non-boolean answer', () => new Response('{"start_rfp": "true"}', { status: 200 })],
+  ])('answers the message in the chat after %s from the intent classifier', async (_case, reply) => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply()));
+    await expect(apiCheckRfpIntent('We need bids from SAP partners.')).resolves.toBe(false);
+  });
+
+  it('answers the message in the chat when the intent classifier cannot be reached', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
+    await expect(apiCheckRfpIntent('We need bids from SAP partners.')).resolves.toBe(false);
   });
 });
 

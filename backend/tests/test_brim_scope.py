@@ -15,7 +15,7 @@ from backend.app.services.evidence_selection_service import evidence_selection_s
 from backend.app.services.llm_service import REFERENCE_SYSTEM_PROMPT, SPRINT_SYSTEM_PROMPT, SYSTEM_PROMPT, llm_service
 from backend.app.services.query_router import QueryRoute
 from backend.app.services.rag_service import rag_service
-from backend.app.services.rag_stages.thin_evidence import FREE_SOURCE_TYPES
+from backend.app.services.rag_stages.thin_evidence import FREE_SOURCE_TYPES, UNSUPPORTED_ANSWER_NOTICE
 from backend.app.services.sap_classifier import NON_SAP_REFUSAL_RESPONSE, sap_classifier
 from backend.app.services.search.unified_service import UnifiedSearchService
 from backend.tests.offline_rag import DEFAULT_ANSWER, KB_ROWS, RAG_QUESTION, offline_rag
@@ -356,14 +356,14 @@ def _run(rows, web=None, answer=LLM_ANSWER, stream=False, notice=True):
 def test_a_knowledge_base_answer_is_not_labelled_unsupported():
     result, _, _ = _run(KB_ROWS, answer=DEFAULT_ANSWER)
     assert result["source_type"] != "llm_knowledge"
-    assert "no supporting source" not in result["answer"].lower()
+    assert UNSUPPORTED_ANSWER_NOTICE not in result["answer"]
 
 
 def test_without_kb_the_web_is_searched_before_the_llm_answers_alone():
     result, calls, web_search = _run([], web=[WEB_PASSAGE])
     web_search.assert_called()
     assert result["source_type"] != "llm_knowledge"
-    assert "no supporting source" not in result["answer"].lower()
+    assert UNSUPPORTED_ANSWER_NOTICE not in result["answer"]
 
 
 def test_without_kb_and_web_the_llm_answers_and_the_answer_says_it_has_no_source():
@@ -372,7 +372,7 @@ def test_without_kb_and_web_the_llm_answers_and_the_answer_says_it_has_no_source
     assert calls["generate"] >= 1  # then the LLM answered
     assert result["source_type"] == "llm_knowledge"
     assert LLM_ANSWER in result["answer"]
-    assert "no supporting source" in result["answer"].lower()
+    assert UNSUPPORTED_ANSWER_NOTICE in result["answer"]
     assert result["citations"] == [] and result["web_sources"] == []
 
 
@@ -380,16 +380,16 @@ def test_the_streamed_answer_carries_the_same_label_and_search_order():
     result, calls, web_search = _run([], web=[], stream=True)
     web_search.assert_called()
     assert result["source_type"] == "llm_knowledge"
-    assert "no supporting source" in result["answer"].lower()
+    assert UNSUPPORTED_ANSWER_NOTICE in result["answer"]
     supported, _, _ = _run(KB_ROWS, answer=DEFAULT_ANSWER, stream=True)
     assert supported["source_type"] != "llm_knowledge"
-    assert "no supporting source" not in supported["answer"].lower()
+    assert UNSUPPORTED_ANSWER_NOTICE not in supported["answer"]
 
 
 def test_the_unsupported_notice_can_be_switched_off():
     result, _, _ = _run([], web=[], notice=False)
     assert result["source_type"] != "llm_knowledge"
-    assert "no supporting source" not in result["answer"].lower()
+    assert UNSUPPORTED_ANSWER_NOTICE not in result["answer"]
 
 
 def test_the_unsupported_answer_is_still_billed_unlike_a_decline():

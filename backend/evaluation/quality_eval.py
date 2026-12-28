@@ -94,13 +94,16 @@ def identifier_support(answer: str, evidence_texts: List[str], registry: Set[str
 
 _VERDICT_FIELDS = ("correctness", "key_points", "fabricated_claims", "addresses_question", "continuity",
                    "verbatim_copy", "passage_relevance")
+_CLIENT_VERDICT_FIELDS = ("business_usefulness", "clarity", "contradictions", "unnecessary_disclaimer",
+                          "citation_correctness")
 
 
 def _verdict_fields(verdict: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     if verdict is None:
         return {"judge_ok": False, "correctness": None, "key_points": [], "fabricated_claims": [],
                 "addresses_question": None, "continuity": None, "verbatim_copy": None, "passage_relevance": []}
-    return {"judge_ok": True, **{field: verdict[field] for field in _VERDICT_FIELDS}}
+    return {"judge_ok": True, **{field: verdict[field] for field in _VERDICT_FIELDS},
+            **{field: verdict.get(field) for field in _CLIENT_VERDICT_FIELDS}}
 
 
 def _judge_turn(judge: Optional[Judge], turn: Dict[str, Any], answer: str, evidence: List[Dict[str, Any]],
@@ -118,7 +121,8 @@ def _stored_evidence(evidence: List[Dict[str, Any]]) -> List[Dict[str, str]]:
     """The passages as the judge needs them, so a run can be graded again later."""
     return [
         {"document_name": str(p.get("document_name") or p.get("title") or p.get("url") or "source"),
-         "chunk_text": str(p.get("chunk_text") or p.get("snippet") or "")[:PASSAGE_CHARS]}
+         "chunk_text": str(p.get("chunk_text") or p.get("snippet") or "")[:PASSAGE_CHARS],
+         **({"evidence_id": str(p["evidence_id"])} if p.get("evidence_id") else {})}
         for p in (evidence or [])[:MAX_PASSAGES]
     ]
 
@@ -155,6 +159,7 @@ def run_cases(
                 "case_id": case["id"], "type": case["type"], "turn": index, "query": turn["query"],
                 "expect": turn["expect"], "is_follow_up": index > 1,
                 "resolved_query": outcome.get("resolved_query"),
+                "expected_intent": turn.get("intent"), "business_intent": outcome.get("business_intent"),
                 "answer": answer, "model": outcome.get("model"), "provider": outcome.get("provider"),
                 "weak_model": (outcome.get("model") or "") in weak,
                 "verification_status": outcome.get("verification_status"),
@@ -229,6 +234,7 @@ def aggregate(records: List[Dict[str, Any]]) -> Dict[str, Any]:
     follow_ups = [r for r in judged if r.get("is_follow_up") and r.get("continuity") is not None]
     latencies = [r["elapsed_ms"] for r in records if isinstance(r.get("elapsed_ms"), (int, float))]
     tokens = [r["tokens_used"] for r in records if isinstance(r.get("tokens_used"), (int, float))]
+    intent_turns = [r for r in records if r.get("expected_intent")]
 
     summary = {
         "turns": len(records),
@@ -236,6 +242,15 @@ def aggregate(records: List[Dict[str, Any]]) -> Dict[str, Any]:
         "answer_turns": len(answers),
         "correctness_mean": _mean([r["correctness"] for r in answers]),
         "key_point_coverage": _mean([sum(r["key_points"]) / len(r["key_points"]) for r in answers if r["key_points"]]),
+        "intent_accuracy": _mean([float(r["expected_intent"] == r.get("business_intent")) for r in intent_turns]),
+        "intent_turns": len(intent_turns),
+        "intent_classified": sum(bool(r.get("business_intent")) for r in intent_turns),
+        "addresses_question_rate": _mean([float(r["addresses_question"]) for r in answers if r.get("addresses_question") is not None]),
+        "business_usefulness_mean": _mean([r["business_usefulness"] for r in answers if r.get("business_usefulness") is not None]),
+        "clarity_mean": _mean([r["clarity"] for r in judged if r.get("clarity") is not None]),
+        "contradiction_rate": _mean([float(bool(r["contradictions"])) for r in judged if r.get("contradictions") is not None]),
+        "unnecessary_disclaimer_rate": _mean([float(r["unnecessary_disclaimer"]) for r in judged if r.get("unnecessary_disclaimer") is not None]),
+        "citation_correctness_rate": _mean([float(r["citation_correctness"]) for r in judged if r.get("citation_correctness") is not None]),
         "hallucination_rate": _mean([1.0 if _hallucinated(r) else 0.0 for r in judged]),
         "retrieval_precision": _mean([sum(r["passage_relevance"]) / len(r["passage_relevance"]) for r in with_passages]),
         "continuity_rate": _mean([1.0 if r["continuity"] else 0.0 for r in follow_ups]),
@@ -268,7 +283,8 @@ def aggregate(records: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 class ScholarPipeline:
     """The real Scholar pipeline as the chat API runs it, for a regular user in the default access group.
-    Captures the passages of the last generation call (the answer the user sees) without changing the code."""
+    Captures the passages of the last generation call (the answer the user sees) and the claims the transaction
+    guard removed, without changing the code."""
 
     def __init__(self):
         from types import SimpleNamespace
@@ -282,7 +298,7 @@ class ScholarPipeline:
     def __call__(self, query: str, history: List[Dict[str, Any]]) -> Dict[str, Any]:
         from unittest.mock import patch
 
-        from backend.app.services import token_meter
+        from backend.app.services import token_meter, transaction_guard
         from backend.app.services.llm_service import llm_service
         from backend.app.services.rag_service import rag_service
 
@@ -294,13 +310,24 @@ class ScholarPipeline:
             calls.append({"query": args[0] if args else kwargs.get("query"), "evidence": list(evidence or [])})
             return original(*args, **kwargs)
 
+        guard_failures: List[Dict[str, str]] = []
+        original_guard = transaction_guard.guard_transaction_claims
+
+        def guard_spy(*args, **kwargs):  # rag_service imports the guard at call time, so the patch reaches it
+            outcome = original_guard(*args, **kwargs)
+            for failure in (outcome or {}).get("failures") or []:
+                guard_failures.append({"identifier": str(failure.get("identifier") or ""),
+                                       "status": str(failure.get("status") or "")})
+            return outcome
+
         meter = token_meter.TokenMeter()
 
         def step():
             yield rag_service.process_query(self._db, query, chat_history=history, user=self._user)
 
         started = time.perf_counter()
-        with patch.object(llm_service, "generate_answer", spy):
+        with patch.object(llm_service, "generate_answer", spy), \
+                patch.object(transaction_guard, "guard_transaction_claims", guard_spy):
             try:
                 result = next(token_meter.metered(step(), meter))
             except Exception as exc:  # noqa: BLE001 - a crash is a result too
@@ -312,6 +339,7 @@ class ScholarPipeline:
         last = calls[-1] if calls else {"query": None, "evidence": []}
         diagnostics = result.get("diagnostics") or {}
         return {
+            "business_intent": (diagnostics.get("stage_trace") or {}).get("notes", {}).get("business_intent"),
             "diagnostics": {key: diagnostics.get(key) for key in (
                 "estimated_input_tokens", "configured_output_token_limit", "finish_reason", "is_truncated",
                 "was_continued", "failed_over", "providers_attempted", "failure_category",
@@ -321,6 +349,7 @@ class ScholarPipeline:
             "verification_status": result.get("verification_status"), "source_type": result.get("source_type"),
             "evidence": last["evidence"], "resolved_query": last["query"],
             "elapsed_ms": elapsed, "tokens_used": meter.used_tokens,
+            "guard_failures": guard_failures, "repair": (result.get("validation_audit") or {}).get("repair") or {},
         }
 
 

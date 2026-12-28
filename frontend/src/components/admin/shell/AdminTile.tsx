@@ -9,6 +9,8 @@ interface AdminTileProps {
   hint?: string;
   loading?: boolean;
   error?: boolean;
+  /** Shown instead of "Unavailable" when the value is null and the source did not fail (e.g. "No data"). */
+  emptyText?: string;
   /** Display format for the value (default: locale-grouped integer). */
   format?: (value: number) => string;
 }
@@ -21,6 +23,7 @@ export function AdminTile({
   hint,
   loading = false,
   error = false,
+  emptyText,
   format = (n) => n.toLocaleString(),
 }: AdminTileProps) {
   return (
@@ -29,7 +32,7 @@ export function AdminTile({
       {loading ? (
         <span className="adm-skeleton adm-tile-skeleton" aria-label={`${label}: loading`} />
       ) : error || value === null ? (
-        <span className="adm-tile-value adm-tile-unavailable">Unavailable</span>
+        <span className="adm-tile-value adm-tile-unavailable">{!error && emptyText ? emptyText : 'Unavailable'}</span>
       ) : (
         <span className="adm-tile-value">{format(value)}</span>
       )}

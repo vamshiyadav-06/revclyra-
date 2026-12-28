@@ -1,8 +1,9 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Loader2, Mail, Pause, Play, RefreshCw, Undo2, Upload } from 'lucide-react';
+import { Archive, Check, CircleAlert, Eye, Loader2, Mail, Pause, Play, RefreshCw, Trash2, Undo2, Upload, X } from 'lucide-react';
 import {
   apiKnowledgeDecision,
+  apiKnowledgeDeleteUpdate,
   apiKnowledgeEmailHistory,
   apiKnowledgeMonitor,
   apiKnowledgeRollback,
@@ -11,38 +12,40 @@ import {
   apiKnowledgeSyncAll,
   apiKnowledgeSyncSource,
   apiKnowledgeTestEmail,
-  apiKnowledgeUpdate,
   apiKnowledgeUpdates,
   apiKnowledgeUpload,
   apiKnowledgeVersions,
   type EmailHistory,
   type KnowledgeSourceInfo,
   type KnowledgeStatus,
-  type KnowledgeUpdateDetail,
   type KnowledgeUpdateSummary,
   type KnowledgeVersionInfo,
 } from '../../services/api';
+import { forEachKnowledgeUpdate } from '../../services/bulkKnowledgeUpdates';
 import { AdminCardHeader } from '../../components/admin/shell/AdminCardHeader';
 import { AdminTile } from '../../components/admin/shell/AdminTile';
 import { ConfirmDialog, OrgModal } from '../../components/organisation/OrgDialog';
+import { KnowledgeDecisionDialog, type ConfirmedDecision } from '../../components/admin/knowledge/KnowledgeDecisionDialog';
+import { KnowledgeUpdateDetail } from '../../components/admin/knowledge/KnowledgeUpdateDetail';
 import {
-  CHECK_LABELS,
+  BADGE,
+  DELETE_MESSAGE,
   FRESHNESS_LABELS,
   MECHANISM_LABELS,
   STATE_LABELS,
-  checkResult,
+  archiveMessage,
+  bulkArchiveMessage,
+  bulkSummary,
+  canArchive,
   codeMessage,
+  discoveryLines,
   formatWhen,
   freshnessTone,
+  recommendedValues,
   stateTone,
-  type Tone,
 } from '../../components/admin/knowledge/knowledgeText';
 import '../../components/admin/knowledge/knowledge.css';
 
-const BADGE: Record<Tone, string> = {
-  success: 'org-badge org-badge-active', warn: 'org-badge org-badge-warn', danger: 'org-badge org-badge-danger',
-  brand: 'org-badge org-badge-brand', violet: 'org-badge', neutral: 'org-badge',
-};
 const FILTERS: { label: string; value: string }[] = [
   { label: 'All', value: '' },
   { label: 'Pending approval', value: 'PENDING_APPROVAL,ON_HOLD' },
@@ -51,6 +54,7 @@ const FILTERS: { label: string; value: string }[] = [
   { label: 'Failed', value: 'FAILED' },
   { label: 'Conflicts / expert review', value: 'QUARANTINED' },
   { label: 'Closed', value: 'REJECTED,EXPIRED,SUPERSEDED,ROLLED_BACK,DISCOVERED' },
+  { label: 'Archived', value: 'ARCHIVED' },
 ];
 const message = (err: unknown) => (err instanceof Error ? codeMessage(err.message) : 'The request failed.');
 
@@ -76,6 +80,14 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
   const [busy, setBusy] = useState<string | null>(null);
   const [editing, setEditing] = useState<KnowledgeSourceInfo | null>(null);
   const [rollbackOf, setRollbackOf] = useState<KnowledgeVersionInfo | null>(null);
+  const [archiving, setArchiving] = useState<KnowledgeUpdateSummary[] | null>(null);
+  const [deleting, setDeleting] = useState<KnowledgeUpdateSummary[] | null>(null);
+  const [bulkFailure, setBulkFailure] = useState<string | null>(null); // kept apart from `error`, which every refresh clears
+
+  const [deciding, setDeciding] = useState<{ update: KnowledgeUpdateSummary; decision: ConfirmedDecision } | null>(null);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const [progressOf, setProgressOf] = useState<string | null>(null); // opened by the page to show progress
+  const [revision, setRevision] = useState(0); // makes an open update read its data again
 
   const fetchAll = (stateFilter: string) =>
     Promise.allSettled([apiKnowledgeStatus(), apiKnowledgeUpdates(stateFilter || undefined), apiKnowledgeVersions(),
@@ -98,6 +110,7 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
   const run = async (label: string, action: () => Promise<unknown>, done?: string) => {
     setBusy(label);
     setNotice(null);
+    setBulkFailure(null);
     try {
       await action();
       if (done) setNotice(done);
@@ -108,6 +121,57 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
       setBusy(null);
       void fetchAll(filter);
     }
+  };
+
+  const runEach = async (verb: 'archived' | 'deleted', rows: KnowledgeUpdateSummary[], action: (update: KnowledgeUpdateSummary) => Promise<unknown>) => {
+    setBusy(verb);
+    setNotice(null);
+    setBulkFailure(null);
+    const result = await forEachKnowledgeUpdate(rows, action);
+    if (result.failed.length > 0) setBulkFailure(bulkSummary(verb, result));
+    else setNotice(rows.length === 1 ? `${rows[0].ref} ${verb}.` : bulkSummary(verb, result));
+    setBusy(null);
+    setArchiving(null);
+    setDeleting(null);
+    void fetchAll(filter);
+  };
+
+  const select = (key: string | null) => {
+    setProgressOf(null);
+    setParams(key ? { update: key } : {});
+  };
+  const openDecision = (update: KnowledgeUpdateSummary, decision: ConfirmedDecision) => {
+    setDecisionError(null);
+    setDeciding({ update, decision });
+  };
+  const confirmDecision = async (note?: string) => {
+    if (!deciding) return;
+    const { update, decision } = deciding;
+    setBusy('decision');
+    setNotice(null);
+    setDecisionError(null);
+    try {
+      await apiKnowledgeDecision(update.id, decision, update.fingerprint, note);
+      setDeciding(null);
+      setRevision((n) => n + 1);
+      if (decision === 'reject') {
+        setNotice(`${update.ref} rejected.`);
+      } else if (selectedKey !== update.ref && selectedKey !== update.id) {
+        setProgressOf(update.ref);
+        setParams({ update: update.ref });
+      }
+    } catch (err) {
+      setDecisionError(message(err));
+    } finally {
+      setBusy(null);
+      void fetchAll(filter);
+    }
+  };
+  const manageSource = (sourceId?: string) => {
+    const source = status?.sources.find((s) => s.id === sourceId);
+    if (!source) return;
+    setDeciding(null); // it shows the settings as they were before the change
+    setEditing(source);
   };
 
   const counts = status?.counts ?? {};
@@ -154,6 +218,7 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
         </p>
       )}
       {notice && <p className="org-notice" role="status">{notice}</p>}
+      {bulkFailure && <p className="org-alert" role="alert">{bulkFailure}</p>}
       {error && <p className="org-alert" role="alert">{error}</p>}
 
       <div className="adm-tiles">
@@ -204,10 +269,16 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
         </div>
       )}
 
-      <UpdatesSection updates={updates} filter={filter} selectedKey={selectedKey}
-        onFilter={(value) => { setFilter(value); void fetchAll(value); }}
-        onSelect={(key) => setParams(key ? { update: key } : {})}
-        onChanged={() => void fetchAll(filter)} />
+      <UpdatesSection updates={updates} filter={filter} selectedKey={selectedKey} busy={busy !== null} onArchive={setArchiving}
+        onDelete={setDeleting} onDecide={openDecision}
+        onFilter={(value) => { setBulkFailure(null); setFilter(value); void fetchAll(value); }}
+        onSelect={select} />
+      {selectedKey && (
+        <KnowledgeUpdateDetail key={selectedKey} updateKey={selectedKey} revision={revision} openedByPage={progressOf === selectedKey}
+          versionNumber={(ref) => versions?.find((v) => v.kind === 'publish' && v.update_ref === ref)?.number ?? null}
+          monitoringOn={status?.enabled ?? true} onClose={() => select(null)} onChanged={() => void fetchAll(filter)}
+          onConfirm={openDecision} onManageSource={manageSource} />
+      )}
 
       <h3 className="ki-section-title">Sources and knowledge freshness</h3>
       <div className="org-table-wrap">
@@ -220,14 +291,17 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
               <th scope="col">Freshness</th>
               <th scope="col">Last successful check</th>
               <th scope="col">Next check</th>
-              <th scope="col"><span className="visually-hidden">Actions</span></th>
+              <th scope="col" className="ki-actions-cell"><span className="visually-hidden">Actions</span></th>
             </tr>
           </thead>
           <tbody>
             {(status?.sources ?? []).map((source) => (
               <tr key={source.id}>
                 <td><strong>{source.name}</strong><div className="ki-muted">{source.product_category}</div></td>
-                <td>{MECHANISM_LABELS[source.access_mechanism] ?? source.access_mechanism}{source.enabled ? '' : ' (disabled)'}</td>
+                <td>
+                  {MECHANISM_LABELS[source.access_mechanism] ?? source.access_mechanism}{source.enabled ? '' : ' (disabled)'}
+                  {source.discovery && discoveryLines(source.discovery).map((line) => <div key={line} className="ki-muted">{line}</div>)}
+                </td>
                 <td><span className={BADGE[source.authorization_status === 'authorized' ? 'success' : 'neutral']}>{source.authorization_status}</span></td>
                 <td>
                   <span className={BADGE[freshnessTone(source.freshness)]}>{FRESHNESS_LABELS[source.freshness] ?? source.freshness}</span>
@@ -235,9 +309,10 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
                 </td>
                 <td>{formatWhen(source.last_success_at)}</td>
                 <td>{source.enabled ? formatWhen(source.next_check_at) : '—'}</td>
-                <td className="ki-actions">
-                  <button type="button" className="adm-btn adm-btn-sm" onClick={() => setEditing(source)}>Manage</button>
-                  {source.access_mechanism === 'http_document' && source.enabled && (
+                <td className="ki-actions-cell"><div className="ki-actions">
+                  <button type="button" className="adm-btn adm-btn-sm" title="Access, authorization, permissions and schedule"
+                    onClick={() => setEditing(source)}>Manage</button>
+                  {(source.access_mechanism === 'http_document' || source.access_mechanism === 'auto_discovery') && source.enabled && (
                     <button type="button" className="adm-btn adm-btn-sm" disabled={busy !== null}
                       onClick={() => void run(`sync-${source.id}`, () => apiKnowledgeSyncSource(source.id), `${source.name} checked.`)}>
                       Sync
@@ -248,7 +323,7 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
                       onUpload={(file, release) => run(`upload-${source.id}`, () => apiKnowledgeUpload(source.id, file, release),
                         `${file.name} received; review it under Pending approval.`)} />
                   )}
-                </td>
+                </div></td>
               </tr>
             ))}
           </tbody>
@@ -266,7 +341,7 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
               <th scope="col" className="num">Passages added</th>
               <th scope="col" className="num">Passages retired</th>
               <th scope="col">When</th>
-              <th scope="col"><span className="visually-hidden">Actions</span></th>
+              <th scope="col" className="ki-actions-cell"><span className="visually-hidden">Actions</span></th>
             </tr>
           </thead>
           <tbody>
@@ -282,7 +357,7 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
                 <td className="num">{version.chunks_added}</td>
                 <td className="num">{version.chunks_retired}</td>
                 <td>{formatWhen(version.created_at)}</td>
-                <td>
+                <td className="ki-actions-cell">
                   {version.can_roll_back && (
                     <button type="button" className="adm-btn adm-btn-sm" onClick={() => setRollbackOf(version)}>
                       <Undo2 size={14} aria-hidden="true" /> Roll back
@@ -333,7 +408,33 @@ export function AdminKnowledgePage({ initial }: { initial?: KnowledgePageData } 
 
       {editing && (
         <SourceEditor source={editing} onClose={() => setEditing(null)}
-          onSaved={(name) => { setEditing(null); setNotice(`${name} saved.`); void fetchAll(filter); }} />
+          onSaved={(name) => { setEditing(null); setNotice(`${name} saved.`); setRevision((n) => n + 1); void fetchAll(filter); }} />
+      )}
+      {deciding && (
+        <KnowledgeDecisionDialog update={deciding.update} decision={deciding.decision} busy={busy === 'decision'} error={decisionError}
+          onConfirm={(note) => void confirmDecision(note)} onCancel={() => setDeciding(null)}
+          onManageSource={() => manageSource(deciding.update.source?.id)} />
+      )}
+      {archiving && (
+        <ConfirmDialog
+          title={archiving.length === 1 ? `Archive ${archiving[0].ref}?` : `Archive ${archiving.length} updates?`}
+          message={archiving.length === 1 ? archiveMessage(archiving[0]) : bulkArchiveMessage(archiving)}
+          confirmLabel="Archive"
+          tone="default"
+          busy={busy === 'archived'}
+          onCancel={() => setArchiving(null)}
+          onConfirm={() => void runEach('archived', archiving, (u) => apiKnowledgeDecision(u.id, 'archive', u.fingerprint))}
+        />
+      )}
+      {deleting && (
+        <ConfirmDialog
+          title={deleting.length === 1 ? `Delete ${deleting[0].ref} permanently?` : `Delete ${deleting.length} archived updates permanently?`}
+          message={<DeleteMessage updates={deleting} />}
+          confirmLabel="Delete permanently"
+          busy={busy === 'deleted'}
+          onCancel={() => setDeleting(null)}
+          onConfirm={() => void runEach('deleted', deleting, (u) => apiKnowledgeDeleteUpdate(u.id))}
+        />
       )}
       {rollbackOf && (
         <ConfirmDialog
@@ -370,154 +471,161 @@ function UploadButton({ source, disabled, onUpload }: {
   );
 }
 
-function UpdatesSection({ updates, filter, selectedKey, onFilter, onSelect, onChanged }: {
-  updates: KnowledgeUpdateSummary[] | null; filter: string; selectedKey: string | null;
-  onFilter: (value: string) => void; onSelect: (key: string | null) => void; onChanged: () => void;
+const REFS_SHOWN = 10;
+
+export function DeleteMessage({ updates }: { updates: Pick<KnowledgeUpdateSummary, 'ref'>[] }) {
+  const more = updates.length - REFS_SHOWN;
+  return (
+    <>
+      <p><strong>{DELETE_MESSAGE}</strong></p>
+      <p>{updates.slice(0, REFS_SHOWN).map((u) => u.ref).join(', ')}{more > 0 && ` and ${more} more`}</p>
+      <p>Their history and any document copy that was never published are deleted too. Published knowledge does not change. If a source
+        still lists the document, a later check can record it again as a new update.</p>
+    </>
+  );
+}
+
+/** Shown while rows are selected. `all`: every row of the list that can be selected is. */
+export function SelectionToolbar({ count, all, archived, busy, onRun, onClear }: {
+  count: number; all: boolean; archived: boolean; busy: boolean; onRun: () => void; onClear: () => void;
 }) {
+  return (
+    <div className="ki-selection" role="group" aria-label="Selected updates">
+      <span role="status">{count} selected</span>
+      <button type="button" className={archived ? 'org-btn org-btn-sm org-btn-danger' : 'adm-btn adm-btn-sm adm-btn-primary'} disabled={busy} onClick={onRun}>
+        {archived ? <Trash2 size={14} aria-hidden="true" /> : <Archive size={14} aria-hidden="true" />}
+        {archived ? (all ? `Delete All Selected Archived (${count})` : `Delete Selected (${count})`) : `Archive Selected (${count})`}
+      </button>
+      <button type="button" className="adm-btn adm-btn-sm" disabled={busy} onClick={onClear}>Clear selection</button>
+    </div>
+  );
+}
+
+function UpdatesSection({ updates, filter, selectedKey, busy, onArchive, onDelete, onDecide, onFilter, onSelect }: {
+  updates: KnowledgeUpdateSummary[] | null; filter: string; selectedKey: string | null;
+  busy: boolean; onArchive: (updates: KnowledgeUpdateSummary[]) => void; onDelete: (updates: KnowledgeUpdateSummary[]) => void;
+  onDecide: (update: KnowledgeUpdateSummary, decision: ConfirmedDecision) => void;
+  onFilter: (value: string) => void; onSelect: (key: string) => void;
+}) {
+  const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
+  const archived = filter === 'ARCHIVED'; // the only view that deletes; every other view archives
+  const canSelect = (u: KnowledgeUpdateSummary) => (archived ? u.state === 'ARCHIVED' : canArchive(u));
+  const selectable = (updates ?? []).filter(canSelect);
+  const chosen = selectable.filter((u) => checked.has(u.id)); // rows that left the list or changed state drop out
+  const all = chosen.length > 0 && chosen.length === selectable.length;
+  const columns = selectable.length > 0 ? 8 : 7;
+  const toggle = (id: string) => setChecked((current) => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   return (
     <>
       <div className="org-toolbar adm-toolbar ki-toolbar">
         <h3 className="ki-section-title">Updates</h3>
         <label htmlFor="ki-filter" className="visually-hidden">Filter updates by state</label>
-        <select id="ki-filter" className="org-select org-select-sm" value={filter} onChange={(e) => onFilter(e.target.value)}>
+        <select id="ki-filter" className="org-select org-select-sm" value={filter} onChange={(e) => { setChecked(new Set()); onFilter(e.target.value); }}>
           {FILTERS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
         </select>
       </div>
+      {chosen.length > 0 && (
+        <SelectionToolbar count={chosen.length} all={all} archived={archived} busy={busy} onClear={() => setChecked(new Set())}
+          onRun={() => (archived ? onDelete : onArchive)(chosen)} />
+      )}
       <div className="org-table-wrap">
-        <table className="org-table">
+        <table className="org-table ki-updates">
           <thead>
             <tr>
+              {selectable.length > 0 && (
+                <th scope="col" className="ki-col-select">
+                  <label>
+                    <input type="checkbox" checked={all} disabled={busy} aria-label={archived ? 'Select all archived updates in the list' : 'Select all updates that can be archived'}
+                      ref={(el) => { if (el) el.indeterminate = chosen.length > 0 && !all; }}
+                      onChange={() => setChecked(all ? new Set() : new Set(selectable.map((u) => u.id)))} />
+                    <span className="ki-select-text" aria-hidden="true">Select all</span>
+                  </label>
+                </th>
+              )}
               <th scope="col">Update</th>
               <th scope="col">Product / modules</th>
-              <th scope="col">Release</th>
-              <th scope="col">Classification</th>
-              <th scope="col">State</th>
-              <th scope="col">Detected</th>
+              <th scope="col" className="ki-col-release">Release</th>
+              <th scope="col" className="ki-col-class">Classification</th>
+              <th scope="col" className="ki-col-state">State</th>
+              <th scope="col" className="ki-col-detected">Detected</th>
+              <th scope="col" className="ki-col-actions">Actions</th>
             </tr>
           </thead>
           <tbody>
-            {updates === null && <tr><td colSpan={6} className="ki-muted">Loading…</td></tr>}
-            {updates?.length === 0 && <tr><td colSpan={6} className="ki-muted">No updates in this view.</td></tr>}
+            {updates === null && <tr><td colSpan={columns} className="ki-muted ki-empty">Loading…</td></tr>}
+            {updates?.length === 0 && <tr><td colSpan={columns} className="ki-muted ki-empty">No updates in this view.</td></tr>}
             {(updates ?? []).map((u) => (
               <tr key={u.id} className={selectedKey === u.ref || selectedKey === u.id ? 'is-selected' : undefined}>
-                <td>
+                {selectable.length > 0 && (
+                  <td className="ki-col-select">
+                    {canSelect(u) && (
+                      <input type="checkbox" checked={checked.has(u.id)} disabled={busy} aria-label={`Select ${u.ref}`} onChange={() => toggle(u.id)} />
+                    )}
+                  </td>
+                )}
+                <td className="ki-col-update">
                   <button type="button" className="adm-link-btn" onClick={() => onSelect(u.ref)}>{u.ref}</button>
-                  <div className="ki-muted">{u.title}</div>
+                  <div className="ki-muted ki-clamp" title={u.title}>{u.title}</div>
                 </td>
-                <td>{u.sap_product ?? '—'}<div className="ki-muted">{u.sap_modules.join(', ')}</div></td>
-                <td>{u.sap_release ?? 'not stated'}</td>
-                <td>{u.classification}</td>
-                <td>
+                <td data-label="Product / modules">{u.sap_product ?? '—'}{u.sap_modules.length > 0 && <div className="ki-muted">{u.sap_modules.join(', ')}</div>}</td>
+                <td data-label="Release">{u.sap_release ?? 'not stated'}</td>
+                <td data-label="Classification">{u.classification}</td>
+                <td data-label="State">
                   <span className={BADGE[stateTone(u.state)]}>{STATE_LABELS[u.state] ?? u.state}</span>
                   {(u.state === 'PROCESSING' || u.state === 'VALIDATING') && <div className="ki-muted">{u.progress}%</div>}
+                  {u.state === 'FAILED' && u.error_code && <div className="ki-muted">{codeMessage(u.error_code)}</div>}
                 </td>
-                <td>{formatWhen(u.detected_at)}</td>
+                <td data-label="Detected">{formatWhen(u.detected_at)}</td>
+                <td className="ki-col-actions"><div className="ki-actions">
+                  {/* Failed rows open the same details through Failure details; archivable ones offer Archive. */}
+                  {(u.awaiting_decision || (u.state !== 'FAILED' && !canArchive(u))) && (
+                    <button type="button" className="adm-btn adm-btn-sm" aria-label={`View details of ${u.ref}`}
+                      title="View details: everything recorded about this update" onClick={() => onSelect(u.ref)}>
+                      <Eye size={14} aria-hidden="true" /> <span className="ki-btn-text">View details</span>
+                    </button>
+                  )}
+                  {u.awaiting_decision && (
+                    <>
+                      <button type="button" className="adm-btn adm-btn-sm adm-btn-primary" disabled={busy} aria-label={`Approve ${u.ref}`}
+                        title={u.readiness?.missing.length ? 'Approve: source settings are missing; opens what to enable' : 'Approve: process and publish if the quality checks pass'}
+                        onClick={() => onDecide(u, 'approve')}>
+                        <Check size={14} aria-hidden="true" /> <span className="ki-btn-text">Approve</span>
+                      </button>
+                      <button type="button" className="adm-btn adm-btn-sm" disabled={busy} aria-label={`Reject ${u.ref}`}
+                        title="Reject: close without adding it to the knowledge base" onClick={() => onDecide(u, 'reject')}>
+                        <X size={14} aria-hidden="true" /> <span className="ki-btn-text">Reject</span>
+                      </button>
+                    </>
+                  )}
+                  {u.state === 'FAILED' && (
+                    <button type="button" className="adm-btn adm-btn-sm" aria-label={`Failure details of ${u.ref}`}
+                      title="Failure details: where and why processing stopped" onClick={() => onSelect(u.ref)}>
+                      <CircleAlert size={14} aria-hidden="true" /> <span className="ki-btn-text">Failure details</span>
+                    </button>
+                  )}
+                  {canArchive(u) && (
+                    <button type="button" className="adm-btn adm-btn-sm" disabled={busy} aria-label={`Archive ${u.ref}`}
+                      title="Archive: move out of the default list; nothing is deleted" onClick={() => onArchive([u])}>
+                      <Archive size={14} aria-hidden="true" /> <span className="ki-btn-text">Archive</span>
+                    </button>
+                  )}
+                  {archived && u.state === 'ARCHIVED' && (
+                    <button type="button" className="adm-btn adm-btn-sm" disabled={busy} aria-label={`Delete ${u.ref}`}
+                      title="Delete: remove this archived update permanently" onClick={() => onDelete([u])}>
+                      <Trash2 size={14} aria-hidden="true" /> <span className="ki-btn-text">Delete</span>
+                    </button>
+                  )}
+                </div></td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      {selectedKey && <UpdateDetail key={selectedKey} updateKey={selectedKey} onClose={() => onSelect(null)} onChanged={onChanged} />}
     </>
-  );
-}
-
-function UpdateDetail({ updateKey, onClose, onChanged }: { updateKey: string; onClose: () => void; onChanged: () => void }) {
-  const [detail, setDetail] = useState<KnowledgeUpdateDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-
-  const fetchDetail = () => apiKnowledgeUpdate(updateKey).then(setDetail, (err: unknown) => setError(message(err)));
-  const load = useEffectEvent(() => void fetchDetail());
-  useEffect(() => {
-    load();
-  }, [updateKey]);
-
-  const decide = async (decision: string) => {
-    if (!detail) return;
-    setBusy(decision);
-    setError(null);
-    try {
-      await apiKnowledgeDecision(detail.id, decision, detail.fingerprint);
-      await fetchDetail();
-      onChanged();
-    } catch (err) {
-      setError(message(err));
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const state = detail?.state;
-  const actions: { decision: string; label: string; primary?: boolean; danger?: boolean }[] = [];
-  if (state === 'PENDING_APPROVAL' || state === 'ON_HOLD') actions.push({ decision: 'approve', label: 'Approve & update', primary: true });
-  if (state === 'PENDING_APPROVAL') actions.push({ decision: 'hold', label: 'Hold' });
-  if (state === 'ON_HOLD') actions.push({ decision: 'resume', label: 'Back to pending' });
-  if (state === 'QUARANTINED' && detail?.evaluation.quarantine_reason === 'EXPERT_REVIEW_REQUIRED') {
-    actions.push({ decision: 'expert_confirm', label: 'SAP expert confirmed: validate again', primary: true });
-  }
-  if (state === 'FAILED') actions.push({ decision: 'retry', label: 'Retry', primary: true });
-  if (state && ['PENDING_APPROVAL', 'ON_HOLD', 'FAILED', 'QUARANTINED'].includes(state)) actions.push({ decision: 'reject', label: 'Reject', danger: true });
-
-  return (
-    <OrgModal title={detail ? `${detail.ref}: ${detail.title}` : 'Update'} onClose={onClose} wide>
-      {!detail && !error && <p className="ki-muted" role="status"><Loader2 size={14} className="animate-spin" aria-hidden="true" /> Loading…</p>}
-      {error && <p className="org-alert" role="alert">{error}</p>}
-      {detail && (
-        <>
-          <p><span className={BADGE[stateTone(detail.state)]}>{STATE_LABELS[detail.state] ?? detail.state}</span>
-            {detail.error_code && <span className="ki-muted"> {codeMessage(detail.error_code)}</span>}</p>
-          <dl className="ki-facts">
-            <dt>Source</dt><dd>{detail.source?.name ?? '—'}</dd>
-            <dt>Official publication date</dt><dd>{detail.published_at ? formatWhen(detail.published_at) : 'not stated by the source'}</dd>
-            <dt>Detected by RevClyra</dt><dd>{formatWhen(detail.detected_at)}</dd>
-            <dt>Approval expires</dt><dd>{formatWhen(detail.expires_at)}</dd>
-            <dt>Relevance to SAP BRIM</dt><dd>{Math.round(detail.relevance * 100)}%</dd>
-            {detail.canonical_url && (<><dt>Location</dt><dd className="ki-break">{detail.canonical_url}</dd></>)}
-            {detail.approved_via && (<><dt>Approved</dt><dd>{formatWhen(detail.approved_at)} via {detail.approved_via}</dd></>)}
-          </dl>
-          <h4>Summary</h4>
-          <pre className="ki-summary">{detail.summary}</pre>
-          {(detail.analysis.conflicts ?? []).length > 0 && (
-            <>
-              <h4>Conflicts with verified knowledge</h4>
-              <ul>{(detail.analysis.conflicts ?? []).map((c, i) => <li key={i}><strong>{c.identifier}</strong>: {c.claim}</li>)}</ul>
-            </>
-          )}
-          {(detail.evaluation.checks ?? []).length > 0 && (
-            <>
-              <h4>Quality checks</h4>
-              <ul className="ki-checks">
-                {(detail.evaluation.checks ?? []).map((check) => (
-                  <li key={check.name}>
-                    <span className={BADGE[check.passed === true ? 'success' : check.passed === false ? 'danger' : 'neutral']}>
-                      {checkResult(check.passed)}</span> {CHECK_LABELS[check.name] ?? check.name}{check.mandatory ? '' : ' (informational)'}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          <h4>History</h4>
-          <ol className="ki-events">
-            {detail.events.map((event, i) => (
-              <li key={i}>{formatWhen(event.at)}: {event.from ? `${STATE_LABELS[event.from] ?? event.from} → ` : ''}
-                {STATE_LABELS[event.to] ?? event.to} ({event.channel})</li>
-            ))}
-          </ol>
-          {actions.length > 0 && (
-            <div className="org-modal-actions">
-              {actions.map((a) => (
-                <button key={a.decision} type="button" disabled={busy !== null} onClick={() => void decide(a.decision)}
-                  className={`org-btn ${a.primary ? 'org-btn-primary' : a.danger ? 'org-btn-danger' : 'org-btn-ghost'}`}>
-                  {busy === a.decision && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
-                  {a.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </>
-      )}
-    </OrgModal>
   );
 }
 
@@ -529,18 +637,22 @@ const PERMISSIONS: { key: 'discover' | 'collect' | 'store' | 'embed' | 'redistri
   { key: 'redistribute', label: 'Show in answers to regular users' },
 ];
 
-function SourceEditor({ source, onClose, onSaved }: { source: KnowledgeSourceInfo; onClose: () => void; onSaved: (name: string) => void }) {
-  const [form, setForm] = useState({
+export function SourceEditor({ source, onClose, onSaved }: { source: KnowledgeSourceInfo; onClose: () => void; onSaved: (name: string) => void }) {
+  const [suggested] = useState(() => recommendedValues(source));
+  const [useSuggested, setUseSuggested] = useState(suggested.labels.length > 0);
+  const saved = {
     access_mechanism: source.access_mechanism,
     authorization_status: source.authorization_status,
     official_location: source.official_location ?? '',
     usage_notes: source.usage_notes ?? '',
     urls: (source.config.urls ?? []).join('\n'),
     sender_addresses: (source.config.sender_addresses ?? []).join('\n'),
+    keywords: (source.config.keywords ?? []).join('\n'),
     sync_interval_hours: source.sync_interval_hours,
     enabled: source.enabled,
     ...Object.fromEntries(PERMISSIONS.map((p) => [`may_${p.key}`, source.permissions[p.key]])),
-  } as Record<string, string | number | boolean>);
+  } as Record<string, string | number | boolean>;
+  const [form, setForm] = useState({ ...saved, ...suggested.values });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = (key: string, value: string | number | boolean) => setForm((current) => ({ ...current, [key]: value }));
@@ -550,7 +662,9 @@ function SourceEditor({ source, onClose, onSaved }: { source: KnowledgeSourceInf
     setSaving(true);
     setError(null);
     try {
-      await apiKnowledgeSaveSource(source.id, { ...form, urls: lines(form.urls), sender_addresses: lines(form.sender_addresses) });
+      await apiKnowledgeSaveSource(source.id, { ...form, urls: lines(form.urls), sender_addresses: lines(form.sender_addresses),
+        // The keyword field is shown for automatic discovery only; nothing unseen is saved for the others.
+        keywords: form.access_mechanism === 'auto_discovery' ? lines(form.keywords) : undefined });
       onSaved(source.name);
     } catch (err) {
       setError(message(err));
@@ -562,6 +676,13 @@ function SourceEditor({ source, onClose, onSaved }: { source: KnowledgeSourceInf
     <OrgModal title={`Manage source: ${source.name}`} onClose={onClose} wide
       description="Grant only the permissions your organisation's agreement with SAP covers. Discovery, collection, storage, embedding and redistribution are separate; RevClyra never trains models on any source.">
       <div className="org-form">
+        {useSuggested && (
+          <div className="org-notice ki-ready" role="status">
+            Recommended values were filled in for: {suggested.labels.join(', ')}. You can edit everything, and nothing is saved until you
+            select Save. Authorization, &quot;Show in answers&quot; and Enabled are always your decision.{' '}
+            <button type="button" className="adm-link-btn" onClick={() => { setForm(saved); setUseSuggested(false); }}>Remove recommendations</button>
+          </div>
+        )}
         <div className="org-field">
           <label htmlFor="ki-mech">Access mechanism</label>
           <select id="ki-mech" className="org-select" value={String(form.access_mechanism)} onChange={(e) => set('access_mechanism', e.target.value)}>
@@ -585,9 +706,15 @@ function SourceEditor({ source, onClose, onSaved }: { source: KnowledgeSourceInf
           ))}
         </fieldset>
         <div className="org-field">
-          <label htmlFor="ki-loc">Official location (https)</label>
+          <label htmlFor="ki-loc">{form.access_mechanism === 'auto_discovery' ? 'Official documentation page (https, approved SAP domain)' : 'Official location (https)'}</label>
           <input id="ki-loc" className="org-input" value={String(form.official_location)} onChange={(e) => set('official_location', e.target.value)} />
         </div>
+        {form.access_mechanism === 'auto_discovery' && (
+          <div className="org-field">
+            <label htmlFor="ki-keywords">SAP Help search keywords (one per line)</label>
+            <textarea id="ki-keywords" className="org-textarea" rows={5} value={String(form.keywords)} onChange={(e) => set('keywords', e.target.value)} />
+          </div>
+        )}
         {form.access_mechanism === 'http_document' && (
           <div className="org-field">
             <label htmlFor="ki-urls">Official documents to check (one https URL per line, approved SAP domains only)</label>

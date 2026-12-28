@@ -19,7 +19,8 @@ from backend.app.config import settings
 from backend.app.database import SessionLocal
 from backend.app.models.ingestion import utcnow
 from backend.app.models.knowledge_update import EmailOutbox, KnowledgeSource, KnowledgeUpdate
-from backend.app.services.knowledge_intel import approval, email_replies, notify, pipeline, sources, states
+from backend.app.services.knowledge_intel import approval, email_replies, notify, pipeline, sources, staging, states
+from backend.app.services.knowledge_intel.discovery import engine as discovery
 from backend.app.services.knowledge_intel.email_transport import EmailError, get_provider
 
 logger = logging.getLogger("knowledge_intel")
@@ -72,23 +73,33 @@ def sync_source(db: Session, source: KnowledgeSource, client=None) -> Dict[str, 
         _schedule_next(source, failed=False)
         db.commit()
         return summary
-    result = sources.poll_source(source, client=client)
+    discovering = source.access_mechanism == sources.AUTO_DISCOVERY
+    if discovering:
+        result = discovery.scan(db, source, client=client)
+        summary["discovery"] = source.last_scan
+    else:
+        result = sources.poll_source(source, client=client)
     summary["unchanged"] += result.unchanged
     summary["failures"] = len(result.failures)
     for item in result.items:
         try:
-            _, outcome = pipeline.register_item(db, source, item)
+            update, outcome = pipeline.register_item(db, source, item)
         except pipeline.PipelineError as exc:
             db.rollback()
             summary["failures"] += 1
             source = db.get(KnowledgeSource, source.id)
             source.last_error_code = exc.code
+            if discovering:
+                discovery.record_outcome(db, item, None, exc.code, failed=True)
             continue
+        if discovering:
+            discovery.record_outcome(db, item, update, outcome)
         source = db.get(KnowledgeSource, source.id)
         key = {"proposed": "proposed", "unchanged": "unchanged"}.get(outcome, "other")
         summary[key] += 1
     configured = len(sources.configured_urls(source))
-    all_failed = configured > 0 and summary["failures"] >= configured
+    all_failed = result.unavailable if result.unavailable is not None else (
+        configured > 0 and summary["failures"] >= configured)
     if all_failed:
         source.consecutive_failures = int(source.consecutive_failures or 0) + 1
         source.status = "unavailable"
@@ -246,6 +257,8 @@ def run_tick(db: Session, *, poll_email: Optional[bool] = None) -> Dict[str, Any
     if not paused:
         steps.append(("sources", lambda: poll_due_sources(db)))
     steps += [
+        # Staging of updates that no longer own it (superseded meanwhile, interrupted cleanup or registration).
+        ("staging", lambda: staging.sweep(db)),
         ("expiry", lambda: pipeline.expire_and_remind(db)),
         ("start", lambda: [pipeline.start_processing(db, uid) for (uid,) in
                            db.query(KnowledgeUpdate.id).filter(KnowledgeUpdate.state == states.APPROVED).all()]),

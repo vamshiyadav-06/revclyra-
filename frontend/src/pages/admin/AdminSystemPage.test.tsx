@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { SystemConfig } from '../../services/api';
 import { AdminSystemPage } from './AdminSystemPage';
+import { makeOperations } from './testOperations';
 
 const config = (over: Partial<SystemConfig> = {}): SystemConfig => ({
   embedding_model: 'all-MiniLM-L6-v2',
@@ -82,6 +83,14 @@ describe('System configuration page', () => {
 
   it('shows a loading state until the configuration arrives', () => {
     expect(render()).toContain('aria-label="Loading configuration"');
+  });
+
+  it('puts the operations card first', () => {
+    const html = renderToStaticMarkup(<AdminSystemPage initial={config()} initialOperations={makeOperations()} />);
+    const operations = html.indexOf('>Operations</h2>');
+    expect(operations).toBeGreaterThan(-1);
+    expect(operations).toBeLessThan(html.indexOf('>System configuration</h2>'));
+    expect(html).toContain('No active alerts');
   });
 });
 

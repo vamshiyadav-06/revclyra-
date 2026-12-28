@@ -48,7 +48,7 @@ export const SharedPromptPage: React.FC = () => {
               </div>
             </div>
             {answer && (
-              <div className="mt-6 prose-sap text-sm text-slate-800 dark:text-slate-200 leading-relaxed break-words">
+              <div className="mt-6 prose-sap text-sm text-ink leading-relaxed break-words">
                 <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} components={{
                   img: () => null,
                   a: ({ href, children }) => {

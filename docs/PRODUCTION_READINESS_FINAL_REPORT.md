@@ -1,6 +1,6 @@
 # Production Readiness — Embedding and Retrieval Subsystem (Final Report)
 
-**Date:** 2026-12-09. **Scope:** the embedding, retrieval and transaction-validation subsystem after remediation ([EMBEDDING_PRODUCTION_REMEDIATION_REPORT.md](EMBEDDING_PRODUCTION_REMEDIATION_REPORT.md)). This is **not** a whole-product verdict: the whole-product NO-GO gates of [PRODUCTION_VERIFICATION_2026-12-04.md](PRODUCTION_VERIFICATION_2026-12-04.md) still apply.
+**Date:** 2026-12-09. **Scope:** the embedding, retrieval and transaction-validation subsystem after remediation (remediation report removed in the 2026-12-28 cleanup; see Git history). This is **not** a whole-product verdict: the whole-product NO-GO gates of [PRODUCTION_VERIFICATION_2026-12-04.md](PRODUCTION_VERIFICATION_2026-12-04.md) still apply.
 
 ## 1. Verdict
 
