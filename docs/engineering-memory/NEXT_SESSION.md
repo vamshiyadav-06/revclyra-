@@ -1,6 +1,10 @@
 # Next session handover
 
-## Deployment Phase 2B: deployment lifecycle, backup, rollback (2026-12-29) - PUSHED, PR #5 OPEN, AWAITING OWNER REVIEW
+## Host-Nginx deployment mode (2026-12-29) - PR OPEN, AWAITING OWNER REVIEW
+- **Branch:** `fix/revclyra-nginx-deployment`. What changed: CHANGELOG, 2026-12-29.
+- **Not verified:** the production server itself. `scripts/preflight.sh` still accepts only Ubuntu 24.04; the server runs 26.04, so that one line fails there.
+
+## Deployment Phase 2B: deployment lifecycle, backup, rollback (2026-12-29) - MERGED (PR #5)
 - **Branch:** same as Phase 1. What changed: CHANGELOG and DECISIONS, 2026-12-29.
 - **Verified:** full backend suite in the production image plus test dependencies: 4257 passed, 0 failed, 17 skipped, 2 xfailed. Rehearsal in a disposable nested Docker daemon with the real images, Caddy TLS, Squid and a stub AI provider: 13 scenarios (first deployment, update, same commit again, failed preflight, backup, build, health and smoke test, rollback, refusal after a migration, restore, concurrency, SIGTERM and SIGKILL), each with the expected exit status and release record. Backup and restore with writers stopped: 62 tables, 953 synthetic rows and the schema identical; RUNBOOK section 7 was run verbatim. With GitHub ingestion off: upload, worker processing and chat work.
 - **Not verified:** the Ubuntu server, Let's Encrypt, real providers and keys, a backup upload to another machine, production data volumes (backup and restore times), and the CI workflow on GitHub.

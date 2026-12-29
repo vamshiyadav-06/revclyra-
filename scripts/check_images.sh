@@ -26,10 +26,11 @@ assert importlib.util.find_spec("pytest") is None, "test dependencies must stay 
 print("ok")
 PY
 
-echo "web: the built app and a valid Caddy configuration for both access modes"
-for mode in open basic_auth; do
+echo "web: the built app and a valid Caddy configuration for both access modes, with and without a host Nginx"
+for mode in "open https" "basic_auth https" "open http" "basic_auth http"; do
   # The hash is made on the spot; a failing validation must end the script, so nothing is piped.
-  "${run[@]}" --cap-add NET_BIND_SERVICE -e APP_DOMAIN=ci.invalid -e ACCESS_MODE="$mode" -e STAGING_BASIC_AUTH_USER=check \
+  "${run[@]}" --cap-add NET_BIND_SERVICE -e APP_DOMAIN=ci.invalid -e ACCESS_MODE="${mode% *}" \
+    -e CADDY_SCHEME="${mode#* }" -e NGINX_IP=172.29.252.1 -e STAGING_BASIC_AUTH_USER=check \
     "sap-brim-web:$tag" sh -ec 'test -s /srv/index.html; ls /srv/assets/*.js >/dev/null
       STAGING_BASIC_AUTH_HASH="$(caddy hash-password --plaintext check)"; export STAGING_BASIC_AUTH_HASH
       caddy validate --config /etc/caddy/Caddyfile'

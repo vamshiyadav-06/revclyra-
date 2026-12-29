@@ -1,0 +1,7 @@
+# CADDY_SCHEME=https (default): Caddy faces the internet and obtains its own certificate.
+(site_tls) {
+	# Keep obsolete TLS versions disabled; Caddy obtains and renews the certificate automatically.
+	tls {
+		protocols tls1.2 tls1.3
+	}
+}

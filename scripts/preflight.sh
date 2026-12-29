@@ -9,6 +9,8 @@
 # that in-container test is the authoritative one.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+# shellcheck source=scripts/production/common.sh
+. scripts/production/common.sh
 
 # Thresholds. Memory: the container limits in docker-compose.prod.yml add up to about 7.6 GiB.
 MIN_MEM_KIB=$((7500 * 1024))            # "8 GB" VMs report about 7.6-7.8 GiB
@@ -150,10 +152,26 @@ fi
 
 echo "== Network ports and firewall"
 stack_web_running=0
-if have docker && docker compose -f docker-compose.prod.yml ps --status running --services 2>/dev/null | grep -qx web; then
+if have docker && grep -qx web <<<"$("${COMPOSE[@]}" ps --status running --services 2>/dev/null)"; then
   stack_web_running=1
 fi
-for port in 80 443; do
+http_port="$(env_value HTTP_PORT)"; https_port="$(env_value HTTPS_PORT)"
+if nginx_mode; then
+  info "Mode: behind this server's Nginx (docker-compose.nginx.yml)"
+  stack_ports=("${http_port:-8085}")
+  for port in 80 443; do
+    if ! have ss; then skip "port $port: ss missing"; continue; fi
+    if [[ -n "$(ss -ltnH "sport = :$port" 2>/dev/null)" ]]; then
+      pass "TCP port $port is served by the host (Nginx)"
+    else
+      fail "nothing listens on TCP port $port; in this mode the host's Nginx must serve it"
+    fi
+  done
+else
+  info "Mode: standalone (Caddy serves HTTPS itself)"
+  stack_ports=("${http_port:-80}" "${https_port:-443}")
+fi
+for port in "${stack_ports[@]}"; do
   if ! have ss; then skip "port $port: ss missing"; continue; fi
   if [[ -z "$(ss -ltnH "sport = :$port" 2>/dev/null)" ]]; then
     pass "TCP port $port is free"

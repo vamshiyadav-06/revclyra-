@@ -22,4 +22,5 @@ RUN apk upgrade --no-cache
 COPY Caddyfile /etc/caddy/Caddyfile
 # Access snippets selected by ACCESS_MODE (open | basic_auth); see caddy/access/.
 COPY caddy/access /etc/caddy/access
+COPY caddy/scheme /etc/caddy/scheme
 COPY --from=build /src/dist /srv

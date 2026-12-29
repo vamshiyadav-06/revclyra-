@@ -60,8 +60,10 @@ echo "Schema $schema matches."
 step "Start release $target"
 export IMAGE_TAG="$target"
 # The Compose file that release was deployed with, when recorded: networks and settings belong to the release.
-[[ -f ".deploy/releases/$target.compose.yml" ]] \
-  && COMPOSE=(docker compose --project-directory . -f ".deploy/releases/$target.compose.yml")
+if [[ -f ".deploy/releases/$target.compose.yml" ]]; then
+  COMPOSE=(docker compose --project-directory . -f ".deploy/releases/$target.compose.yml")
+  [[ ! -f ".deploy/releases/$target.nginx.yml" ]] || COMPOSE+=(-f ".deploy/releases/$target.nginx.yml")
+fi
 services=("${APP_SERVICES[@]}")
 docker image inspect "sap-brim-egress-proxy:$target" > /dev/null 2>&1 && services=(egress-proxy "${services[@]}")
 

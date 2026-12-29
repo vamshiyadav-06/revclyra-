@@ -52,10 +52,20 @@ def test_a_complete_production_env_passes():
     ({"DATABASE_URL": "postgresql://sap_brim_ai:other@postgres:5432/sap_brim_ai"}, "differs from SAP_BRIM_DB_PASSWORD"),
     ({"DATABASE_URL": "postgresql://sap_brim_ai:" + "q" * 24 + "@localhost:5432/x"}, "host must be 'postgres'"),
     ({"GROQ_API_KEY": ""}, "no LLM provider key"),
+    ({"COMPOSE_FILE": "docker-compose.nginx.yml"}, "COMPOSE_FILE must be"),
+    ({"COMPOSE_FILE": "docker-compose.yml"}, "COMPOSE_FILE must be"),
 ])
 def test_unsafe_env_is_rejected(change, expected):
     errors, _ = validate_env.check({**_good(), **change})
     assert any(expected in error for error in errors), errors
+
+
+def test_a_loopback_bind_is_normal_behind_a_host_nginx():
+    nginx = {"COMPOSE_FILE": "docker-compose.prod.yml:docker-compose.nginx.yml", "WEB_BIND": "127.0.0.1"}
+    errors, warnings = validate_env.check({**_good(), **nginx})
+    assert errors == [] and not any("WEB_BIND" in w for w in warnings)
+    errors, _ = validate_env.check({**_good(), **nginx, "WEB_BIND": "0.0.0.0"})
+    assert any("WEB_BIND must be 127.0.0.1" in e for e in errors)  # plain HTTP must never be public
 
 
 def test_url_encoded_database_password_is_accepted():

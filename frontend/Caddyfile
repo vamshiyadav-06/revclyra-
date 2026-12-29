@@ -6,14 +6,14 @@
 # - Everything else is the React app; client-side routes fall back to index.html.
 # - ACCESS_MODE selects an access snippet from caddy/access/: "open" (production) or "basic_auth"
 #   (staging gate). An unknown value fails at start instead of silently opening the site.
+# - CADDY_SCHEME selects caddy/scheme/: "https" (default) or "http" (behind the host's Nginx, docker-compose.nginx.yml).
 
-{$APP_DOMAIN:localhost} {
+import /etc/caddy/scheme/{$CADDY_SCHEME:https}.caddy
+
+{$CADDY_SCHEME:https}://{$APP_DOMAIN:localhost} {
 	import /etc/caddy/access/{$ACCESS_MODE:open}.caddy
 
-	# Keep obsolete TLS versions disabled; Caddy obtains and renews the certificate automatically.
-	tls {
-		protocols tls1.2 tls1.3
-	}
+	import site_tls
 
 	handle /api/* {
 		reverse_proxy backend:8000 {
