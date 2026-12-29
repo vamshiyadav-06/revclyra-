@@ -1,5 +1,12 @@
 # Next session handover
 
+## Deployment Phase 2B: deployment lifecycle, backup, rollback (2026-12-29) - DONE LOCALLY, NOT PUSHED, AWAITING OWNER REVIEW
+- **Branch:** same as Phase 1. What changed: CHANGELOG and DECISIONS, 2026-12-29.
+- **Verified:** full backend suite in the production image plus test dependencies: 4257 passed, 0 failed, 17 skipped, 2 xfailed. Rehearsal in a disposable nested Docker daemon with the real images, Caddy TLS, Squid and a stub AI provider: 13 scenarios (first deployment, update, same commit again, failed preflight, backup, build, health and smoke test, rollback, refusal after a migration, restore, concurrency, SIGTERM and SIGKILL), each with the expected exit status and release record. Backup and restore with writers stopped: 62 tables, 953 synthetic rows and the schema identical; RUNBOOK section 7 was run verbatim. With GitHub ingestion off: upload, worker processing and chat work.
+- **Not verified:** the Ubuntu server, Let's Encrypt, real providers and keys, a backup upload to another machine, production data volumes (backup and restore times), and the CI workflow on GitHub.
+- **Owner decisions:** set `GITHUB_INGESTION_ENABLED=false` at launch (recommended; no template was changed); where the backup key and off-server copies live.
+- **Next:** owner review, then push and let CI run. Jenkins (Phase 3) should follow `docs/runbooks/JENKINS_DEPLOYMENT_CONTRACT.md`.
+
 ## Deployment Phase 1: provider connectivity (2026-12-28) - DONE LOCALLY, NOT PUSHED, AWAITING OWNER REVIEW
 - **Branch:** `feature/revclyra-production-deployment` from `ae2a8fd`. What changed: CHANGELOG and DECISIONS, 2026-12-28.
 - **Verified:** full backend suite in Linux containers with the locked dependencies: 4203 passed, 18 skipped, 2 xfailed, 8 failed. Seven failures were parser-sandbox tests that cannot run on a Windows-mounted folder (they pass with the code copied into the container); the eighth, `test_ingestion_and_chat_reuse_the_same_pinned_profile_encoder[False]` (cold model load), fails the same way on `ae2a8fd`. Isolated Docker networks with the real Squid image and fake providers: `ae2a8fd` reached no provider; this version reached all, streaming included.
@@ -9,7 +16,7 @@
 - **Branch:** same as Phase 1. What changed: CHANGELOG, 2026-12-28.
 - **Verified:** full backend suite inside the production image plus test dependencies: 4213 passed, 1 failed (the timing-sensitive test in KNOWN_ISSUES), 18 skipped, 2 xfailed. All five images built without cache; disposable stack: HTTPS, sign-in, upload, and the worker parsed and embedded a document; worker and backend health checks healthy; clean stops (exit 0).
 - **Not verified:** the `images` job on GitHub (cache, runner disk space, duration) and anything on the Ubuntu server.
-- **Owner decisions:** GitHub ingestion network and the timing-sensitive test (KNOWN_ISSUES, 2026-12-28).
+- **Owner decisions:** GitHub ingestion network (KNOWN_ISSUES, 2026-12-28).
 
 ## Repository cleanup, templates and setup guide (2026-12-28)
 - **Removed (all recoverable from Git history):** `.temp-audit/`, dated reports nothing current depends on (codebase overhaul, embedding architecture audit and remediation, identity and client-answer reports, the October `engineering-memory/AUDIT_REPORT.md` and `IMPLEMENTATION_STATUS.md`), `docs/superpowers/` plans, reports, screenshots and benchmark files (two specs cited by code are kept), and unused code: `evaluation/generate_dataset.py`, `TokenBalance.tsx` with its test, two generated corpus outputs. Older entries below still name some of these.

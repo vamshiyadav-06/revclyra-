@@ -151,7 +151,7 @@ Everything else can stay as it is. Notes:
 scripts/production/deploy.sh
 ```
 
-The script refuses to continue unless `.env` is safe: it rejects template placeholders (including the database superuser password, which nothing else checks), a missing `ENVIRONMENT=production`, a mismatch between `ALLOWED_ORIGINS` and `APP_DOMAIN`, reused or short secrets, a `DATABASE_URL` password that differs from `SAP_BRIM_DB_PASSWORD`, and a missing LLM key. It then builds the images, starts the egress proxy, runs the backend preflight (`python -m backend.app.preflight --expect-production --check-db --check-parser --check-providers`) inside the new image, takes a verified backup if an installation is already running, starts the new version and waits for the health check. The preflight contacts the configured LLM providers through the proxy using free model-list calls, and stops the deployment when none of them can answer; `/health` and `/health/ready` never depend on a provider. It never deletes a volume. Run `python3 scripts/production/validate_env.py` on its own at any time to check `.env`.
+The script refuses to continue unless `.env` is safe: it rejects template placeholders (including the database superuser password, which nothing else checks), a missing `ENVIRONMENT=production`, a mismatch between `ALLOWED_ORIGINS` and `APP_DOMAIN`, reused or short secrets, a `DATABASE_URL` password that differs from `SAP_BRIM_DB_PASSWORD`, and a missing LLM key. It then builds the images, starts the egress proxy, runs the backend preflight (`python -m backend.app.preflight --expect-production --check-db --check-parser --check-providers`) inside the new image, takes a verified backup (skipped only while the database has no tables), migrates the database, starts the new version, and waits for the health checks and the public smoke test. The preflight contacts the configured LLM providers through the proxy using free model-list calls, and stops the deployment when none of them can answer; `/health` and `/health/ready` never depend on a provider. It never deletes a volume. Run `python3 scripts/production/validate_env.py` on its own at any time to check `.env`.
 
 (`docker compose up -d --build` still works, but skips all those checks; the compose file itself defaults the backend to `ENVIRONMENT=production` and closed sign-up.)
 
@@ -270,26 +270,24 @@ scripts/production/deploy.sh            # validates .env, preflights, backs up, 
 docker compose ps                       # backend becomes "healthy" again after the migrations ran
 ```
 
-The script records the deployed image tag in `.deploy/production-image-tag` and prints the one-line rollback command (`IMAGE_TAG=<previous> docker compose up -d`) at the end.
-
-The backend applies new database migrations when it starts. If the backend does not come back, check `docker compose logs backend` before doing anything else.
+`scripts/production/deploy.sh` is `scripts/deploy.sh` with the encrypted backup (it needs `BACKUP_ENCRYPTION_KEY_FILE`). It backs up, migrates, starts the new version, and records it in `.deploy/production-image-tag` only after the health and smoke checks pass. Exit statuses are listed in [RUNBOOK.md](RUNBOOK.md), section 9; the interface for Jenkins is in [docs/runbooks/JENKINS_DEPLOYMENT_CONTRACT.md](docs/runbooks/JENKINS_DEPLOYMENT_CONTRACT.md).
 
 ### Roll back
 
-If a new version misbehaves, go back to the previous commit. Migrations are additive, so older code runs on the newer schema; if a migration itself failed, restore the backup you took before updating.
+A release that fails its health or smoke checks is rolled back automatically, unless it migrated the database. To go back later:
 
 ```sh
-git log --oneline -5                      # note the last good commit
-git checkout <good-commit>
-docker compose up -d --build
-docker compose ps
+bash scripts/rollback.sh                  # the release before the current one; refuses when the database schema does not match
 ```
+
+An older release **cannot** start on a newer database schema, even if the migration only added tables: its start command fails on a revision
+it does not know. After a migration, deploy a corrected version or restore the backup ([RUNBOOK.md](RUNBOOK.md), section 8).
 
 Do not run `docker compose down -v` (it deletes the database volume).
 
 ### Backups
 
-Back up the database daily and keep copies **off the server**. `scripts/production/backup.sh` writes a dump, proves it can be read back (`pg_restore --list`), archives `knowledge_base/documents/`, optionally uploads both, and prunes files older than 14 days. Files are `0600` in a `0700` directory.
+Back up the database daily and keep copies **off the server**. `scripts/production/backup.sh` writes a dump, reads it back completely, archives `knowledge_base/documents/` and the generated files, encrypts and signs the set together with its release and schema revision, optionally uploads it, and removes sets older than 14 days (never the newest one, nor those of the current release and later attempts). Files are `0600` in a `0700` directory.
 
 ```sh
 scripts/production/backup.sh                                   # one backup now; the file must not be empty
@@ -298,11 +296,21 @@ BACKUP_UPLOAD_CMD='rclone copy "$1" remote:clyptus-backups'   scripts/production
 
 `BACKUP_UPLOAD_CMD` is run once per new file with the file as `$1` (any command: `rclone`, `rsync`, `aws s3 cp`). Without it the backup stays on the server and the script warns. Settings: `BACKUP_DIR` (default `/opt/clyptus/backups`), `BACKUP_KEEP_DAYS`.
 
-**Prove the restore.** After the first backup and then monthly, run `scripts/production/restore-check.sh`: it loads the newest dump into a scratch database next to the live one, counts tables and users, and drops only that scratch database.
+**Prove the restore.** After the first backup and then monthly, run `scripts/production/restore-check.sh`: it loads the newest dump into a scratch database next to the live one, checks the schema revision, counts tables and users, and drops only that scratch database.
 
 Also back up `.env` (it holds the only copy of your secrets) and `knowledge_base/documents/` (admin uploads). The backups contain user data and chat history: store them encrypted and with restricted access.
 
 **Restore** a backup: follow [Option A](#option-a-recommended-restore-a-backup-of-an-existing-installation) on a fresh database. To restore over a running installation, restore into a new database next to it first and check it, as described in [docker.md §8](docker.md#8-backup-and-restore). Never delete the `pgdata` volume (`docker compose down -v`) without a verified backup.
+
+### GitHub ingestion in production
+
+GitHub knowledge ingestion cannot work in this stack: its crawler runs in `ingest-worker`, which deliberately has no route out. **Recommended for launch:** add this line to `.env` (neither template sets it to false):
+
+```sh
+GITHUB_INGESTION_ENABLED=false
+```
+
+Apply it to a running stack with `docker compose up -d --no-deps --no-build --force-recreate backend ingest-worker` (load `IMAGE_TAG` first: RUNBOOK.md, section 0). Admins then see that the feature is disabled, and starting, resuming or retrying a GitHub job answers 409. Repository URLs can still be stored, and an old job can still be stopped. Uploads, document processing, chat and the Knowledge monitor do not depend on it. Left on, a started job ends with failed links but harms nothing else.
 
 ### Data privacy and deletion
 

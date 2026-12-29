@@ -72,8 +72,8 @@ validation; the new restore path intentionally refuses unsigned sets.
 
 Only after explicit deployment approval, run `scripts/production/deploy.sh` on the
 approved host. It validates configuration, serializes releases, builds unique tags,
-preflights database/parser, backs up and starts the stack. Inspect all service health
-states and real HTTPS checks; a healthy backend alone does not prove end-to-end readiness.
+preflights database/parser, backs up, migrates and starts the stack, then requires every
+application container to be healthy and the public HTTPS smoke test to pass (RUNBOOK.md, section 9).
 Application releases preserve existing PostgreSQL/Redis containers with `--no-recreate`;
 stateful image upgrades need their own backed-up approval and recovery procedure.
 

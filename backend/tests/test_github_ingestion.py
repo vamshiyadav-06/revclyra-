@@ -724,6 +724,29 @@ def test_api_validate_start_and_control(api, gh):
     assert api.put(f"{prefix}/settings", json={"max_depth": 99}).status_code == 400
 
 
+def test_api_starts_nothing_while_the_feature_is_disabled(api, gh, monkeypatch):
+    prefix = f"{settings.API_V1_STR}/admin/github-ingestion"
+    api.post(f"{prefix}/repositories", json={"urls": [f"{GH}/{REPO}"]})
+    job_id = api.post(f"{prefix}/jobs", json={"mode": "sync"}).json()["id"]
+    assert api.post(f"{prefix}/jobs/{job_id}/pause").status_code == 200
+
+    monkeypatch.setattr(settings, "GITHUB_INGESTION_ENABLED", False)
+    # Without a crawler such a job would stay "running" for ever.
+    for path in ("jobs", f"jobs/{job_id}/resume", f"jobs/{job_id}/retry-failed"):
+        response = api.post(f"{prefix}/{path}", json={})
+        assert response.status_code == 409 and "GITHUB_INGESTION_ENABLED" in response.json()["detail"]
+    assert api.get(f"{prefix}/overview").json()["enabled"] is False
+    assert api.get(f"{prefix}/jobs/{job_id}").json()["status"] == "paused"
+    assert api.post(f"{prefix}/jobs/{job_id}/stop").json()["status"] == "stopped"  # an old job can still be ended
+    assert gh.github.downloads == []
+
+
+def test_no_crawler_thread_starts_while_the_feature_is_disabled(monkeypatch):
+    from backend.app.services.github_ingest import runner
+    monkeypatch.setattr(settings, "GITHUB_INGESTION_ENABLED", False)
+    assert runner.ensure_running() == 0 and runner._threads == []
+
+
 def test_api_requires_an_administrator():
     from backend.app.main import app
     client = TestClient(app)

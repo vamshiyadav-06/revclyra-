@@ -191,12 +191,17 @@ def put_settings(body: SettingsPatch, request: Request, db: Session = Depends(ge
 
 # ----------------------------------------------------------------------------------- jobs
 
+def _require_enabled() -> None:
+    """No crawler runs while the feature is off, so a job set to running would never progress or finish."""
+    if not settings.GITHUB_INGESTION_ENABLED:
+        raise HTTPException(status_code=409, detail="GitHub ingestion is disabled (GITHUB_INGESTION_ENABLED).")
+
+
 @router.post("/jobs")
 def start(body: StartJob, request: Request, db: Session = Depends(get_db),
           admin: User = Depends(get_current_admin_user)) -> Dict[str, Any]:
     """START INGESTION."""
-    if not settings.GITHUB_INGESTION_ENABLED:
-        raise HTTPException(status_code=409, detail="GitHub ingestion is disabled (GITHUB_INGESTION_ENABLED).")
+    _require_enabled()
     try:
         job = crawler.start_job(db, admin.id, body.mode)
     except crawler.JobError as exc:
@@ -227,6 +232,7 @@ def pause(job_id: str, request: Request, db: Session = Depends(get_db), admin: U
 
 @router.post("/jobs/{job_id}/resume")
 def resume(job_id: str, request: Request, db: Session = Depends(get_db), admin: User = Depends(get_current_admin_user)):
+    _require_enabled()
     return _job_action(crawler.resume_job, "resumed", job_id, request, db, admin)
 
 
@@ -237,6 +243,7 @@ def stop(job_id: str, request: Request, db: Session = Depends(get_db), admin: Us
 
 @router.post("/jobs/{job_id}/retry-failed")
 def retry(job_id: str, request: Request, db: Session = Depends(get_db), admin: User = Depends(get_current_admin_user)):
+    _require_enabled()
     return _job_action(crawler.retry_failed, "retry_failed", job_id, request, db, admin)
 
 

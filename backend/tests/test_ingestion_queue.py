@@ -221,6 +221,11 @@ def test_ingestion_and_chat_reuse_the_same_pinned_profile_encoder(kb, monkeypatc
     monkeypatch.setattr(importlib.import_module("backend.app.services.embedding_service"),
                         "load_sentence_transformer", construct)
     monkeypatch.setattr(settings, "RAG_DENSE_EMBEDDING_PROFILE", "bge_m3")
+    if not cached_encoder_check:
+        # The runtime description asks torch for its thread count. The first import of torch takes about as long as
+        # the interactive load wait, and the fake encoder has nothing to do with torch.
+        from backend.app.services import embedding_runtime
+        monkeypatch.setattr(embedding_runtime, "_torch_threads", lambda: None)
     if cached_encoder_check:
         # The ordinary queue fixture stubs legacy vectors; opt-in verification
         # exercises both real legacy and real pinned sidecar encoding instead.

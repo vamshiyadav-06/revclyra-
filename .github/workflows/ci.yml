@@ -155,7 +155,7 @@ jobs:
             --env-file "$RUNNER_TEMP/ci.env" \
             -f docker-compose.prod.yml config --quiet
       - name: Deployment scripts parse
-        run: for f in scripts/production/*.sh scripts/staging/*.sh; do bash -n "$f"; done
+        run: for f in scripts/*.sh scripts/production/*.sh scripts/staging/*.sh; do bash -n "$f"; done
       - name: The unfilled template is refused by the production env check
         run: "! python3 scripts/production/validate_env.py .env.example"
 

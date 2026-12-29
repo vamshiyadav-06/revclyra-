@@ -7,7 +7,7 @@ From a fresh server to a running system. Every command is exact. Replace only th
 - Long reference guide with more background: [DEPLOYMENT.md](DEPLOYMENT.md).
 
 > **Warning:** Rolling back after a schema change does **not** work. Take a database backup before every
-> deployment. `scripts/deploy.sh` does this for you (step 7 of 9).
+> deployment. `scripts/deploy.sh` does this for you (step 7 of 10).
 
 ## Status of this kit
 
@@ -32,10 +32,10 @@ What was checked on the authoring machine (Windows):
 What was **not** tested, and still needs a first run on the server:
 - Ubuntu 24.04 itself, `scripts/preflight.sh` on a real server, and the firewall.
 - Let's Encrypt with a real domain (the local test used Caddy's internal CA).
-- `scripts/deploy.sh` end to end. It refuses an uncommitted tree, and this kit is not committed yet.
-  Its steps were run one by one in the local test.
-- The restore procedure.
 - The smoke test's optional sign-in check.
+
+Tested on 2026-12-29 in disposable stacks with the real images and synthetic data: `scripts/deploy.sh` end to end, its failure and
+rollback paths, and the restore procedure.
 
 ## Placeholders used below
 
@@ -219,9 +219,8 @@ What it does, in order:
 8. **Migrate:** `alembic upgrade head`.
    - All migrations run in one transaction behind a lock.
    - If one fails, the database is left unchanged.
-9. Start the backend, the ingest worker and the web container (Caddy, HTTPS).
-   - Wait for `/health`.
-   - Run the smoke test.
+9. Start the backend, the ingest worker and the web container (Caddy, HTTPS), and wait until all three are healthy.
+10. Run the smoke test. It is repeated for up to 3 minutes, because the first certificate takes time. Only then is the release recorded.
 
 It ends with `DEPLOYMENT SUCCEEDED: <tag>` or a clear failure message. See RUNBOOK.md, "If the deployment fails".
 
@@ -293,5 +292,5 @@ cd /opt/clyptus/app
 bash scripts/deploy.sh          # pulls <BRANCH>, backs up, migrates, starts, smoke-tests
 ```
 
-Before each update, read RUNBOOK.md, "Rollback". If the update contains a new migration, the only way back is
-restoring the pre-deployment backup.
+If the new release fails its checks, the previous one is restored automatically, unless the update migrated the database. Before an update
+with a new migration, read RUNBOOK.md, "Rollback": the only way back is then restoring the pre-deployment backup.

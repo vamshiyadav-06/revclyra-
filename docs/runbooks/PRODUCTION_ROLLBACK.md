@@ -7,7 +7,7 @@ downgrades as a routine application rollback.
 1. Stop new deployment attempts and preserve logs, the failed tag/digest, migration
    head and health evidence. Inspect sanitized logs; do not attach environment dumps.
 2. Read `.deploy/production-image-tag` and the release record to identify the last
-   known-good immutable images. Confirm both backend and web images exist locally or
+   known-good immutable images (`.deploy/releases/<tag>.json`). Confirm both backend and web images exist locally or
    in the approved registry. Do not rebuild an old tag from current source.
 3. Assess schema compatibility. Migration `0025_user_mfa` is additive; older application
    code does not enforce enrolled users' MFA. Rolling back to code before MFA therefore
@@ -30,12 +30,16 @@ downgrades as a routine application rollback.
    `knowledge_sources.last_scan` column (automatic discovery); older code ignores both. Its downgrade drops them.
    `0029_merge_discovery_and_tokens` and `0030_merge_previews_discovery` only join migration branches and
    change no schema.
-4. After compatibility/security approval, use the exact previous image tag:
+   Additive or not, an older image **does not start** on a newer schema revision: its start command runs
+   `alembic upgrade head`, which fails on a revision it does not know.
+4. After compatibility/security approval, start the exact previous release:
 
    ```bash
-   IMAGE_TAG=<approved-previous-tag> docker compose -f docker-compose.prod.yml up -d \
-     --no-deps --no-build backend ingest-worker web
+   bash scripts/rollback.sh --to <approved-previous-tag>
    ```
+
+   It refuses (exit 21) when the image was overwritten or needs another schema revision, and verifies health and
+   the smoke test. For a refused rollback see RUNBOOK.md, section 8.
 
    PostgreSQL/Redis stay on their current images. Database engine rollback is a separate
    approved recovery operation, not part of application rollback. Keep the same project,
@@ -49,7 +53,7 @@ downgrades as a routine application rollback.
    obtain approval before switching connections. Never restore over the live database
    or downgrade/delete existing vectors to get an old image to start.
 
-The deployment helper leaves a failed stack running for inspection and prints the
-previous tag; it does not automatically perform a destructive rollback. A target-host
-rollback and interrupted-generation recovery rehearsal remains a release gate until
-its observed result is recorded.
+`scripts/deploy.sh` restores the previous release automatically when a new one fails its health or smoke checks and
+the schema is unchanged. After a migration it leaves the failed stack running, prints the backup and never restores
+or downgrades a database. Rehearsed on 2026-12-29 in disposable stacks; a target-host rollback and
+interrupted-generation recovery rehearsal remains a release gate until its observed result is recorded.

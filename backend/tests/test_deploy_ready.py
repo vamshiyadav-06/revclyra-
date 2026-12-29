@@ -20,7 +20,7 @@ SCRIPTS = ROOT_DIR / "scripts"
 ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.MULTILINE)
 SECRET_KEYS = ("JWT_SECRET", "ADMIN_API_KEY", "SUPER_ADMIN_EMAIL", "SUPER_ADMIN_PASSWORD", "GROQ_API_KEY",
                "GEMINI_API_KEY", "OPENROUTER_API_KEY", "WEB_SEARCH_API_KEY", "REDIS_PASSWORD", "MFA_ENCRYPTION_KEY")
-NEW_SCRIPTS = ("preflight.sh", "backup.sh", "deploy.sh", "smoke_test.sh")
+NEW_SCRIPTS = ("preflight.sh", "backup.sh", "deploy.sh", "rollback.sh", "smoke_test.sh")
 
 _spec = importlib.util.spec_from_file_location("validate_env", SCRIPTS / "production" / "validate_env.py")
 validate_env = importlib.util.module_from_spec(_spec)
@@ -252,10 +252,11 @@ def test_new_scripts_never_delete_volumes(name):
 
 def test_deploy_pulls_builds_backs_up_then_migrates_before_starting():
     script = _code(_script("deploy.sh"))
+    script = script[script.index("main() {"):]
     markers = ("git pull --ff-only", "validate_env.py", "release_id.py", '"${COMPOSE[@]}" build',
                "up -d --no-deps --no-build egress-proxy", "--expect-production --check-db --check-parser --check-providers",
                "scripts/backup.sh", "alembic -c backend/alembic.ini upgrade head",
-               'up -d --no-deps --no-build backend ingest-worker web', "scripts/smoke_test.sh")
+               'up -d --no-deps --no-build "${APP_SERVICES[@]}"', "wait_smoke", "scripts/smoke_test.sh", "state publish")
     positions = [script.index(marker) for marker in markers]
     assert positions == sorted(positions)
     assert "up -d --no-recreate postgres redis" in script
@@ -263,11 +264,13 @@ def test_deploy_pulls_builds_backs_up_then_migrates_before_starting():
 
 
 def test_existing_production_deploy_also_starts_the_egress_proxy():
-    script = _code(_script("production/deploy.sh"))
+    assert '/../deploy.sh" --no-pull --backup encrypted' in _code(_script("production/deploy.sh"))
+    script = _code(_script("deploy.sh"))
+    script = script[script.index("main() {"):]
     # Before the preflight: its AI provider check goes through this proxy.
     order = [script.index(marker) for marker in (
         "up -d --no-deps --no-build egress-proxy", "--check-parser --check-providers",
-        "up -d --no-deps --no-build backend ingest-worker web")]
+        'up -d --no-deps --no-build "${APP_SERVICES[@]}"')]
     assert order == sorted(order)
 
 
@@ -280,13 +283,13 @@ def test_staging_deploy_starts_the_egress_proxy_before_checking_the_providers():
 
 def test_minimal_backup_dumps_verifies_and_copies_the_secrets_file_privately():
     script = _code(_script("backup.sh"))
-    assert "pg_dump -U sap_brim_ai -d sap_brim_ai -Fc" in script and "pg_restore --list" in script
+    assert "pg_dump -U sap_brim_ai -d sap_brim_ai -Fc" in script and 'verify_dump "$work/sap_brim_ai.dump"' in script
     assert 'ENV_FILE="${APP_ENV_FILE:-.env}"' in script and 'cp "$ENV_FILE" "$work/env.backup"' in script
     assert "umask 077" in script and 'chmod 700 .deploy "$BACKUP_DIR"' in script
-    assert "alembic_version" in script and "flock -w" in script
+    assert 'db_revision > "$work/alembic_revision.txt"' in script and "flock -w" in script
     deletions = re.findall(r"find [^\n]*-exec rm -rf[^\n]*", script)
-    assert deletions and all("-name 'minimal-*'" in line for line in deletions)
-    assert script.index("pg_restore --list") < script.index('mv "$work" "$final"')
+    assert deletions and all("-name 'minimal-*.partial'" in line for line in deletions)
+    assert script.index("verify_dump") < script.index('mv -T "$work" "$final"')
 
 
 def test_smoke_test_checks_health_login_page_and_one_api_call_with_a_single_login_attempt():

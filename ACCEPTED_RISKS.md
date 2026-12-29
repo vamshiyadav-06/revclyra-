@@ -14,7 +14,7 @@ one line on the danger and one on the fix to make later.
 
 | ID | Danger | Fix later |
 | --- | --- | --- |
-| OPS-01 | Switching back to the previous image crash-loops after any release that added a migration, so an incident turns into an outage. | Let the app start against a newer additive schema (expand/contract migrations), and script and rehearse "restore backup + previous tag". |
+| OPS-01 | Switching back to the previous image crash-loops after any release that added a migration, so an incident turns into an outage. | Let the app start against a newer additive schema (expand/contract migrations). **Status 2026-12-29:** `scripts/rollback.sh` refuses an incompatible release instead of starting it, and "restore backup + previous release" is rehearsed (RUNBOOK.md section 7). |
 | OPS-02 | Backups stay on the same server. The minimal backup is not encrypted and holds secrets in plain text. Losing the server loses the data and the MFA key. | Encrypted, mandatory off-host backups (`scripts/production/backup.sh` + `BACKUP_UPLOAD_CMD`), secrets escrow, a rehearsed restore with an agreed RPO/RTO. |
 | SEC-01 | Anyone who knows an e-mail address can lock that account for good with 5 wrong passwords, including the super-admin. | Time-limited lock with backoff, counted per e-mail and IP together. Recovery today: an admin unlock key, or `backend/scripts/unlock_admin.py` on the server. |
 | BIL-01 | RFP generation skips the token balance check and costs at most 1 token per run, so it gives free, expensive LLM usage. | Balance check plus per-section charging. **Status 2026-12-28:** the owner enabled the feature in both templates (`DOCUMENT_DISCOVERY_ENABLED=True`). **Mitigation now:** set provider and per-user limits in Admin > LLM resources & quotas, or set the flag to `False`. |
@@ -42,8 +42,7 @@ one line on the danger and one on the fix to make later.
 
 - The minimal `scripts/backup.sh` covers the database and `.env` only. Uploaded documents are included only with
   `--with-documents`. Generated files are not backed up.
-- Existing scripts under `scripts/production/` and `scripts/staging/` are stored in git without the executable
-  bit. Run them as `bash <script>`. The new scripts are documented that way too.
+- Every shell script that is run directly is stored in git with the executable bit since 2026-12-29. `bash <script>` also works.
 - The new deployment kit was not run against Docker before release. See "Status of this kit" in
   DEPLOYMENT_PLAN.md.
 

@@ -1,5 +1,15 @@
 # Engineering decisions
 
+## 2026-12-29 — Deployment and rollback decisions
+
+- **A release is compatible only when the database is at exactly the Alembic head of its image**, read from the image itself. Additive migrations do not help: the image's start command runs `alembic upgrade head`, which fails on an unknown revision.
+- **Automatic rollback only without a schema change.** After a migration the script stops, leaves the new release running and prints the backups. It never downgrades or restores: that would silently discard writes.
+- **A rolled-back deployment still fails** (exit 20), so CI never reports it as deployed.
+- **A rollback uses the Compose file the release was deployed with** (`.deploy/releases/<tag>.compose.yml`): networks changed between releases before. `.env` is not versioned.
+- **The recovery advice leaves out the backup made before the current release was installed:** it can be an empty database. Retention still keeps it.
+- **The smoke test is repeated, the sign-in check is not:** five wrong passwords lock the account.
+- **Application logs of a failed release go to a private file,** not to the console, because CI keeps console output.
+
 ## 2026-12-28 — Outbound proxy decisions
 
 - **Each SDK client gets the proxy explicitly**, not through process-wide `HTTPS_PROXY`. Gemini is the exception: its SDK speaks gRPC without a proxy option, so `gemini_sdk` sets `grpc_proxy`, which only gRPC reads.

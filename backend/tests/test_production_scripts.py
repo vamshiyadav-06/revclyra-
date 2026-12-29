@@ -78,12 +78,16 @@ def test_open_sign_up_and_closed_bind_only_warn():
     assert any("REGISTRATION_ENABLED" in w for w in warnings) and any("WEB_BIND" in w for w in warnings)
 
 
+SHELL_SCRIPTS = ["deploy.sh", "backup.sh", "restore-check.sh", "install-backup-cron.sh", "common.sh", "../deploy.sh",
+                 "../rollback.sh", "../backup.sh", "../smoke_test.sh", "../preflight.sh"]
+
+
 def _text(name):
     return (SCRIPTS / name).read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash not available")
-@pytest.mark.parametrize("name", ["deploy.sh", "backup.sh", "restore-check.sh", "install-backup-cron.sh"])
+@pytest.mark.parametrize("name", SHELL_SCRIPTS)
 def test_shell_scripts_parse(name):
     # Script text goes in on stdin, so the check does not depend on how this bash maps Windows paths.
     # Execute the same interpreter the availability check finds. On Windows a bare name can select
@@ -92,15 +96,23 @@ def test_shell_scripts_parse(name):
     assert result.returncode == 0, result.stderr.decode(errors="replace")
 
 
+def test_there_is_one_deployment_procedure():
+    code = [line for line in _text("deploy.sh").splitlines() if line and not line.startswith("#")]
+    assert code == ["set -euo pipefail",
+                    'exec bash "$(dirname "$0")/../deploy.sh" --no-pull --backup encrypted "$@"']
+
+
 def test_deploy_validates_preflights_and_backs_up_before_replacing_anything():
-    script = _text("deploy.sh")
+    script = _text("../deploy.sh")
+    script = script[script.index("main() {"):]
     order = [script.index(marker) for marker in (
         "validate_env.py", '"${COMPOSE[@]}" build', "--expect-production --check-db",
-        "scripts/production/backup.sh", '"${COMPOSE[@]}" up -d --no-deps --no-build backend ingest-worker web')]
+        "bash scripts/backup.sh", "bash scripts/production/backup.sh", "alembic.ini upgrade head",
+        '"${COMPOSE[@]}" up -d --no-deps --no-build "${APP_SERVICES[@]}"', "wait_healthy", "wait_smoke", "state publish")]
     assert order == sorted(order)
 
 
-@pytest.mark.parametrize("name", ["deploy.sh", "backup.sh", "restore-check.sh", "install-backup-cron.sh"])
+@pytest.mark.parametrize("name", SHELL_SCRIPTS)
 def test_scripts_never_delete_volumes(name):
     script = "\n".join(line for line in _text(name).splitlines() if not line.lstrip().startswith("#"))
     assert not re.search(r"\bdown\b[^\n]*(\s-v\b|--volumes)", script)
@@ -109,7 +121,10 @@ def test_scripts_never_delete_volumes(name):
 
 def test_backup_verifies_the_dump_and_restore_check_only_drops_its_scratch_database():
     backup = _text("backup.sh")
-    assert "pg_restore --list" in backup and "openssl enc -aes-256-cbc" in backup
+    # A table of contents ("pg_restore --list") can be read from a cut-off dump: the whole dump must be read.
+    assert "pg_restore -f /dev/null" in _text("common.sh")
+    assert backup.index('verify_dump "$plain_dump"') < backup.index("openssl enc -aes-256-cbc")
+    assert 'verify_dump "$work/sap_brim_ai.dump"' in _text("../backup.sh")
     assert "BACKUP_ENCRYPTION_KEY_FILE" in backup and "generated-files" in backup
     assert "tar -tzf" in backup
     restore = _text("restore-check.sh")
@@ -175,22 +190,29 @@ def test_dirty_or_untracked_source_is_refused_before_image_build(monkeypatch, tm
 
 
 def test_production_deploy_uses_a_lock_before_building_or_replacing_images():
-    script = _text("deploy.sh")
-    assert script.index("flock -n 9") < script.index("release_id.py") < script.index('"${COMPOSE[@]}" build')
+    script = _text("../deploy.sh")
+    assert script.index("flock -n 9") < script.index("python3 scripts/production/release_id.py") < script.index('"${COMPOSE[@]}" build')
 
 
 def test_application_rollback_does_not_replace_database_or_redis():
-    lines = [line for line in _text('deploy.sh').splitlines() if 'IMAGE_TAG=$previous' in line]
-    assert len(lines) == 2
-    assert all('up -d --no-deps --no-build backend ingest-worker web' in line for line in lines)
+    script = _text("../rollback.sh")
+    assert re.findall(r"\bup -d[^\n|]*", script) == ['up -d --no-deps --no-build "${services[@]}" ']
+    assert re.findall(r"services=\(([^\n]*)\)", script) == ['"${APP_SERVICES[@]}"', 'egress-proxy "${services[@]}"']
+    assert "APP_SERVICES=(backend ingest-worker web)" in _text("common.sh")
+
+
+def test_nothing_downgrades_or_restores_a_database_automatically():
+    for name in ("common.sh", "../deploy.sh", "../rollback.sh"):
+        code = "\n".join(line for line in _text(name).splitlines() if not line.lstrip().startswith("#"))
+        assert not re.search(r"alembic[^\n]*downgrade|pg_restore (?!-f /dev/null)|dropdb|DROP |ALTER ", code), name
 
 
 def test_application_deploy_preserves_existing_stateful_containers_before_backup():
-    commands = [line.strip() for line in _text('deploy.sh').splitlines()
-                if line.startswith('"${COMPOSE[@]}" up ')]
+    commands = [line.strip() for line in _text('../deploy.sh').splitlines()
+                if line.strip().startswith('"${COMPOSE[@]}" up ')]
     assert commands == [
         '"${COMPOSE[@]}" up -d --no-recreate postgres redis',
         # Stateless outbound proxy; replacing it never touches data.
         '"${COMPOSE[@]}" up -d --no-deps --no-build egress-proxy',
-        '"${COMPOSE[@]}" up -d --no-deps --no-build backend ingest-worker web',
+        '"${COMPOSE[@]}" up -d --no-deps --no-build "${APP_SERVICES[@]}"',
     ]
