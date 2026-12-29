@@ -1,3 +1,8 @@
+## 2026-12-29 - Deployment behind a host Nginx (branch `fix/revclyra-nginx-deployment`)
+- **Why:** the production server's own Nginx owns ports 80/443 and the certificate; the stack always published both and always ran its own HTTPS.
+- **What:** `docker-compose.nginx.yml` (selected by `COMPOSE_FILE` in `.env`) publishes only `127.0.0.1:${HTTP_PORT}` and sets `CADDY_SCHEME=http`. `frontend/caddy/scheme/` holds what differs in Caddy. The scripts read the same `COMPOSE_FILE`; a rollback uses the overlay its release was deployed with. Standalone stays the default.
+- **Trust:** Nginx reaches Caddy from the gateway of the `edge` network, so that network has a fixed address; Caddy and the backend trust only it.
+
 ## 2026-12-29 - Deployment lifecycle, backup and rollback (branch `feature/revclyra-production-deployment`)
 - **One deployment procedure:** `scripts/deploy.sh`. `scripts/production/deploy.sh` now only calls it with `--no-pull --backup encrypted`; before, it had its own steps, no smoke test, and skipped the backup whenever the backend was down (also after a crash).
 - **Defects fixed:** `scripts/production/backup.sh` was not executable (deployment and cron job failed); a release was recorded before the smoke test; `pg_restore --list` accepted a cut-off dump, so both backup scripts now read the whole dump; `git pull` could replace the script while Bash was reading it; retention could delete backups that recovery still needed.

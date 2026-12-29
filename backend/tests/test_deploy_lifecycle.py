@@ -205,6 +205,22 @@ def test_a_bad_release_without_a_migration_is_rolled_back_and_still_fails(deploy
 
 
 @needs_linux
+def test_every_step_uses_the_host_nginx_overlay_when_env_selects_it(server):
+    (server.repo / "docker-compose.nginx.yml").write_text("services: {}\n")
+    with (server.repo / ".env").open("a") as env:
+        env.write("COMPOSE_FILE=docker-compose.prod.yml:docker-compose.nginx.yml\n")
+    server.commit()
+    assert server.deploy().returncode == 0
+    before = server.current
+    server.commit(behaviour="unhealthy")
+    result = server.deploy()
+    assert result.returncode == 20 and server.running == before, result.log  # rolled back
+    calls = [call for call in server.calls.splitlines() if call.startswith("compose ")]
+    assert any(f"-f .deploy/releases/{before}.compose.yml -f .deploy/releases/{before}.nginx.yml up" in c for c in calls)
+    assert all(".nginx.yml" in call or "docker-compose.nginx.yml" in call for call in calls)
+
+
+@needs_linux
 @pytest.mark.parametrize("behaviour", ["unhealthy", "smoke"])
 def test_a_bad_release_with_a_migration_is_not_rolled_back(deployed, behaviour):
     before, state_backup = deployed.current, deployed.last["backup"]

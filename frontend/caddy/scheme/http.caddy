@@ -1,0 +1,9 @@
+# CADDY_SCHEME=http (docker-compose.nginx.yml): the Nginx on the host ends HTTPS. No certificate here.
+{
+	servers {
+		# X-Forwarded-* is believed only from this one address.
+		trusted_proxies static {$NGINX_IP}
+	}
+}
+(site_tls) {
+}

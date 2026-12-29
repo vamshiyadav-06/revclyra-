@@ -154,6 +154,9 @@ jobs:
           APP_ENV_FILE="$RUNNER_TEMP/ci.env" docker compose \
             --env-file "$RUNNER_TEMP/ci.env" \
             -f docker-compose.prod.yml config --quiet
+          APP_ENV_FILE="$RUNNER_TEMP/ci.env" docker compose \
+            --env-file "$RUNNER_TEMP/ci.env" \
+            -f docker-compose.prod.yml -f docker-compose.nginx.yml config --quiet
       - name: Deployment scripts parse
         run: for f in scripts/*.sh scripts/production/*.sh scripts/staging/*.sh; do bash -n "$f"; done
       - name: The unfilled template is refused by the production env check

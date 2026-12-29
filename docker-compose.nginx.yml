@@ -1,0 +1,26 @@
+# Host-Nginx mode: an Nginx on this server owns ports 80/443 and the HTTPS certificate, and forwards to Caddy.
+# Overlay on docker-compose.prod.yml, selected in .env (server block for Nginx: DEPLOYMENT.md, section 11):
+#   COMPOSE_FILE=docker-compose.prod.yml:docker-compose.nginx.yml
+#   HTTP_PORT=8085
+services:
+  backend:
+    environment:
+      # X-Forwarded-For arrives as "client, gateway": skip both of our own hops, believe nothing before them.
+      TRUSTED_PROXIES: "${WEB_IP:-172.29.250.10},${EDGE_GATEWAY:-172.29.252.1}"
+
+  web:
+    environment:
+      CADDY_SCHEME: http
+      NGINX_IP: ${EDGE_GATEWAY:-172.29.252.1}
+    # Loopback only, whatever WEB_BIND says: nothing but this server's own Nginx may reach Caddy. No 443, no UDP.
+    ports: !override
+      - "127.0.0.1:${HTTP_PORT:-8085}:80"
+
+networks:
+  # Connections to the published port reach Caddy from this network's gateway, so its address must be known.
+  # Change both values together if the subnet clashes with another network on the server.
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:-172.29.252.0/24}
+          gateway: ${EDGE_GATEWAY:-172.29.252.1}

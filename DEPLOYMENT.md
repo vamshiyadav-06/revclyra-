@@ -515,7 +515,43 @@ The 2026-12-23 refresh moved pypdf 6.21.4 -> 7.4.2 and transformers 5.22.1 -> 5.
 
 ## 11. Other ways to host it
 
-- **Behind an existing reverse proxy or load balancer that terminates HTTPS:** you can still use the images. Run `web` on an internal port (`HTTP_PORT=8080`, `APP_DOMAIN=:80`, and drop the 443 mappings), point your proxy at it, and make sure your proxy sets `X-Forwarded-Proto: https`. Caddy forwards that header only from proxies it trusts: add a [`trusted_proxies`](https://caddyserver.com/docs/caddyfile/options#trusted-proxies) global option with your proxy's address to `frontend/Caddyfile`, otherwise the backend answers `HTTPS is required`.
+- **Behind an Nginx on the same server that owns ports 80/443 and the certificate:** set these in `.env` (everything else, including `APP_DOMAIN`, stays as it is), then run `scripts/preflight.sh` and `scripts/deploy.sh` as usual:
+
+  ```sh
+  COMPOSE_FILE=docker-compose.prod.yml:docker-compose.nginx.yml
+  HTTP_PORT=8085
+  ```
+
+  Caddy then serves plain HTTP on `127.0.0.1:8085` only and requests no certificate. Nginx server block (replace the name and certificate paths):
+
+  ```nginx
+  server {
+      listen 443 ssl;
+      server_name assistant.example.com;
+      ssl_certificate     /etc/letsencrypt/live/assistant.example.com/fullchain.pem;
+      ssl_certificate_key /etc/letsencrypt/live/assistant.example.com/privkey.pem;
+
+      client_max_body_size 101m;             # the backend's own upload limit; Nginx allows only 1m by default
+
+      location / {
+          proxy_pass http://127.0.0.1:8085;
+          proxy_http_version 1.1;
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-For $remote_addr;   # replaces whatever the visitor sent
+          proxy_set_header X-Forwarded-Proto https;
+          proxy_set_header X-Forwarded-Host $host;
+          proxy_buffering off;               # answers are streamed
+          proxy_read_timeout 300s;
+      }
+  }
+  server {
+      listen 80;
+      server_name assistant.example.com;
+      return 301 https://$host$request_uri;
+  }
+  ```
+
+  `docker-compose.nginx.yml` uses the subnet `172.29.252.0/24`; set `EDGE_SUBNET` and `EDGE_GATEWAY` only if it clashes with another network. To change the mode of a running installation, run `docker compose down` (**without** `-v`) with the old setting first.
 - **Frontend on a static host (CDN), API elsewhere:** build the frontend with `VITE_API_BASE_URL=https://api.example.com/api` (see `frontend/.env.example`), serve `frontend/dist/` with an `index.html` fallback for unknown paths, and add the frontend's origin to the backend's `ALLOWED_ORIGINS`.
 - **Without Docker:** follow [SETUP.md §15](SETUP.md#15-deploying-to-a-server) (Python 3.12 virtual environment, `uvicorn` behind your own HTTPS proxy, PostgreSQL 16 with pgvector).
 

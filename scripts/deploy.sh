@@ -143,6 +143,7 @@ main() {
   "${COMPOSE[@]}" config --quiet
   "${COMPOSE[@]}" build
   cp docker-compose.prod.yml ".deploy/releases/$IMAGE_TAG.compose.yml"  # what a later rollback starts this release with
+  if nginx_mode; then cp docker-compose.nginx.yml ".deploy/releases/$IMAGE_TAG.nginx.yml"; fi
   state set "$IMAGE_TAG" "image_backend=$(docker image inspect --format '{{.Id}}' "sap-brim-backend:$IMAGE_TAG")" \
     "image_web=$(docker image inspect --format '{{.Id}}' "sap-brim-web:$IMAGE_TAG")"
 

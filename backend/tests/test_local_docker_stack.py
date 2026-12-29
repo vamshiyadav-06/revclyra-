@@ -115,6 +115,47 @@ def test_local_caddyfile_is_plain_http_with_the_production_routes():
     assert "./docker/local/Caddyfile:/etc/caddy/Caddyfile:ro" in web["volumes"]
 
 
+def test_host_nginx_overlay_publishes_only_the_loopback_port_and_trusts_only_the_gateway():
+    overlay = _load(ROOT_DIR / "docker-compose.nginx.yml")
+    assert set(overlay["services"]) == {"backend", "web"}
+    web, backend = overlay["services"]["web"], overlay["services"]["backend"]
+    assert web["ports"] == ["127.0.0.1:${HTTP_PORT:-8085}:80"]  # !override: replaces 80, 443 and 443/udp
+    assert "ports: !override" in (ROOT_DIR / "docker-compose.nginx.yml").read_text(encoding="utf-8")
+    gateway = "${EDGE_GATEWAY:-172.29.252.1}"
+    assert web["environment"] == {"CADDY_SCHEME": "http", "NGINX_IP": gateway}
+    assert backend["environment"] == {"TRUSTED_PROXIES": "${WEB_IP:-172.29.250.10}," + gateway}
+    network = overlay["networks"]["edge"]["ipam"]["config"][0]
+    assert network["gateway"] == gateway
+    subnet = ipaddress.ip_network(re.search(r":-([0-9./]+)", network["subnet"]).group(1))
+    assert ipaddress.ip_address("172.29.252.1") in subnet
+    assert not subnet.overlaps(ipaddress.ip_network("172.29.250.0/24"))
+    http = (ROOT_DIR / "frontend" / "caddy" / "scheme" / "http.caddy").read_text(encoding="utf-8")
+    assert re.findall(r"trusted_proxies (.+)", http) == ["static {$NGINX_IP}"] and "tls {" not in http
+
+
+def test_the_backend_finds_the_visitor_behind_nginx_and_ignores_forged_addresses():
+    """The X-Forwarded-For chain in host-Nginx mode is "<whatever the visitor sent>, visitor, gateway"."""
+    import asyncio
+
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    seen = {}
+
+    async def app(scope, receive, send):
+        seen.update(client=scope["client"][0], scheme=scope["scheme"])
+
+    middleware = ProxyHeadersMiddleware(app, trusted_hosts=["172.29.250.10", "172.29.252.1"])
+
+    def visit(peer, forwarded):
+        asyncio.run(middleware({"type": "http", "client": (peer, 1), "scheme": "http", "headers": [
+            (b"x-forwarded-for", forwarded), (b"x-forwarded-proto", b"https")]}, None, None))
+        return seen["client"], seen["scheme"]
+
+    assert visit("172.29.250.10", b"203.0.113.7, 172.29.252.1") == ("203.0.113.7", "https")
+    assert visit("172.29.250.10", b"198.51.100.1, 203.0.113.7, 172.29.252.1") == ("203.0.113.7", "https")
+    assert visit("172.29.250.99", b"203.0.113.7") == ("172.29.250.99", "http")  # not our proxy: nothing is believed
+
+
 def test_overlay_holds_no_secrets():
     text = LOCAL_COMPOSE.read_text(encoding="utf-8")
     for key in ("PASSWORD:", "API_KEY:", "JWT_SECRET:", "DATABASE_URL:", "REDIS_URL:"):

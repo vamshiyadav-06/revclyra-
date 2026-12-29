@@ -2,6 +2,9 @@
 # Shared by scripts/deploy.sh, scripts/rollback.sh and the backup scripts. Source it from the repository root.
 
 COMPOSE=(docker compose -f docker-compose.prod.yml)
+# Host-Nginx mode: COMPOSE_FILE in .env adds the overlay, for these scripts and for a plain `docker compose` alike.
+grep -q '^COMPOSE_FILE=.*docker-compose\.nginx\.yml' .env 2>/dev/null && COMPOSE+=(-f docker-compose.nginx.yml)
+nginx_mode() { [[ "${COMPOSE[*]}" == *docker-compose.nginx.yml ]]; }
 APP_SERVICES=(backend ingest-worker web)
 state() { python3 scripts/production/release_state.py "$@"; }
 step() { printf '\n==> %s\n' "$*"; }
