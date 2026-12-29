@@ -315,6 +315,20 @@ def test_the_encrypted_deployment_backs_up_even_when_the_backend_is_down(deploye
     assert deployed.run("production/deploy.sh").returncode == 1  # no key: no backup, so no deployment
 
 
+@needs_linux
+def test_two_backups_at_the_same_moment_are_both_kept(deployed):
+    clock = deployed.fake / "bin" / "date"  # a clock that stands still
+    clock.write_text(f'#!/bin/sh\nexec {shutil.which("date")} -d "2026-01-01 00:00:00" "$@"\n')
+    clock.chmod(0o755)
+    before = len(list(deployed.backups.iterdir()))
+    for _ in range(2):
+        result = deployed.run("backup.sh")
+        assert result.returncode == 0, result.log
+    folders = list(deployed.backups.iterdir())
+    assert len(folders) == before + 2 and all((folder / "SHA256SUMS").is_file() for folder in folders)
+    assert all(release_state.PLAIN_SET.fullmatch(folder.name) for folder in folders)  # retention still finds them
+
+
 # --- records and retention (every platform)
 
 def _aged(path, days):

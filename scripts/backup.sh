@@ -48,7 +48,7 @@ chmod 700 .deploy "$BACKUP_DIR"
 exec 8>.deploy/backup.lock
 flock -w 900 8 || { echo "Backup failed: another backup is still running after 15 minutes." >&2; exit 1; }
 
-stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+stamp="$(date -u +%Y%m%dT%H%M%S%3NZ)$$"  # the process id keeps names unique when two backups start together
 final="$BACKUP_DIR/minimal-$stamp"
 work="$final.partial"
 trap 'rm -rf "$work"' EXIT
