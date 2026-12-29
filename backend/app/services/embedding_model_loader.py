@@ -3,6 +3,9 @@
 No model files are synthesized or patched. In particular, older Normalize modules
 legitimately have no config.json. Resolve a complete snapshot before construction
 so optional-file probes stay on disk, even when Hub access is enabled.
+
+The image build runs this module before the backend code exists there (backend/Dockerfile), so at import time it
+may use only the standard library: no backend.app import here.
 """
 import json
 import logging
@@ -12,8 +15,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from concurrent.futures import Future, TimeoutError as FutureTimeout
 from typing import Callable, Optional
-
-from backend.app.services.embedding_scheduler import EmbeddingUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,10 @@ def model_runtime(key: tuple) -> _Runtime:
         if key not in _runtimes:
             _runtimes[key] = _Runtime()
         return _runtimes[key]
+
+
+class EmbeddingUnavailable(RuntimeError):
+    """The embedding runtime cannot serve requests (loading, shut down or failed)."""
 
 
 class ModelStillLoading(EmbeddingUnavailable):

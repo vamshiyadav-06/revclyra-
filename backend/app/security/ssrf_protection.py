@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from backend.app.config import settings
 from backend.app.security.url_policy import UrlPolicyError, ValidatedUrl, validate_url
@@ -61,7 +63,8 @@ def policy_for(name: str) -> OutboundPolicy:
 
 def validate_destination(url: str, policy: str | OutboundPolicy) -> ValidatedUrl:
     selected = policy_for(policy) if isinstance(policy, str) else policy
-    return validate_url(url, allowed_domains=selected.allowed_domains)
+    # A proxy resolves the name itself and refuses non-public addresses (docker/egress-proxy/squid.conf).
+    return validate_url(url, allowed_domains=selected.allowed_domains, proxied=bool(proxy_url()))
 
 
 def proxy_url() -> str:
@@ -70,3 +73,27 @@ def proxy_url() -> str:
 
 def proxy_required() -> bool:
     return bool(getattr(settings, "SSRF_REQUIRE_PROXY", False))
+
+
+class OutboundProxyError(RuntimeError):
+    """An outbound client was refused because its required proxy is missing or unusable."""
+
+
+def _is_private_name(host: str) -> bool:
+    """A Compose service name, localhost or a loopback address: never a host on the internet."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host[:1].isalpha() and "." not in host  # not "2130706433", which is an address too
+
+
+def proxy_for(url: str) -> str:
+    """The proxy an SDK client must use for this operator-configured URL; "" means connect directly.
+    Only a plain-HTTP stub on the private network (the E2E provider) skips a configured proxy."""
+    parts = urlsplit(url)
+    if parts.scheme == "http" and _is_private_name(parts.hostname or ""):
+        return ""
+    proxy = proxy_url()
+    if proxy_required() and not proxy:
+        raise OutboundProxyError("Outbound HTTP proxy is required but not configured.")
+    return proxy

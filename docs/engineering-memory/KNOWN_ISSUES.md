@@ -1,5 +1,19 @@
 # Known issues
 
+## Found during the deployment lifecycle work (2026-12-29)
+
+- **The public smoke test needs a route from the server to its own public address.** Without one, deploy with `SMOKE_RESOLVE_IP=127.0.0.1`, or a healthy release is rolled back.
+- **A deployment killed with SIGKILL while a migration runs** can leave the migration container working for a moment. The next deployment waits for its database lock; read the reported schema again before restoring anything.
+- **`scripts/staging/deploy.sh` is unchanged** (no lock, tag per commit, records after `/health` only). Do not use it for production or Jenkins.
+- **The database dump and the document archives are taken one after the other**, not as one snapshot. Files written in between can be missing from one of them.
+
+## Found during the provider connectivity work (2026-12-28)
+
+- **The backend image did not build** - RESOLVED 2026-12-28 (see CHANGELOG, "Production image builds"). The CI job `images` now builds every production image.
+- **GitHub ingestion cannot run in the production stack** (confirmed 2026-12-28 with the real images): the crawler runs in `ingest-worker`, which is only on the internal `database` network and cannot resolve or reach `egress-proxy`. A started job ends with failed links ("The approved destination could not be reached"). Uploads, chat and the Knowledge monitor (backend) are not affected. Untrusted files are parsed in a child process that seccomp denies every socket, so parsing isolation does not depend on the container's network. Options, owner decision: (1) set `GITHUB_INGESTION_ENABLED=false` until needed; (2) a separate crawler container on `database` + `egress_clients` that never parses; (3) add `egress_clients` to `ingest-worker`. `test_deployment_config.py` pins today's network.
+- **Timing-sensitive test** (`test_ingestion_and_chat_reuse_the_same_pinned_profile_encoder`) - RESOLVED 2026-12-29: the case with the fake encoder no longer imports torch. The 2 s limit and all assertions are unchanged.
+- **Slow Gemini fallback:** when Gemini cannot be reached, the SDK's own retry may repeat a generation call for up to 600 s before the next provider is tried. Existing behaviour, unchanged; the health check and preflight disable it.
+
 ## Phase 4 answer quality: open items (2026-12-26)
 
 - **Expert review pending:** all 119 rows of `sap_brim_eval_v3.jsonl` are `draft`; every figure is provisional until an SAP BRIM expert returns `backend/evaluation/results/review/sap_brim_eval_v3_review_round1.xlsx` (import with `backend/evaluation/review/import_review.py`).

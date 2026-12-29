@@ -14,7 +14,8 @@ It does not certify a production backup, production RPO/RTO or provider recovery
 - With approved access, run `scripts/production/backup.sh`. The set comprises encrypted
   database, source-document and generated-file archives plus `backup-<stamp>.manifest.json`.
   The script validates archive structure and authenticates ciphertext using a separate
-  domain-derived HMAC key. Upload the manifest and all three archives; monitor upload failures.
+  domain-derived HMAC key. The manifest also records the running release and the schema revision
+  (`verify` prints them). Upload the manifest and all three archives; monitor upload failures.
 - Use host Python 3.12+ for the standard-library manifest utility. Restrict backup
   directory/key permissions, alert on stale/failed backups and independently verify retention.
 

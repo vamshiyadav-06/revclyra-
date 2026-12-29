@@ -179,9 +179,37 @@ def test_gemini_check_uses_the_model_list(monkeypatch):
     monkeypatch.setattr(service, "GEMINI_MODELS", ["gemini-x"])
     monkeypatch.setattr(settings, "LLM_GEMINI_MODELS", "gemini-x")
     monkeypatch.setattr(genai, "configure", lambda api_key: None)
-    monkeypatch.setattr(genai, "list_models", lambda: [SimpleNamespace(name="models/gemini-x")])
+    options = {}
+    monkeypatch.setattr(genai, "list_models", lambda request_options: options.update(request_options) or [
+        SimpleNamespace(name="models/gemini-x")])
     check = llm_health.check_provider("gemini")
     assert check["keys"][0]["status"] == "ok" and check["models"] == {"gemini-x": True}
+    # Bounded: the SDK would otherwise repeat a refused connection for a minute.
+    assert options == {"timeout": llm_health.CHECK_TIMEOUT_SECONDS, "retry": None}
+
+
+def test_a_server_error_is_an_outage_not_a_connection_failure():
+    FakeListClient.behaviour = {GROQ_KEY: StatusError(503, "service unavailable"), OR_KEY: ["or-a"]}
+    llm_health.run_checks()
+    groq = provider("groq")
+    assert groq["active_check"]["keys"][0]["status"] == "provider_outage" and groq["active_check"]["reachable"] is True
+    assert groq["status"] == "down"
+
+
+@pytest.mark.parametrize("name, message, expected", [
+    ("ServiceUnavailable", "failed to connect to all addresses; last error: HTTP proxy returned response code 403", "unreachable"),
+    ("ServiceUnavailable", "The model is overloaded. Please try again later.", "provider_outage"),
+    ("InternalServerError", "An internal error has occurred.", "provider_outage"),
+    ("DeadlineExceeded", "Deadline Exceeded", "timeout"),
+    ("InvalidArgument", "API key not valid. Please pass a valid API key.", "auth_rejected"),
+    ("InvalidArgument", "API key expired. Please renew the API key.", "auth_rejected"),
+    ("PermissionDenied", "Your project has been denied access.", "auth_rejected"),
+    ("Unauthenticated", "Request had missing credentials.", "auth_rejected"),
+    ("ResourceExhausted", "Quota exceeded.", "rate_limited"),
+])
+def test_gemini_errors_are_told_apart(name, message, expected):
+    from google.api_core import exceptions
+    assert llm_health._category(getattr(exceptions, name)(message)) == expected
 
 
 # ----------------------------------------------------------------------------------- passive health

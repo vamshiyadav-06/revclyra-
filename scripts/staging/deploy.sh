@@ -34,10 +34,12 @@ export COMPOSE_PROJECT_NAME=sap_brim_staging
 export IMAGE_TAG="staging-$(git rev-parse --short=12 HEAD)"
 docker compose -f docker-compose.prod.yml config --quiet
 docker compose -f docker-compose.prod.yml build
+# The preflight reaches the AI providers through this stateless proxy, as the backend does.
+docker compose -f docker-compose.prod.yml up -d --no-deps --no-build --wait --wait-timeout 60 egress-proxy
 docker compose -f docker-compose.prod.yml run --rm --no-deps \
   -e ACCESS_MODE=basic_auth -e STAGING_BASIC_AUTH_USER=validated \
   -e STAGING_BASIC_AUTH_HASH=validated -e WEB_BIND=127.0.0.1 \
-  backend python -m backend.app.preflight --expect-staging
+  backend python -m backend.app.preflight --expect-staging --check-providers
 
 mkdir -p .deploy
 previous=''

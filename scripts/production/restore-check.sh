@@ -22,7 +22,8 @@ generated="$BACKUP_DIR/generated-files-$stamp.tgz.enc"
 manifest="$BACKUP_DIR/backup-$stamp.manifest.json"
 # Fail closed for old unauthenticated sets. Migrate/validate legacy backups in a
 # separate recovery environment; never silently decrypt an unverified archive.
-python3 scripts/production/backup_manifest.py verify --key-file "$KEY_FILE" --manifest "$manifest" "$dump" "$docs" "$generated"
+details="$(python3 scripts/production/backup_manifest.py verify --key-file "$KEY_FILE" --manifest "$manifest" "$dump" "$docs" "$generated")"
+echo "Backup authenticated: $details"
 plain_docs="$tmpdir/documents.tgz"
 plain_generated="$tmpdir/generated-files.tgz"
 
@@ -48,4 +49,9 @@ pg "psql -v ON_ERROR_STOP=1 -U \"\$POSTGRES_USER\" -d $scratch -c 'CREATE EXTENS
 
 tables=$(pg "psql -U \"\$POSTGRES_USER\" -d $scratch -Atc \"select count(*) from information_schema.tables where table_schema='public'\"")
 users=$(pg "psql -U \"\$POSTGRES_USER\" -d $scratch -Atc \"select count(*) from users\"" 2>/dev/null || echo "n/a")
+revision=$(pg "psql -U \"\$POSTGRES_USER\" -d $scratch -Atc \"select string_agg(version_num, ',' order by version_num) from alembic_version\"" 2>/dev/null || echo "none")
+expected="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("schema_revision", ""))' "$details")"
+[[ -z "$expected" || "$expected" == "$revision" ]] \
+  || { echo "Restore failed: the restored schema is $revision, the backup was signed as $expected." >&2; exit 1; }
+echo "Restored schema revision: $revision."
 echo "Restore rehearsal OK: $(basename "$dump") -> $tables tables, $users users, documents and generated files verified in scratch database $scratch (now dropped)."

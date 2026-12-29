@@ -155,3 +155,75 @@ def test_cross_origin_post_redirect_cannot_replay_secrets_or_prompts(monkeypatch
     with pytest.raises(SafeHttpError, match="cross-origin"):
         safe_http("sap").post_json("https://help.sap.com/start", {"api_key": "test-secret", "prompt": "private synthetic text"})
     assert len(FakeClient.calls) == 1
+
+
+# --- behind the outbound proxy: production containers cannot look up public names -------------------------
+
+@pytest.fixture
+def behind_proxy(monkeypatch):
+    import socket
+
+    def no_public_dns(host, port, **kwargs):
+        raise socket.gaierror("no such host")
+
+    monkeypatch.setattr("backend.app.security.url_policy.socket.getaddrinfo", no_public_dns)
+    monkeypatch.setattr("backend.app.security.ssrf_protection.settings.SSRF_REQUIRE_PROXY", True)
+    monkeypatch.setattr("backend.app.security.ssrf_protection.settings.OUTBOUND_HTTP_PROXY_URL", "http://egress-proxy:3128")
+    clients = []
+
+    class ProxiedClient(FakeClient):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            clients.append(kwargs)
+
+    FakeClient.calls = []
+    monkeypatch.setattr(safe_http_module.httpx, "Client", ProxiedClient)
+    return clients
+
+
+def test_without_local_dns_the_host_name_is_left_to_the_proxy(behind_proxy):
+    FakeClient.responses = [FakeResponse(200, body=b"ok")]
+    _, _, body = safe_http("sap").get_bytes("https://help.sap.com/docs")
+    assert body == b"ok"
+    assert FakeClient.calls[0][1] == "https://help.sap.com/docs"
+    assert behind_proxy[0]["proxy"] == "http://egress-proxy:3128" and behind_proxy[0]["trust_env"] is False
+
+
+@pytest.mark.parametrize("url", [
+    "https://attacker.test/", "https://help.sap.com.attacker.test/", "http://help.sap.com/",
+    "https://169.254.169.254/latest/meta-data/", "https://127.0.0.1/", "https://[::1]/", "https://10.0.0.5/",
+    "https://help.sap.com:8443/", "https://user:pass@help.sap.com/", "https://postgres/", "https://localhost/",
+])
+def test_every_other_url_rule_still_applies_behind_the_proxy(behind_proxy, url):
+    FakeClient.responses = []
+    with pytest.raises(SafeHttpError):
+        safe_http("sap").get_bytes(url)
+    assert FakeClient.calls == []
+
+
+@pytest.mark.parametrize("target", ["https://attacker.test/", "https://169.254.169.254/", "http://help.sap.com/"])
+def test_redirects_are_still_checked_behind_the_proxy(behind_proxy, target):
+    FakeClient.responses = [FakeResponse(302, {"location": target})]
+    with pytest.raises(SafeHttpError):
+        safe_http("sap").get_bytes("https://help.sap.com/start")
+    assert len(FakeClient.calls) == 1
+
+
+def test_a_private_address_found_locally_is_refused_even_behind_the_proxy(behind_proxy, monkeypatch):
+    resolve_to(monkeypatch, {"help.sap.com": "10.0.0.7"})
+    with pytest.raises(SafeHttpError, match="private or internal"):
+        safe_http("sap").get_bytes("https://help.sap.com/")
+    assert FakeClient.calls == []
+
+
+def test_without_a_proxy_a_failed_lookup_is_still_refused(monkeypatch):
+    import socket
+
+    def no_public_dns(host, port, **kwargs):
+        raise socket.gaierror("no such host")
+
+    monkeypatch.setattr("backend.app.security.url_policy.socket.getaddrinfo", no_public_dns)
+    monkeypatch.setattr("backend.app.security.ssrf_protection.settings.SSRF_REQUIRE_PROXY", False)
+    monkeypatch.setattr("backend.app.security.ssrf_protection.settings.OUTBOUND_HTTP_PROXY_URL", "")
+    with pytest.raises(SafeHttpError, match="could not be resolved"):
+        safe_http("sap").get_bytes("https://help.sap.com/")

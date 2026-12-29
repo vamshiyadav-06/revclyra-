@@ -2,7 +2,11 @@
 against template passwords. Pure file/settings checks: no database, network or Docker needed."""
 
 import ipaddress
+import os
 import re
+import shutil
+import subprocess
+import sys
 from urllib.parse import urlparse
 
 import pytest
@@ -27,6 +31,8 @@ def test_actions_use_verified_immutable_refs():
         'actions/setup-python': 'a26af69be951a213d495a4c3e4e4022e16d87065',
         'actions/setup-node': '49933ea5288caeca8642d1e84afbd3f7d6820020',
         'actions/cache': '0057852bfaa89a56745cba8c7296529d2fc39830',
+        'docker/setup-buildx-action': 'f87e5991a6d7451dcb8d9637bfbc97413f497069',
+        'docker/bake-action': '59cb1203cd42bcefd40a1b6d73b589e48c86040e',
     }
     text = (ROOT_DIR / '.github/workflows/ci.yml').read_text(encoding='utf-8')
     for action, sha in re.findall(r'uses:\s*([^@\s]+)@([^\s]+)', text):
@@ -44,6 +50,40 @@ def test_runtime_process_and_worker_health_are_bounded():
     assert 'python:3.12.16-slim-trixie@sha256:' in text
     assert 'libglib2.0-0t64' in text
     assert 'a+rwX' not in text
+
+
+def test_the_model_bake_step_runs_with_only_the_files_the_dockerfile_copies_for_it(tmp_path):
+    # The step runs before the backend code is copied. An added backend.app import in one of these files once made
+    # the production image impossible to build while every other test passed.
+    copies = re.findall(r'^COPY (.+) /tmp/embedding/$', BACKEND_DOCKERFILE.read_text(encoding='utf-8'), re.MULTILINE)
+    sources = [source for line in copies for source in line.split()]
+    assert "backend/scripts/bake_embedding_models.py" in sources
+    for source in sources:
+        shutil.copy(ROOT_DIR / source, tmp_path)
+    environment = {**os.environ, "PYTHONPATH": str(tmp_path)}
+    result = subprocess.run([sys.executable, "-c", "import bake_embedding_models"], cwd=tmp_path, env=environment,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+
+def test_ci_builds_every_production_image_without_publishing_or_secrets():
+    text = (ROOT_DIR / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    assert workflow["permissions"] == {"contents": "read"} and "secrets." not in text
+    job = workflow["jobs"]["images"]
+    assert "permissions" not in job
+    bake = next(step for step in job["steps"] if step.get("uses", "").startswith("docker/bake-action@"))
+    options = bake["with"]
+    # No target list: Bake builds every service of the Compose file that has a build section.
+    assert options["files"] == "docker-compose.prod.yml" and options["source"] == "." and "targets" not in options
+    assert "push" not in options and "type=registry" not in options["set"]
+    built = {name for name, svc in yaml.safe_load(PROD_COMPOSE.read_text(encoding="utf-8"))["services"].items()
+             if "build" in svc}
+    assert set(re.findall(r"^(\S+)\.cache-from=", options["set"], re.MULTILINE)) == built
+    # Pull requests read the cache but cannot write it.
+    writes = [line for line in options["set"].splitlines() if "cache-to" in line]
+    assert len(writes) == len(built) and all("github.event_name == 'push' &&" in line for line in writes)
+    assert job["steps"][-1]["run"] == f"bash scripts/check_images.sh {job['env']['IMAGE_TAG']}"
 
 
 def test_frontend_base_images_have_immutable_registry_manifest_digests():

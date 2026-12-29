@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Verified database + uploaded-documents backup of the production stack.
 #   scripts/production/backup.sh
+# Exit status: 0 complete; 2 complete on this server but the upload failed; anything else: no backup was made.
 # Settings (environment): BACKUP_DIR (default /opt/clyptus/backups), BACKUP_KEEP_DAYS (default 14),
 # BACKUP_ENCRYPTION_KEY_FILE (required; outside BACKUP_DIR),
 # BACKUP_UPLOAD_CMD (optional; run as `bash -c "$BACKUP_UPLOAD_CMD" _ <file>` for each new file, e.g.
@@ -9,12 +10,14 @@
 # Backups contain user data and chat history: the directory is created 0700 and files 0600.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# shellcheck source=scripts/production/common.sh
+. scripts/production/common.sh
 
 BACKUP_DIR="${BACKUP_DIR:-/opt/clyptus/backups}"
 KEEP_DAYS="${BACKUP_KEEP_DAYS:-14}"
 KEY_FILE="${BACKUP_ENCRYPTION_KEY_FILE:-}"
 [[ -n "$KEY_FILE" && -r "$KEY_FILE" ]] || { echo "Backup failed: BACKUP_ENCRYPTION_KEY_FILE must point to a readable key outside BACKUP_DIR." >&2; exit 1; }
-COMPOSE=(docker compose -f docker-compose.prod.yml)
+[[ "$KEEP_DAYS" =~ ^[0-9]+$ && "$KEEP_DAYS" -ge 1 ]] || { echo "Backup failed: BACKUP_KEEP_DAYS must be a whole number >= 1." >&2; exit 1; }
 stamp="$(date +%F-%H%M%S)"
 dump="$BACKUP_DIR/sap_brim_ai-$stamp.dump.enc"
 docs="$BACKUP_DIR/documents-$stamp.tgz.enc"
@@ -26,18 +29,20 @@ tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/clyptus-backup.XXXXXX")"
 trap 'rm -rf "$tmpdir"' EXIT
 
 umask 077
-mkdir -p "$BACKUP_DIR"
-chmod 700 "$BACKUP_DIR"
+mkdir -p .deploy "$BACKUP_DIR"
+chmod 700 .deploy "$BACKUP_DIR"
+# One backup at a time, shared with scripts/backup.sh.
+exec 8>.deploy/backup.lock
+flock -w 900 8 || { echo "Backup failed: another backup is still running after 15 minutes." >&2; exit 1; }
 
 plain_dump="$tmpdir/sap_brim_ai.dump"
 plain_docs="$tmpdir/documents.tgz"
 plain_generated="$tmpdir/generated-files.tgz"
 
 "${COMPOSE[@]}" exec -T postgres pg_dump -U sap_brim_ai -d sap_brim_ai -Fc > "$plain_dump"
-[[ -s "$plain_dump" ]] || { echo "Backup failed: the dump is empty." >&2; exit 1; }
-# A readable table of contents proves the archive is a complete, valid custom-format dump.
-"${COMPOSE[@]}" exec -T postgres pg_restore --list < "$plain_dump" > /dev/null \
-  || { echo "Backup failed: the dump cannot be read back." >&2; exit 1; }
+verify_dump "$plain_dump"
+schema="$(db_revision)" || { echo "Backup failed: the schema revision cannot be read." >&2; exit 1; }
+release="$(running_release)"
 
 if [[ -d knowledge_base/documents ]]; then
   tar -czf "$plain_docs" knowledge_base/documents
@@ -45,8 +50,15 @@ else
   tar -czf "$plain_docs" -T /dev/null
 fi
 
-# Generated files live in a named volume and are streamed from the backend container.
-"${COMPOSE[@]}" exec -T backend sh -c 'if [ -d /app/generated_files ]; then tar -czf - -C /app/generated_files .; else tar -czf - -T /dev/null; fi' > "$plain_generated"
+# Generated files live in a named volume and are streamed from the backend container, or from a one-off container when
+# the backend is down: a crashed release must not prevent the backup that its replacement needs.
+if grep -qx backend <<<"$("${COMPOSE[@]}" ps --status running --services)"; then
+  reader=(exec -T backend)
+else
+  [[ -n "${IMAGE_TAG:-}" ]] || export IMAGE_TAG="$release"
+  reader=(run --rm --no-deps -T backend)
+fi
+"${COMPOSE[@]}" "${reader[@]}" sh -c 'if [ -d /app/generated_files ]; then tar -czf - -C /app/generated_files .; else tar -czf - -T /dev/null; fi' > "$plain_generated"
 tar -tzf "$plain_docs" > /dev/null || { echo "Backup failed: document archive cannot be read back." >&2; exit 1; }
 tar -tzf "$plain_generated" > /dev/null || { echo "Backup failed: generated-file archive cannot be read back." >&2; exit 1; }
 
@@ -62,7 +74,9 @@ for pair in \
   mv "$encrypted.partial" "$encrypted"
 done
 
-python3 scripts/production/backup_manifest.py sign --key-file "$KEY_FILE" --manifest "$manifest" "$dump" "$docs" "$generated"
+python3 scripts/production/backup_manifest.py sign --key-file "$KEY_FILE" --manifest "$manifest" --release "$release" \
+  --schema-revision "$schema" --before-release "${BACKUP_FOR_RELEASE:-}" "$dump" "$docs" "$generated"
+[[ -z "${BACKUP_RESULT_FILE:-}" ]] || printf '%s\n' "$manifest" > "$BACKUP_RESULT_FILE"
 
 if [[ -n "${BACKUP_UPLOAD_CMD:-}" ]]; then
   for file in "$dump" "$docs" "$generated" "$manifest"; do
@@ -72,5 +86,5 @@ else
   echo "WARN: BACKUP_UPLOAD_CMD is not set; backups exist only on this server." >&2
 fi
 
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'sap_brim_ai-*.dump.enc' -o -name 'documents-*.tgz.enc' -o -name 'generated-files-*.tgz.enc' -o -name 'backup-*.manifest.json' \) -mtime +"$KEEP_DAYS" -delete
-echo "Backup written: $dump ($(du -h "$dump" | cut -f1)); older than $KEEP_DAYS days pruned."
+state expire-backups "$BACKUP_DIR" "$KEEP_DAYS" || echo "WARN: expired backups were not removed." >&2
+echo "Backup written: $dump ($(du -h "$dump" | cut -f1)); release $release, schema $schema."

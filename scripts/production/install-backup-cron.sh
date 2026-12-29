@@ -9,7 +9,7 @@ env_part=""
 [[ -n "${BACKUP_DIR:-}" ]] && env_part+="BACKUP_DIR='$BACKUP_DIR' "
 [[ -n "${BACKUP_ENCRYPTION_KEY_FILE:-}" ]] && env_part+="BACKUP_ENCRYPTION_KEY_FILE='$BACKUP_ENCRYPTION_KEY_FILE' "
 [[ -n "${BACKUP_UPLOAD_CMD:-}" ]] && env_part+="BACKUP_UPLOAD_CMD='$BACKUP_UPLOAD_CMD' "
-line="0 2 * * * cd '$repo' && ${env_part}scripts/production/backup.sh >> '$repo/.deploy/backup.log' 2>&1 $tag"
+line="0 2 * * * cd '$repo' && ${env_part}bash scripts/production/backup.sh >> '$repo/.deploy/backup.log' 2>&1 $tag"
 
 mkdir -p "$repo/.deploy"
 ( crontab -l 2>/dev/null | grep -v -F "$tag" || true; echo "$line" ) | crontab -

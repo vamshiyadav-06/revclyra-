@@ -27,15 +27,12 @@ from typing import Callable, Deque, Dict, List, Optional
 import numpy as np
 
 from backend.app.observability.metrics import record_embedding_encode, record_embedding_timeout
+from backend.app.services.embedding_model_loader import EmbeddingUnavailable
 
 logger = logging.getLogger(__name__)
 
 INTERACTIVE = "interactive"
 BULK = "bulk"
-
-
-class EmbeddingUnavailable(RuntimeError):
-    """The embedding runtime cannot serve requests (shut down or failed)."""
 
 
 class EmbeddingOverloaded(EmbeddingUnavailable):

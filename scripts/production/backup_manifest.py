@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -23,7 +24,7 @@ def _canonical(payload):
     return json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()
 
 
-def sign(manifest, key_file, files):
+def sign(manifest, key_file, files, details=None):
     manifest = Path(manifest).resolve()
     key_file = Path(key_file).resolve()
     if key_file.is_relative_to(manifest.parent):
@@ -33,7 +34,7 @@ def sign(manifest, key_file, files):
         raise ValueError('Backup archives must be files beside the manifest.')
     if len({p.name for p in paths}) != len(paths):
         raise ValueError('Backup archive names must be unique.')
-    payload = {'version': 1, 'salt': os.urandom(16).hex(),
+    payload = {'version': 1, 'salt': os.urandom(16).hex(), 'details': details or {},
                'files': {p.name: {'sha256': _digest(p), 'size': p.stat().st_size} for p in paths}}
     value = {'payload': payload, 'hmac_sha256': hmac.new(_key(key_file, payload['salt']), _canonical(payload), hashlib.sha256).hexdigest()}
     temporary = manifest.with_suffix(manifest.suffix + '.partial')
@@ -67,6 +68,7 @@ def verify(manifest, key_file, files):
         path = manifest.parent / name
         if not path.resolve().is_relative_to(manifest.parent) or path.stat().st_size != attributes['size'] or not hmac.compare_digest(_digest(path), attributes['sha256']):
             raise ValueError('Backup archive authentication failed.')
+    return payload.get('details', {})
 
 
 def main():
@@ -74,10 +76,19 @@ def main():
     parser.add_argument('operation', choices=['sign', 'verify'])
     parser.add_argument('--key-file', required=True)
     parser.add_argument('--manifest', required=True)
+    parser.add_argument('--release', default='', help='sign: application release that was running')
+    parser.add_argument('--schema-revision', default='', help='sign: database migration revision in the dump')
+    parser.add_argument('--before-release', default='', help='sign: release about to be installed')
     parser.add_argument('files', nargs='+')
     args = parser.parse_args()
     try:
-        globals()[args.operation](args.manifest, args.key_file, args.files)
+        if args.operation == 'sign':
+            details = {'created_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'release': args.release,
+                       'schema_revision': args.schema_revision, 'before_release': args.before_release}
+            sign(args.manifest, args.key_file, args.files, details)
+        else:
+            # Printed only after authentication; sets signed before 2026-12-29 have no details.
+            print(json.dumps(verify(args.manifest, args.key_file, args.files), sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError):
         parser.exit(1, 'Backup set authentication failed; no decryption should proceed.\n')
 

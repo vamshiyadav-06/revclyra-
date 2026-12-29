@@ -32,7 +32,7 @@ docker compose -f docker-compose.prod.yml ps
 docker compose -f docker-compose.prod.yml logs --tail=100 backend
 ```
 
-The deploy script checks the required staging mode, closed registration, gate credentials, provider key, and local-only bind; validates Compose; builds the images; runs the no-network backend preflight; starts staging; and polls `/health`. Inspect logs before continuing if health fails. The web port remains private. For access from a laptop, create an SSH tunnel to the staging VM and open the staging hostname through the local tunnel (or use a hosts entry for the staging hostname).
+The deploy script checks the required staging mode, closed registration, gate credentials, provider key, and local-only bind; validates Compose; builds the images; starts the egress proxy; runs the backend preflight, which contacts the configured LLM providers through that proxy (free model-list calls); starts staging; and polls `/health`. Inspect logs before continuing if health fails. The web port remains private. For access from a laptop, create an SSH tunnel to the staging VM and open the staging hostname through the local tunnel (or use a hosts entry for the staging hostname).
 
 Create tester accounts through the hidden password prompt; public registration remains off:
 

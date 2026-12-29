@@ -8,7 +8,7 @@ import pytest
 from backend.app.config import ROOT_DIR, Settings
 from backend.app.database import SessionLocal
 from backend.app.models.user import User
-from backend.app.preflight import check_database, check_settings, main
+from backend.app.preflight import check_database, check_providers, check_settings, check_web_search, main
 from backend.app.security.auth import verify_password
 
 PRIVATE = {
@@ -137,6 +137,142 @@ def test_main_exit_codes_and_database_check(capsys, monkeypatch):
     assert "PREFLIGHT FAILED" in capsys.readouterr().out
     unreachable = check_database(_settings(), connect=lambda s: (_ for _ in ()).throw(OSError("down")))
     assert unreachable.failed and "database not reachable (OSError)" in unreachable.lines[0]
+
+
+# ----------------------------------------------------------------------------- AI provider check
+
+class _StatusError(Exception):
+    def __init__(self, status):
+        super().__init__(f"Error code: {status} for key secret-key")
+        self.status_code = status
+
+
+def _connection_error():
+    import groq
+    import httpx
+    return groq.APIConnectionError(request=httpx.Request("GET", "https://api.groq.com/openai/v1/models"))
+
+
+def _timeout_error():
+    import groq
+    import httpx
+    return groq.APITimeoutError(request=httpx.Request("GET", "https://api.groq.com/openai/v1/models"))
+
+
+@pytest.fixture
+def providers(monkeypatch):
+    """Groq then OpenRouter are configured; replies[provider] is a model list or the error to raise."""
+    from types import SimpleNamespace
+
+    from backend.app.config import settings
+    from backend.app.services import provider_clients
+    from backend.app.services.llm_service import llm_service
+
+    state = SimpleNamespace(replies={"groq": ["model-a"], "openrouter": ["model-a"]}, called=[])
+
+    def client(provider):
+        def reply(*args, **kwargs):
+            state.called.append(provider)
+            if isinstance(state.replies[provider], BaseException):
+                raise state.replies[provider]
+            return SimpleNamespace(data=[SimpleNamespace(id=name) for name in state.replies[provider]])
+        return lambda key, timeout: SimpleNamespace(models=SimpleNamespace(list=reply), get=reply)
+
+    monkeypatch.setattr(provider_clients, "groq_client", client("groq"))
+    monkeypatch.setattr(provider_clients, "openrouter_text_client", client("openrouter"))
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(llm_service, "allowed_providers", {"groq", "openrouter"})
+    for name in ("groq", "gemini", "openrouter"):
+        monkeypatch.setattr(llm_service, f"{name}_api_key", "secret-key")
+        monkeypatch.setattr(llm_service, f"{name.upper()}_MODELS", ["model-a"])
+        for number in (1, 2, 3):
+            monkeypatch.setattr(settings, f"{name.upper()}_API_KEY_FALLBACK_{number}", "")
+    return state
+
+
+def test_provider_check_passes_when_every_provider_answers(providers):
+    report = check_providers()
+    assert not report.failed
+    assert report.lines == ["OK    LLM providers reachable and signed in: groq, openrouter"]
+    assert "gemini" not in " ".join(report.lines)  # has a key but is not allowed
+
+
+def test_a_failing_provider_is_a_warning_while_the_fallback_chain_still_has_one(providers):
+    providers.replies["groq"] = _connection_error()
+    report = check_providers()
+    assert not report.failed
+    assert report.lines[0].startswith("WARN  groq: no connection")
+    assert report.lines[1] == "OK    LLM providers reachable and signed in: openrouter"
+
+
+@pytest.mark.parametrize("error, expected", [
+    (_connection_error(), "no connection"), (_timeout_error(), "no reply in time"),
+    (_StatusError(401), "API key rejected"), (_StatusError(503), "provider outage"), (_StatusError(402), "no credit left"),
+])
+def test_provider_check_fails_and_names_the_cause_when_no_provider_can_answer(providers, error, expected):
+    providers.replies.update(groq=error, openrouter=error)
+    report = check_providers()
+    assert report.failed
+    assert [expected in line for line in report.lines[:2]] == [True, True], report.lines
+    assert "secret-key" not in " ".join(report.lines)
+
+
+def test_throttled_providers_are_reachable_so_the_check_only_warns(providers):
+    providers.replies.update(groq=_StatusError(429), openrouter=_connection_error())
+    report = check_providers()
+    assert not report.failed
+    assert any("reachable but throttled: groq" in line for line in report.lines)
+
+
+def test_providers_without_a_configured_model_do_not_count(providers, monkeypatch):
+    from backend.app.services.llm_service import llm_service
+    providers.replies.update(groq=["another-model"], openrouter=["another-model"])
+    assert check_providers().failed
+    providers.called.clear()
+    monkeypatch.setattr(llm_service, "GROQ_MODELS", [])
+    monkeypatch.setattr(llm_service, "OPENROUTER_MODELS", [])
+    assert check_providers().failed and providers.called == []
+
+
+def test_a_missing_required_proxy_fails_the_provider_check(providers, monkeypatch):
+    from backend.app.config import settings
+    from backend.app.services import provider_clients
+    monkeypatch.setattr(settings, "SSRF_REQUIRE_PROXY", True)
+    monkeypatch.setattr(settings, "OUTBOUND_HTTP_PROXY_URL", "")
+    refuse = lambda key, timeout: provider_clients.proxy_for("https://api.groq.com")
+    monkeypatch.setattr(provider_clients, "groq_client", refuse)
+    monkeypatch.setattr(provider_clients, "openrouter_text_client", refuse)
+    report = check_providers()
+    assert report.failed and "no connection" in report.lines[0]
+
+
+def test_provider_check_runs_only_when_asked_and_decides_the_exit_code(providers, capsys):
+    providers.replies.update(groq=_connection_error(), openrouter=_connection_error())
+    assert main(["--expect-production"], settings_factory=_settings) == 0
+    assert providers.called == []
+    assert main(["--expect-production", "--check-providers"], settings_factory=_settings) == 1
+    output = capsys.readouterr().out
+    assert "PREFLIGHT FAILED" in output and "secret-key" not in output
+    providers.replies["groq"] = ["model-a"]
+    assert main(["--expect-production", "--check-providers"], settings_factory=_settings) == 0
+
+
+@pytest.mark.parametrize("status, expected", [(405, "OK    web search"), (503, "outage"), (None, "no connection")])
+def test_web_search_is_checked_without_its_key_and_never_fails_the_deployment(monkeypatch, status, expected):
+    from backend.app.security import safe_http
+    requests = []
+
+    def get_bytes(self, url, **kwargs):
+        requests.append((url, kwargs))
+        raise safe_http.SafeHttpError("refused", status_code=status)
+
+    monkeypatch.setattr(safe_http.SafeHttpClient, "get_bytes", get_bytes)
+    report = check_web_search(_settings(WEB_FALLBACK_ENABLED=True, WEB_SEARCH_API_KEY="tavily-secret"))
+    assert not report.failed and expected in report.lines[0]
+    assert requests == [("https://api.tavily.com/search", {})]
+    assert check_web_search(_settings(WEB_FALLBACK_ENABLED=False, WEB_SEARCH_API_KEY="tavily-secret")).lines == []
+    assert check_web_search(_settings(WEB_FALLBACK_ENABLED=True, WEB_SEARCH_API_KEY="disabled")).lines == []
+    assert len(requests) == 1
 
 
 def _create_user_module():
