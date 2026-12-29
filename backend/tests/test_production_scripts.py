@@ -64,6 +64,8 @@ def test_a_loopback_bind_is_normal_behind_a_host_nginx():
     nginx = {"COMPOSE_FILE": "docker-compose.prod.yml:docker-compose.nginx.yml", "WEB_BIND": "127.0.0.1"}
     errors, warnings = validate_env.check({**_good(), **nginx})
     assert errors == [] and not any("WEB_BIND" in w for w in warnings)
+    errors, _ = validate_env.check({**_good(), **nginx, "WEB_BIND": "0.0.0.0"})
+    assert any("WEB_BIND must be 127.0.0.1" in e for e in errors)  # plain HTTP must never be public
 
 
 def test_url_encoded_database_password_is_accepted():

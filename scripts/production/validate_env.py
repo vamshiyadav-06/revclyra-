@@ -87,6 +87,8 @@ def check(values: dict):
     nginx_mode = compose_file == "docker-compose.prod.yml:docker-compose.nginx.yml"
     if compose_file not in ("", "docker-compose.prod.yml") and not nginx_mode:
         errors.append("COMPOSE_FILE must be docker-compose.prod.yml, or docker-compose.prod.yml:docker-compose.nginx.yml")
+    if nginx_mode and values.get("WEB_BIND", "127.0.0.1") != "127.0.0.1":
+        errors.append("WEB_BIND must be 127.0.0.1 behind a host Nginx (docker-compose.nginx.yml serves plain HTTP)")
     # This is a validation comparison only; Docker/Caddy performs the actual bind in Compose.
     if not nginx_mode and values.get("WEB_BIND", "0.0.0.0") != "0.0.0.0":  # nosec B104 - required public Docker web bind
         warnings.append("WEB_BIND is not 0.0.0.0: the site is not reachable from the internet")

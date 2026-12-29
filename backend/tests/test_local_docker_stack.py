@@ -119,7 +119,7 @@ def test_host_nginx_overlay_publishes_only_the_loopback_port_and_trusts_only_the
     overlay = _load(ROOT_DIR / "docker-compose.nginx.yml")
     assert set(overlay["services"]) == {"backend", "web"}
     web, backend = overlay["services"]["web"], overlay["services"]["backend"]
-    assert web["ports"] == ["127.0.0.1:${HTTP_PORT:-8085}:80"]  # !override: replaces 80, 443 and 443/udp
+    assert web["ports"] == ["${WEB_BIND:-127.0.0.1}:${HTTP_PORT:-8085}:80"]  # !override: replaces 80, 443 and 443/udp
     assert "ports: !override" in (ROOT_DIR / "docker-compose.nginx.yml").read_text(encoding="utf-8")
     gateway = "${EDGE_GATEWAY:-172.29.252.1}"
     assert web["environment"] == {"CADDY_SCHEME": "http", "NGINX_IP": gateway}

@@ -520,6 +520,7 @@ The 2026-12-23 refresh moved pypdf 6.21.4 -> 7.4.2 and transformers 5.22.1 -> 5.
   ```sh
   COMPOSE_FILE=docker-compose.prod.yml:docker-compose.nginx.yml
   HTTP_PORT=8085
+  WEB_BIND=127.0.0.1
   ```
 
   Caddy then serves plain HTTP on `127.0.0.1:8085` only and requests no certificate. Nginx server block (replace the name and certificate paths):

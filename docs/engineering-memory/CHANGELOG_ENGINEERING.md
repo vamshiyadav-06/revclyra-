@@ -1,6 +1,6 @@
 ## 2026-12-29 - Deployment behind a host Nginx (branch `fix/revclyra-nginx-deployment`)
 - **Why:** the production server's own Nginx owns ports 80/443 and the certificate; the stack always published both and always ran its own HTTPS.
-- **What:** `docker-compose.nginx.yml` (selected by `COMPOSE_FILE` in `.env`) publishes only `127.0.0.1:${HTTP_PORT}` and sets `CADDY_SCHEME=http`. `frontend/caddy/scheme/` holds what differs in Caddy. The scripts read the same `COMPOSE_FILE`; a rollback uses the overlay its release was deployed with. Standalone stays the default.
+- **What:** `docker-compose.nginx.yml` (selected by `COMPOSE_FILE` in `.env`) publishes only `${WEB_BIND}:${HTTP_PORT}` (`validate_env.py` requires 127.0.0.1) and sets `CADDY_SCHEME=http`. `frontend/caddy/scheme/` holds what differs in Caddy. The scripts read the same `COMPOSE_FILE`; a rollback uses the overlay its release was deployed with. Standalone stays the default.
 - **Trust:** Nginx reaches Caddy from the gateway of the `edge` network, so that network has a fixed address; Caddy and the backend trust only it.
 
 ## 2026-12-29 - Deployment lifecycle, backup and rollback (branch `feature/revclyra-production-deployment`)
